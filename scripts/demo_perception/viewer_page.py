@@ -32,8 +32,6 @@ article{min-width:0}article img{width:100%;object-fit:contain}h2{font-size:19px}
 <div class="grid"><article><h2>초기 자세 왼손 컵 위치 (FIND_CUP 입력)</h2><small id="init_info">대기 중</small>
 <img id="init" alt="초기 자세 컵 위치 대기"><p class="note">왼팔이 초기 자세일 때만 계산 · 초록/빨강 윤곽: 탁자 위 컵 높이 영역 ·
 파랑 점: 입구 띠 · 자홍 원/십자: 입구 중심. VALID_INIT 값을 컵 접근에 사용합니다.</p></article>
-<article><h2>헤드 컵 인식 RGB</h2><img id="image" alt="RGB 입력을 기다립니다">
-<p class="note">컵 접근에는 사용하지 않습니다.</p></article>
 <article><h2>헤드 depth</h2><small id="depth_head_info">대기 중</small><img id="depth_head" alt="헤드 depth 입력 대기"></article>
 <article><h2>왼손 depth</h2><small id="depth_left_info">대기 중</small><img id="depth_left" alt="왼손 depth 입력 대기"></article>
 <article><h2>왼손 depth — 거리 필터</h2>
@@ -51,8 +49,7 @@ article{min-width:0}article img{width:100%;object-fit:contain}h2{font-size:19px}
 필터 화면은 선택한 거리 범위만 남기며, 처리 결과의 거리 숫자는 그대로 유지합니다.
 필터 전 화면의 표시 범위는 0.1~2.0m입니다.<br>
 각 depth는 해당 카메라 좌표계의 영상이며 RGB와 픽셀 정렬이 보장되지 않습니다.<br>
-초록 십자는 depth로 계산한 몸체 표면점입니다. 입구나 중심을 측정한 값은 아닙니다.<br>
-WAITING: 입력 없음 · UNSYNCED: RGB/depth 시간 불일치 · INVALID: 인식 조건 미충족</p>
+초록 십자는 depth로 계산한 몸체 표면점입니다. 입구나 중심을 측정한 값은 아닙니다.</p>
 <script>
 async function setFilter(){try{
  const r=await fetch('/filter',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -62,12 +59,7 @@ async function setFilter(){try{
  }catch(e){document.getElementById('filter_info').textContent=e.message;}}
 async function update(){try{
  const s=await (await fetch('/status',{cache:'no-store'})).json();
- document.getElementById('status').textContent=s.status+
- '\\n상태 수신 경과: '+(s.status_age===null?'없음':s.status_age.toFixed(1)+'초')+
- '\\n카메라 영상 경과: '+(s.image_age===null?'없음':s.image_age.toFixed(1)+'초');
- if(s.status_age===null || s.status_age>2 || (s.image_age!==null && s.image_age>2))
-  document.getElementById('status').textContent+='\\n⚠ 입력이 없거나 오래되었습니다.';
- if(s.has_image) document.getElementById('image').src='/image.jpg?t='+Date.now();
+ document.getElementById('status').textContent='연결됨';
  for(const name of ['head','left','right']){
    const d=s.depth[name], age=d.age===null?'없음':d.age.toFixed(1)+'초';
    document.getElementById('depth_'+name+'_info').textContent=

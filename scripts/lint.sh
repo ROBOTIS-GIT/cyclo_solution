@@ -41,7 +41,7 @@ clang-format --dry-run --Werror "${task_cpp_files[@]}"
 ruff check .
 ruff format --check .
 cmake-format --check CMakeLists.txt
-bash -n docker/container.sh docker/entrypoint.sh scripts/lint.sh scripts/test_perception.sh scripts/build_ai_engine.sh test/run_isolated.sh
+bash -n docker/container.sh docker/entrypoint.sh scripts/lint.sh scripts/test_perception.sh test/run_isolated.sh
 
 python3 - <<'PY'
 import json

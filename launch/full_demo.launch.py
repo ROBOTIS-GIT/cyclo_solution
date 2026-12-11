@@ -29,8 +29,6 @@ def generate_launch_description():
         DeclareLaunchArgument('speeds_config', default_value=str(package / 'config/speeds.yaml')),
         DeclareLaunchArgument('pour_fixed_config', default_value=str(package / 'config/pour_fixed_trajectory.yaml')),
         DeclareLaunchArgument('cup_topic', default_value='/perception_test_head/cup'),
-        # Head cup node is unused: the approach takes the cup from the left wrist (wrist_left_init).
-        DeclareLaunchArgument('start_head_perception', default_value='false'),
         DeclareLaunchArgument('viewer_host', default_value='0.0.0.0'),
         # Appends every d/l run's step and pick times to /root/demo_runs (subscribe-only).
         DeclareLaunchArgument('log_runs', default_value='true'),
@@ -43,8 +41,7 @@ def generate_launch_description():
             'cup_topic': LaunchConfiguration('cup_topic')}),
         include('perception_test.launch.py', {
             'use_sim_time': LaunchConfiguration('use_sim_time'),
-            'host': LaunchConfiguration('viewer_host'),
-            'head_perception': LaunchConfiguration('start_head_perception')},
+            'host': LaunchConfiguration('viewer_host')},
             IfCondition(LaunchConfiguration('start_cup_perception'))),
         Node(package='demo_1f', executable='demo_run_logger.py', name='demo_run_logger',
              output='log', parameters=[{'out_dir': LaunchConfiguration('runs_dir')}],

@@ -52,13 +52,6 @@ def make_handler(viewer):
                     self.send_error(503, "Waiting for depth image")
                     return
                 mime = "image/jpeg"
-            elif path == "/image.jpg":
-                with viewer.lock:
-                    content = viewer.jpeg
-                if content is None:
-                    self.send_error(503, "Waiting for image")
-                    return
-                mime = "image/jpeg"
             else:
                 self.send_error(404)
                 return

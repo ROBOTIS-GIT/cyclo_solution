@@ -7,8 +7,6 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 
 find_package(ament_cmake REQUIRED)
 find_package(ament_index_cpp REQUIRED)
-find_package(OpenCV REQUIRED COMPONENTS core imgproc dnn)
-find_package(cv_bridge REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(ffw_vision_msgs REQUIRED)
@@ -140,46 +138,6 @@ add_library(demo_roll_sampler SHARED src/moveit_plugins/roll_constraint_sampler.
 ament_target_dependencies(demo_roll_sampler moveit_core pluginlib rclcpp)
 pluginlib_export_plugin_description_file(moveit_core constraint_samplers.xml)
 
-add_library(cup_detector src/perception/ai_cup_detector.cpp)
-# Jetson uses TensorRT 10; ordinary workstations can use OpenCV CPU inference.
-find_path(TENSORRT_INCLUDE NvInfer.h PATH_SUFFIXES aarch64-linux-gnu x86_64-linux-gnu)
-find_library(TENSORRT_LIBRARY nvinfer)
-find_package(CUDAToolkit QUIET)
-if(TENSORRT_INCLUDE
-   AND TENSORRT_LIBRARY
-   AND CUDAToolkit_FOUND
-)
-  file(STRINGS "${TENSORRT_INCLUDE}/NvInferVersion.h" TRT_MAJOR_LINE
-       REGEX "^#define NV_TENSORRT_MAJOR "
-  )
-  if(TRT_MAJOR_LINE MATCHES "NV_TENSORRT_MAJOR 10")
-    target_compile_definitions(cup_detector PRIVATE DEMO_TENSORRT)
-    target_include_directories(cup_detector PRIVATE ${TENSORRT_INCLUDE})
-    target_link_libraries(cup_detector ${TENSORRT_LIBRARY} CUDA::cudart)
-    # Jetson driver libraries are injected by the NVIDIA runtime, absent during
-    # an ordinary Docker build. Direct executable symbols remain link-checked.
-    target_link_options(cup_detector INTERFACE "-Wl,--allow-shlib-undefined")
-  endif()
-endif()
-target_include_directories(
-  cup_detector PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-                      $<INSTALL_INTERFACE:include> ${OpenCV_INCLUDE_DIRS}
-)
-target_link_libraries(cup_detector ${OpenCV_LIBS})
-add_executable(perception_node src/perception/perception_node.cpp)
-ament_target_dependencies(
-  perception_node
-  rclcpp
-  sensor_msgs
-  std_msgs
-  cv_bridge
-  tf2
-  ament_index_cpp
-  tf2_ros
-  tf2_geometry_msgs
-)
-target_link_libraries(perception_node cup_detector "${typesupport_target}")
-
 add_executable(handover_demo_node src/nodes/main.cpp)
 target_link_libraries(handover_demo_node demo_tasks)
 add_executable(check_feedback src/nodes/check_feedback.cpp)
@@ -197,20 +155,20 @@ install(TARGETS check_handover_return RUNTIME DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS tools/plot_return_compare.py tools/trajectory_limits.py tools/demo_run_logger.py
                  tools/summarize_runs.py tools/plot_runs.py DESTINATION lib/${PROJECT_NAME})
 install(
-  TARGETS demo_runtime demo_motions demo_tasks cup_detector
+  TARGETS demo_runtime demo_motions demo_tasks
   EXPORT export_demo_modules
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
 )
 install(
-  TARGETS handover_demo_node check_feedback perception_node demo_start_state_adapter
+  TARGETS handover_demo_node check_feedback demo_start_state_adapter
           demo_roll_sampler
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION lib/${PROJECT_NAME}
 )
 install(DIRECTORY include/ DESTINATION include)
-install(DIRECTORY config launch models DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 install(PROGRAMS scripts/perception_viewer.py scripts/action_runner.py scripts/wrist_perception.py
                  scripts/wrist_cup_init.py scripts/wrist_cup_check.py scripts/wrist_table_init.py
                  scripts/wrist_basket_init.py
@@ -241,10 +199,8 @@ if(BUILD_TESTING)
   ament_add_gtest(test_demo_task test/test_demo_task.cpp TIMEOUT 120)
   target_link_libraries(test_demo_task demo_tasks)
   set_tests_properties(test_demo_task PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=151;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
-  ament_add_gtest(test_ai_cup test/test_ai_cup.cpp TIMEOUT 30)
-  target_link_libraries(test_ai_cup cup_detector)
   ament_add_gtest(test_cup test/test_cup.cpp test/test_cup_tf.cpp test/test_tcp_roll.cpp TIMEOUT 60)
-  target_link_libraries(test_cup demo_tasks cup_detector)
+  target_link_libraries(test_cup demo_tasks)
   ament_target_dependencies(test_cup pluginlib)
   set_tests_properties(test_cup PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp")
   ament_add_gtest(test_pour_fixed test/test_pour_fixed.cpp TIMEOUT 30)
@@ -293,6 +249,5 @@ ament_export_dependencies(
   tf2_geometry_msgs
   trajectory_msgs
   ruckig
-  OpenCV
 )
 ament_package()

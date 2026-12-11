@@ -115,7 +115,6 @@ colcon build --base-paths /root/ros2_ws/src/demo_1f /root/ros2_ws/src/demo_1f/mo
 ROS 2 Jazzy 데모. 핸드오버, 셀 놓기, 컵 파지 전 접근을 각각 실행합니다.
 
 - `/handover`: 왼손→오른손 또는 오른손→왼손의 고정 핸드오버.
-- 헤드 RGB-D 카메라: YOLOv8n-seg 컵 몸체 검출 + depth로 표면 XYZ 계산.
 - 왼손 손목 depth: 초기 자세에서 컵 입구 위치를 저장. 현재 컵 접근의 기본 입력.
 - `/approach_cup`: 저장된 컵 위치(초기 자세 왼손 손목) 근처까지 TCP 이동.
 - `/refine_cup`: 손목캠 입구 관측 → 보정·하강 이동 → 그리퍼 열기.
@@ -233,7 +232,7 @@ MoveIt 계획을 이어 시간 재계산하며, 그리퍼 인계 단계는 순�
 속도 제한을 적용한 실제 명령 시간과 컨트롤러 성공 응답을 기다린 뒤 주는 손을 엽니다.
 물체 파지는 확인하지 않으며, 다른 그리퍼 단계와 오류·취소 처리는 기존대로 유지합니다.
 
-### 헤드캠 인식과 브라우저
+### 컵 인식 브라우저
 
 카메라 bringup을 켠 상태에서 로봇 **호스트**의 별도 터미널:
 
@@ -249,9 +248,8 @@ ros2 launch demo_1f perception_test.launch.py \
 ```
 
 브라우저: `http://192.168.6.2:8765/`
-출력 토픽: `/perception_test_head/cup`
 
-화면은 헤드 인식 RGB와 헤드·왼손·오른손 depth를 함께 보여줍니다. 원본 숫자 depth는
+화면은 손목 컵 인식 결과와 헤드·왼손·오른손 depth를 함께 보여줍니다. 원본 숫자 depth는
 흑백으로 표시하며 가까울수록 밝습니다(표시 범위 0.1~2.0m). 카메라 colorizer는 꺼서
 손목 depth의 16UC1(mm) 값을 유지합니다. 왼손 거리 필터는 기본 22~38cm만 남기고
 나머지 픽셀을 0으로 만듭니다. 웹의 최소·최대(cm) 입력으로 실행 중 범위를 바꿀 수 있습니다.
@@ -271,28 +269,8 @@ ROS 파라미터로 지정합니다. 필터 후 숫자 영상은 `~/left/depth_f
 가림 때문에 나뉘거나 책상과 붙은 컵은 누락될 수 있습니다.
 `/depth/left_candidate.jpg` 및 `/status`의 `candidate`에서 같은 진단 결과를 확인할 수 있습니다.
 
-`config/perception_test.yaml`에서 RGB/depth/CameraInfo 토픽을 설정합니다.
-입력은 같은 optical frame·해상도에 등록된 rectified RGB와 depth여야 합니다.
-32FC1 depth는 m, 16UC1은 mm로 해석합니다. RGB/depth 시각 차이는 40ms 이내여야 합니다.
-
-```bash
-# ROI를 좁히거나 GPU 사용을 명시하는 예시 (호스트)
-bash /home/robotis/demo_1f/scripts/test_perception.sh \
-  ai_backend:=tensorrt ai_score:=0.35 'roi:=[0,0,672,376]'
-```
-
-YOLO는 컵 마스크를 찾고, 마스크 안의 유효 depth와 CameraInfo로 XYZ를 계산합니다.
-여러 컵·잘린 후보·부족한 depth·오래된 영상은 거절합니다. 검정색 자체로 분류하지 않습니다.
-BODY XYZ는 **보이는 표면점**이며 컵 중심이나 입구 실측값이 아닙니다.
-모델·TensorRT 엔진에 관한 내용은 [models/README.md](models/README.md)를 참고하세요.
-
-뷰어 없이 `/perception/cup`만 발행하려면 `config/perception.yaml`의 헤드 토픽을 채운 후:
-
-```bash
-ros2 launch demo_1f perception.launch.py config:=/demo_config/perception.yaml
-```
-
-인식 노드를 중복 실행하지 마세요. 뷰어는 이미지·상태만 표시하며 로봇 명령을 보내지 않습니다.
+`config/perception_test.yaml`에서 헤드 depth 토픽(`depth_topic`)과 뷰어 포트를 설정합니다.
+뷰어는 이미지·상태만 표시하며 로봇 명령을 보내지 않습니다.
 
 ### 초기 자세 왼손 손목캠 컵 위치
 
@@ -469,7 +447,6 @@ src/
     state/                   관절 피드백, 컵 관측·헤드 위치 추적, TF, 상태 공유
     execution/               실행 수명, MoveIt 목표, 경로 준비, 그리퍼, 완료 판정
     geometry/                TCP 각도 계산
-  perception/                헤드 YOLO + depth 인식
   moveit_plugins/            관절 경계 보정, TCP 자세 제약 샘플러
 scripts/
   action_runner.py           사람이 입력하는 액션 실행기
@@ -506,7 +483,7 @@ test/                        기하, 상태 전이, 취소, ROS/웹 회귀 테�
 ## 모듈 구성과 재사용
 
 빌드 라이브러리는 `demo_runtime`(피드백·실행), `demo_motions`(모션),
-`demo_tasks`(액션 서버), `cup_detector`(헤드 인식)로 나뉩니다.
+`demo_tasks`(액션 서버)로 나뉩니다.
 ROS 패키지·액션 이름·메뉴 번호는 유지합니다. 공개 C++ 헤더는 역할별 하위 경로로 이동했습니다.
 
 `main.cpp`에서 컵 모션을 등록합니다. TaskManager에는 구체적인 컵 모션 클래스가 들어가지 않습니다.
@@ -562,12 +539,11 @@ python3 test/test_table_geometry.py
 ```
 
 테스트는 핸드오버 양방향, 시작 시 무동작, 취소·피드백 검증, BODY+지연 TF 접근,
-롤 범위, 목표 높이, 그리퍼 미변경, AI 마스크/depth 처리를 검사합니다.
+롤 범위, 목표 높이, 그리퍼 미변경을 검사합니다.
 컨트롤러 통합 테스트는 GenericSystem 가상 하드웨어이며 물체 접촉·실제 grasp를 검증하지 않습니다.
 
 평면 추정·셀 투하 액션은 포함하지 않습니다. 왼손 depth 입구 추정과 TCP 중심 보정은 아래 별도 액션으로 제공합니다.
 이전 실행의 `placement_config`는 이제 `approach_config`이며 파일은 `approach.yaml`입니다.
-헤드 인식 테스트는 `camera`/`detector` 선택 없이 위 명령으로 실행합니다.
 
 
 ## 왼손 손목캠 입구 보정

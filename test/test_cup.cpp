@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <functional>
 #include <gtest/gtest.h>
-#include <opencv2/imgproc.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2_ros/static_transform_broadcaster.h>
 #include <thread>
