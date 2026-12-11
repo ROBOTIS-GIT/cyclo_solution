@@ -4,6 +4,9 @@
 #include <vector>
 
 namespace demo_1f {
+// Saved cup source for FIND_CUP and the cup view: the left wrist rim at the initial pose.
+inline constexpr char kCupSource[] = "wrist_left_init";
+
 struct ApproachConfig {
   double cup_height{.165}, inner_radius{.045}, wall_thickness{.005};
   double scene_radius{.044}, scene_margin{.01}; // MoveIt cup: rim outer radius + min(error, margin).
@@ -18,7 +21,6 @@ struct ApproachConfig {
   bool fixed_pose{true};       // MOVE_TO_OBSERVE tries a full-pose Pilz PTP before the OMPL range goal.
   double tcp_pitch_deg{40};    // Fixed-pose downward pitch.
   double forward_offset{.025}; // Horizontal TCP target shift along the nominal hand heading, meters.
-  std::string cup_source{"head"}; // head (YOLO BODY) or wrist_left_init (initial-pose rim).
   double refine_pitch_step_deg{5.0}, refine_max_correction{.12};
   double refine_view_wait{1.0}; // Fresh images without stability progress before changing view.
   double refine_clearance{.05}, refine_wait{3.0};

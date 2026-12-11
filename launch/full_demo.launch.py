@@ -29,7 +29,7 @@ def generate_launch_description():
         DeclareLaunchArgument('speeds_config', default_value=str(package / 'config/speeds.yaml')),
         DeclareLaunchArgument('pour_fixed_config', default_value=str(package / 'config/pour_fixed_trajectory.yaml')),
         DeclareLaunchArgument('cup_topic', default_value='/perception_test_head/cup'),
-        # Head cup node is unused while approach.yaml cup_source is wrist_left_init.
+        # Head cup node is unused: the approach takes the cup from the left wrist (wrist_left_init).
         DeclareLaunchArgument('start_head_perception', default_value='false'),
         DeclareLaunchArgument('viewer_host', default_value='0.0.0.0'),
         # Appends every d/l run's step and pick times to /root/demo_runs (subscribe-only).

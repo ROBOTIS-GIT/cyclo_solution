@@ -144,7 +144,7 @@ bool ApproachCupMotion::begin_cup_view() {
 }
 
 void ApproachCupMotion::count_view_frame() {
-  const auto frame = context_.cup_observation(cup_id_, config_.cup_source);
+  const auto frame = context_.cup_observation(cup_id_, kCupSource);
   if (!frame || !context_.cup_acquired_after(*frame, phase_started_)) return;
   const int64_t stamp = rclcpp::Time(frame->observation.header.stamp).nanoseconds();
   if (stamp == view_last_stamp_) return;

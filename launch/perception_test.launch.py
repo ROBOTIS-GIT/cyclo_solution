@@ -162,7 +162,7 @@ def generate_launch_description():
         "host": "127.0.0.1",
         "port": "",
         "use_sim_time": "false",
-        "head_perception": "true",  # head YOLO cup node; only used when cup_source: head
+        "head_perception": "true",  # head YOLO cup node; not used by the cup approach
     }
     return LaunchDescription(
         [DeclareLaunchArgument(name, default_value=value) for name, value in defaults.items()]

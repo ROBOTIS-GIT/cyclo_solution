@@ -180,16 +180,6 @@ TEST(ApproachGeometry, RejectsInvalidConfiguration) {
   }
 }
 
-TEST(ApproachGeometry, AcceptsOnlyKnownCupSources) {
-  ApproachConfig config = test_approach_config();
-  for (const std::string source : {"head", "wrist_left_init"}) {
-    config.cup_source = source;
-    EXPECT_TRUE(config.validate("left").empty()) << source;
-  }
-  config.cup_source = "wrist_left";
-  EXPECT_FALSE(config.validate("left").empty());
-}
-
 TEST(ApproachGeometry, CupCheckSettingsAreValidated) {
   ApproachConfig config = test_approach_config();
   EXPECT_TRUE(config.validate("left").empty()); // Default off with refine_observe true.
@@ -1875,7 +1865,7 @@ protected:
     o.observation_type = msg::CupObservation::BODY;
     o.header.frame_id = robot.planning_frame;
     o.header.stamp = node->now();
-    o.source = config.cup_source;
+    o.source = kCupSource;
     o.cup_id = "cup";
     o.valid = valid;
     o.detail = detail;
@@ -2925,7 +2915,7 @@ TEST_F(ApproachFixture, PickGoesOnOneFreshFrameNearTheSavedCup) {
   ASSERT_TRUE(pick.start("left", "cup", reason, true));
   for (int i = 0; i < 30 && pick.running(); ++i) {
     feedback(0);
-    if (i == 1) observe("head", .004); // One frame after the start, 4 mm away.
+    if (i == 1) observe(kCupSource, .004); // One frame after the start, 4 mm away.
     complete();
     pick.tick();
   }
@@ -2947,13 +2937,13 @@ TEST_F(ApproachFixture, PickWaitsForThreeFramesWhenTheCupMovedOver5mm) {
   ASSERT_TRUE(pick.start("left", "cup", reason, true));
   for (int i = 0; i < 30 && pick.running(); ++i) {
     feedback(0);
-    if (i == 1) observe("head", .006); // 6 mm away: one frame is not enough.
+    if (i == 1) observe(kCupSource, .006); // 6 mm away: one frame is not enough.
     complete();
     pick.tick();
   }
   ASSERT_TRUE(pick.running());
   EXPECT_TRUE(scene.scenes.empty());
-  observe("head", .006, true, .09, 2);
+  observe("head", .006, true, .09, 3); // The fixture's saved-cup track (source "head").
   for (int i = 0; i < 30 && pick.running(); ++i) {
     feedback(0);
     complete();

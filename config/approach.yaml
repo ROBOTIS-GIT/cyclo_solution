@@ -1,9 +1,6 @@
 handover_demo:
   ros__parameters:
     approach:
-      # head (YOLO) or wrist_left_init (left wrist rim at initial pose)m
-      cup_source: wrist_left_init
-      # BODY Z is assumed at cup middle for this test; it is not a measured opening.
       # Cup model top = BODY Z + height/2. TCP target = BODY Z + height + offset_z.
       cup_height: 0.135
       inner_radius: 0.0375
@@ -11,36 +8,25 @@ handover_demo:
       # MoveIt cup cylinder only: rim outer radius
       scene_radius: 0.0425
       scene_margin: 0.01
-      offset_xy: [0.0, 0.0] # forward_offset now shifts the target along the hand heading.
-      offset_z: -0.035 # TCP ~32 mm above the rim (was -0.05 with the 165 mm cup); cup model unchanged.
+      max_position_error: 0.15
+      max_age: 900.0 # Keep the last confirmed head BODY location through temporary occlusion.
+      observation_timeout: 4.0 # Wait for the background tracker only when no usable saved cup exists.
       # Goal-only body-frame hand tilt: forward=-TCP Z; up/camera=+TCP X. Yaw can be restricted to forward/inward.
       tcp_roll_limit_deg: 10.0
       tcp_pitch_min_deg: 20.0
       tcp_pitch_limit_deg: 60.0
       tcp_pitch_downward_only: true # Hand elevation -60..-20 deg; internal pitch +20..+60.
       tcp_yaw_inward_only: true # Left -90..0 deg; right 0..90 deg, goal only.
-      tcp_yaw_deg: -45.0 # Left-hand heading over the cup, same as pick approach_yaw_deg; mirrored right.
       tcp_yaw_limit_deg: 0.0 # Goal heading tolerance; 0 = any heading in the inward range.
       # MOVE_TO_OBSERVE: full pose (tcp_yaw_deg, tcp_pitch_deg) by Pilz PTP first; OMPL with the ranges above if it fails before motion.
       fixed_pose: true
+      tcp_yaw_deg: -45.0 # Left-hand heading over the cup, same as pick approach_yaw_deg; mirrored right.
       tcp_pitch_deg: 40.0 # Fixed-pose downward pitch; within tcp_pitch_min_deg..tcp_pitch_limit_deg.
       forward_offset: 0.025 # TCP target pushed this far along the hand heading (held cell sits behind the tip).
+      offset_xy: [0.0, 0.0] # forward_offset now shifts the target along the hand heading.
+      offset_z: -0.035 # TCP ~32 mm above the rim (was -0.05 with the 165 mm cup); cup model unchanged.
       other_arm_return_sequence: right_return # handover.yaml sequence run with the approach; "" = off
       place_return_sequence: cup_right_return # Right return beside menu 0 PLACE_CUP; "" = right_return
-      max_position_error: 0.15
-      max_age: 900.0 # Keep the last confirmed head BODY location through temporary occlusion.
-      observation_timeout: 4.0 # Wait for the background tracker only when no usable saved cup exists.
-      # Wrist refinement action, separate from coarse approach.
-      refine_observe: false # false: open at the approach pose; the saved wrist rim is accurate enough.
-      cup_check: "off" # Wrist rim check before that release: "off", log (judge, release as before), "on" (judge and act). Quote "on"/"off": bare YAML reads them as bool. 2026-12-09: off, the cup view measures the cup before the approach instead.
-      cup_check_baseline_xy: [0.001, -0.005] # Found minus saved rim center of an unmoved cup (2026-12-07 log-mode runs, 6 rounds).
-      cup_check_release_max: 0.010 # Offset after the baseline up to this: release in place.
-      cup_check_correct_max: 0.030 # Up to this: horizontal correction, then release; beyond: CUP_MOVED stop.
-      cup_check_frames: 10 # Frames collected at most.
-      cup_check_min_found: 6 # FOUND frames needed for the offset verdict.
-      cup_check_min_absent: 3 # Too few FOUND: this many ABSENT frames stop (CUP_MOVED); fewer is UNCLEAR (occluded) and releases.
-      cup_check_wait: 1.0 # Seconds to collect frames; none at all: WRIST_INPUT_MISSING.
-      cup_check_agree: 0.003 # A first CORRECT/STOP is re-checked; two corrections within this use their mean, else stop.
       # Cup view (2026-12-09): after the cell handover, PTP to a pose that sees the rim past the held
       # cell, measure the cup again (one wrist_cup_init VALID_VIEW frame, xy only: the saved rim z
       # is kept), then LIN to the release pose above it. No new cup in cup_view_wait, or one beyond
@@ -55,12 +41,23 @@ handover_demo:
       cup_view_max_shift: 0.15 # m; a farther new cup goes to the initial-pose recovery
       cup_moved_recoveries: 2 # CUP_MOVED (on mode): left arm home holding the cell, new cup, approach again; 0 = operator wait.
       cup_recover_timeout: 5.0 # Seconds at the initial pose for a new cup estimate; none: CUP_NOT_FOUND, operator resume.
+      # Wrist refinement action, separate from coarse approach.
+      refine_observe: false # false: open at the approach pose; the saved wrist rim is accurate enough.
+      refine_gripper_open: 0.3
+      cup_check: "off" # Wrist rim check before that release: "off", log (judge, release as before), "on" (judge and act). Quote "on"/"off": bare YAML reads them as bool. 2026-12-09: off, the cup view measures the cup before the approach instead.
+      cup_check_baseline_xy: [0.001, -0.005] # Found minus saved rim center of an unmoved cup (2026-12-07 log-mode runs, 6 rounds).
+      cup_check_release_max: 0.010 # Offset after the baseline up to this: release in place.
+      cup_check_correct_max: 0.030 # Up to this: horizontal correction, then release; beyond: CUP_MOVED stop.
+      cup_check_frames: 10 # Frames collected at most.
+      cup_check_min_found: 6 # FOUND frames needed for the offset verdict.
+      cup_check_min_absent: 3 # Too few FOUND: this many ABSENT frames stop (CUP_MOVED); fewer is UNCLEAR (occluded) and releases.
+      cup_check_wait: 1.0 # Seconds to collect frames; none at all: WRIST_INPUT_MISSING.
+      cup_check_agree: 0.003 # A first CORRECT/STOP is re-checked; two corrections within this use their mean, else stop.
       refine_pitch_step_deg: 5.0
       refine_pitch_ceiling_deg: 75.0
       refine_search_timeout: 15.0
       refine_max_correction: 0.12
       refine_lower_distance: 0.03
-      refine_gripper_open: 0.3 # 2026-11-26: half open (69 mm) drops the cell; was 0.0
       refine_clearance: 0.05
       refine_wait: 3.0
       refine_view_wait: 1.0

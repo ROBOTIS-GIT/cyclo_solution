@@ -47,9 +47,6 @@ std::string ApproachConfig::validate(const std::string & arm) const {
       scene_margin > .1) {
     return "Cup scene radius must be at most 0.3 m and its margin 0..0.1 m";
   }
-  if (cup_source != "head" && cup_source != "wrist_left_init") {
-    return "Cup source must be head or wrist_left_init";
-  }
   if (cup_height > .5 || inner_radius > .3 || max_position_error > .2 || travel_scale > 1 ||
       offset_xy.size() != 2 ||
       !std::all_of(offset_xy.begin(),
@@ -210,7 +207,6 @@ ApproachConfig load_approach_config(rclcpp::Node & node, const SpeedConfig & spe
   number("cup_view_wait", c.cup_view_wait);
   number("cup_view_max_shift", c.cup_view_max_shift);
   c.offset_xy = node.declare_parameter("approach.offset_xy", c.offset_xy, descriptor);
-  c.cup_source = node.declare_parameter("approach.cup_source", c.cup_source, descriptor);
   c.other_arm_return_sequence = node.declare_parameter(
       "approach.other_arm_return_sequence", c.other_arm_return_sequence, descriptor);
   c.place_return_sequence = node.declare_parameter(

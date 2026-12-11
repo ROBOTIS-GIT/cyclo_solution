@@ -51,7 +51,7 @@ def run_approach(node, tf_buffer, root, work, processes, start, wait, urdf_path,
             "approach_config:=" + str(approach_config),
         ],
     )
-    publisher = node.create_publisher(CupObservation, "/perception/cup", 10)
+    publisher = node.create_publisher(CupObservation, "/perception/wrist_cup", 10)
     delayed_tf = TransformBroadcaster(node)
 
     roll_samples = []
@@ -85,7 +85,7 @@ def run_approach(node, tf_buffer, root, work, processes, start, wait, urdf_path,
         observation.observation_type = CupObservation.BODY
         observation.header.frame_id = "cup_test_head_camera"
         observation.header.stamp = (now - rclpy.duration.Duration(seconds=0.05)).to_msg()
-        observation.source, observation.cup_id = "head", "cup"
+        observation.source, observation.cup_id = "wrist_left_init", "cup"
         observation.valid, observation.inner_radius = True, radius
         observation.body_position.x = position.x
         observation.body_position.y = position.y

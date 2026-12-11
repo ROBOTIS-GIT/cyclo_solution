@@ -31,9 +31,9 @@ article{min-width:0}article img{width:100%;object-fit:contain}h2{font-size:19px}
 <pre id="status">연결 중…</pre>
 <div class="grid"><article><h2>초기 자세 왼손 컵 위치 (FIND_CUP 입력)</h2><small id="init_info">대기 중</small>
 <img id="init" alt="초기 자세 컵 위치 대기"><p class="note">왼팔이 초기 자세일 때만 계산 · 초록/빨강 윤곽: 탁자 위 컵 높이 영역 ·
-파랑 점: 입구 띠 · 자홍 원/십자: 입구 중심. VALID_INIT 값을 <code>cup_source: wrist_left_init</code>일 때 컵 접근에 사용합니다.</p></article>
+파랑 점: 입구 띠 · 자홍 원/십자: 입구 중심. VALID_INIT 값을 컵 접근에 사용합니다.</p></article>
 <article><h2>헤드 컵 인식 RGB</h2><img id="image" alt="RGB 입력을 기다립니다">
-<p class="note"><code>cup_source: head</code>일 때만 컵 접근에 사용합니다.</p></article>
+<p class="note">컵 접근에는 사용하지 않습니다.</p></article>
 <article><h2>헤드 depth</h2><small id="depth_head_info">대기 중</small><img id="depth_head" alt="헤드 depth 입력 대기"></article>
 <article><h2>왼손 depth</h2><small id="depth_left_info">대기 중</small><img id="depth_left" alt="왼손 depth 입력 대기"></article>
 <article><h2>왼손 depth — 거리 필터</h2>

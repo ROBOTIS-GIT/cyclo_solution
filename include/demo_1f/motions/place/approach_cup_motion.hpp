@@ -40,7 +40,7 @@ private:
   // No usable new cup: closes the view request and ends with CUP_VIEW_FAILED (TaskManager
   // recovery: left arm home holding the cell, measure again, approach without the view).
   void view_failed(const std::string & why);
-  void count_view_frame();               // Tallies new cup_source frames during VIEW_CUP.
+  void count_view_frame();               // Tallies new kCupSource frames during VIEW_CUP.
   std::string view_frame_summary() const; // e.g. "VALID 1, RIM_UNCERTAIN 6"
   bool begin_view_line();
   bool record_start_joints(); // start_joints_ for arm_unmoved(); false: failed (joint missing)

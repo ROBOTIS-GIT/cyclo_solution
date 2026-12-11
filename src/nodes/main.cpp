@@ -64,7 +64,7 @@ int main(int argc, char ** argv) {
         {approach_config.inner_radius,
             approach_config.wall_thickness,
             approach_config.max_position_error,
-            approach_config.cup_source});
+            demo_1f::kCupSource});
     demo_1f::TrajectoryExecutor trajectory_executor(*node, config, robot_context);
     demo_1f::HeadCommander head_commander(*node, config, robot_context);
     demo_1f::HandoverMotion handover_motion(config, robot_context, trajectory_executor);

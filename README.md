@@ -117,7 +117,7 @@ ROS 2 Jazzy 데모. 핸드오버, 셀 놓기, 컵 파지 전 접근을 각각 �
 - `/handover`: 왼손→오른손 또는 오른손→왼손의 고정 핸드오버.
 - 헤드 RGB-D 카메라: YOLOv8n-seg 컵 몸체 검출 + depth로 표면 XYZ 계산.
 - 왼손 손목 depth: 초기 자세에서 컵 입구 위치를 저장. 현재 컵 접근의 기본 입력.
-- `/approach_cup`: 저장된 컵 위치(`cup_source`: 손목 또는 헤드캠) 근처까지 TCP 이동.
+- `/approach_cup`: 저장된 컵 위치(초기 자세 왼손 손목) 근처까지 TCP 이동.
 - `/refine_cup`: 손목캠 입구 관측 → 보정·하강 이동 → 그리퍼 열기.
   `approach.refine_observe: false`(현재 설정)이면 관측·보정 없이 접근 위치에서 바로 엽니다.
 - `/pick_cup`: 그리퍼 열기 → 파지 전 위치 → 수평 직선 삽입 → 닫기 → 컵 attach → 들어 올린 채 정지.
@@ -311,8 +311,8 @@ ros2 launch demo_1f perception.launch.py config:=/demo_config/perception.yaml
 | `position_error` | 0.06m (헤드 호환 게이트용; 충돌 원기둥 반지름은 0.044 + 0.01 = 0.054m) |
 | 시야 | 탁자 기준 대략 x 0.35~0.75m, y 0~0.45m (그리퍼 가림 제외) |
 
-`config/approach.yaml`의 `cup_source: wrist_left_init`이면 FIND_CUP이 이 저장값을 사용하고,
-`head`이면 기존 헤드 YOLO 값을 사용합니다. 왼팔이 핸드오버로 움직이면 관측을 멈추고 마지막 값을 `max_age` 동안 유지합니다.
+FIND_CUP은 이 저장값을 사용합니다(헤드 YOLO 값은 컵 접근에 쓰지 않음).
+왼팔이 핸드오버로 움직이면 관측을 멈추고 마지막 값을 `max_age` 동안 유지합니다.
 웹 뷰어(8765)의 **초기 자세 왼손 컵 위치** 패널에서 영역(윤곽)·입구 점(파랑)·원/중심(자홍)과 상태를 확인합니다.
 같은 내용은 `/wrist_cup_init/status`, `/wrist_cup_init/image` 토픽으로도 발행합니다.
 탁자 높이가 바뀌면 `table_z:=` launch 인자로 지정합니다.
@@ -398,7 +398,7 @@ ros2 action send_goal /approach_cup demo_1f/action/ApproachCup \
 
 | 항목 | 동작 |
 |---|---|
-| 컵 위치 | `cup_source`: `wrist_left_init`(초기 자세 손목 입구) 또는 `head`(헤드 YOLO) |
+| 컵 위치 | `wrist_left_init`(초기 자세 손목 입구) 고정 |
 | 목표 XYZ | BODY X/Y + `offset_xy`, BODY Z + `cup_height` + `offset_z` (현재 0.135 − 0.035 = +0.100m, 입구 위 약 3.2cm) |
 | 컵 높이 | 0.135m(2026-11-30 곧은 컵, 바깥 Ø85·안 Ø75); 목표 Z에 다른 여유·불확실성 높이를 추가하지 않음 |
 | 컵 충돌 모델 | BODY Z를 중간 높이로 가정, 모델 입구는 Z+6.75cm |

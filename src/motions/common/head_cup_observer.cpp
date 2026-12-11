@@ -71,9 +71,9 @@ bool HeadCupObserver::poll_frame(const std::string & cup_id,
     std::string & reason,
     TimePoint after,
     double * position_error) const {
-  const auto frame = context_.cup_observation(cup_id, config_.cup_source);
+  const auto frame = context_.cup_observation(cup_id, kCupSource);
   if (!frame) {
-    reason = "No current " + config_.cup_source + " frame";
+    reason = std::string("No current ") + kCupSource + " frame";
     return false;
   }
   if (!check(*frame, reason)) return false;
