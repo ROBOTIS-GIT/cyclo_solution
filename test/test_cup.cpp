@@ -1617,7 +1617,6 @@ TEST_F(ApproachFixture, RefinementRejectsDistantTargetAndUnsupportedArm) {
 }
 
 TEST_F(ApproachFixture, PreviewBothArmsNeverSendsSceneOrMotion) {
-  config.offset_xy = {.03, -.04};
   executor.stationary = false;
   scene.pending = true;
   for (const std::string arm : {"left", "right"}) {
@@ -1626,8 +1625,8 @@ TEST_F(ApproachFixture, PreviewBothArmsNeverSendsSceneOrMotion) {
     capture_initial();
     EXPECT_TRUE(motion->result().sequence_completed);
     EXPECT_FALSE(motion->at_observation_pose());
-    EXPECT_NEAR(motion->approach_target().pose.position.x, .57, 1e-9);
-    EXPECT_NEAR(motion->approach_target().pose.position.y, -.04, 1e-9);
+    EXPECT_NEAR(motion->approach_target().pose.position.x, .54, 1e-9);
+    EXPECT_NEAR(motion->approach_target().pose.position.y, 0, 1e-9);
     EXPECT_NEAR(motion->approach_target().pose.position.z, .84 + config.cup_height, 1e-9);
   }
   EXPECT_TRUE(executor.steps.empty());

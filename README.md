@@ -377,7 +377,7 @@ ros2 action send_goal /approach_cup demo_1f/action/ApproachCup \
 | 항목 | 동작 |
 |---|---|
 | 컵 위치 | `wrist_left_init`(초기 자세 손목 입구) 고정 |
-| 목표 XYZ | BODY X/Y + `offset_xy`, BODY Z + `cup_height` + `offset_z` (현재 0.135 − 0.035 = +0.100m, 입구 위 약 3.2cm) |
+| 목표 XYZ | BODY X/Y + 손 방향으로 `forward_offset`, BODY Z + `cup_height` + `offset_z` (현재 0.135 − 0.035 = +0.100m, 입구 위 약 3.2cm) |
 | 컵 높이 | 0.135m(2026-11-30 곧은 컵, 바깥 Ø85·안 Ø75); 목표 Z에 다른 여유·불확실성 높이를 추가하지 않음 |
 | 컵 충돌 모델 | BODY Z를 중간 높이로 가정, 모델 입구는 Z+6.75cm |
 | 수평 충돌 범위 | 측정한 입구 바깥 반지름 `scene_radius`(0.0425m) + 관측 불확실성(최대 `scene_margin` 0.01m). BODY 오차는 게이트상 0.05m 이상이라 손목 초기·헤드 모두 상한 0.01이 적용됨 (헤드는 사용하지 않음) |

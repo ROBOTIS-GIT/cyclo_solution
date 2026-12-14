@@ -18,25 +18,25 @@ handover_demo:
       tcp_pitch_downward_only: true # Hand elevation -60..-20 deg; internal pitch +20..+60.
       tcp_yaw_inward_only: true # Left -90..0 deg; right 0..90 deg, goal only.
       tcp_yaw_limit_deg: 0.0 # Goal heading tolerance; 0 = any heading in the inward range.
-      # MOVE_TO_OBSERVE: full pose (tcp_yaw_deg, tcp_pitch_deg) by Pilz PTP first; OMPL with the ranges above if it fails before motion.
+      # Release pose (tcp_yaw_deg, tcp_pitch_deg). cup_view on: view PTP -> re-measure -> LIN here;
+      # without the view, Pilz PTP. Either fails before motion: OMPL with the ranges above.
       fixed_pose: true
       tcp_yaw_deg: -45.0 # Left-hand heading over the cup, same as pick approach_yaw_deg; mirrored right.
       tcp_pitch_deg: 40.0 # Fixed-pose downward pitch; within tcp_pitch_min_deg..tcp_pitch_limit_deg.
       forward_offset: 0.025 # TCP target pushed this far along the hand heading (held cell sits behind the tip).
-      offset_xy: [0.0, 0.0] # forward_offset now shifts the target along the hand heading.
-      offset_z: -0.035 # TCP ~32 mm above the rim (was -0.05 with the 165 mm cup); cup model unchanged.
+      offset_z: -0.035 # TCP ~32 mm above the rim; cup model unchanged.
       other_arm_return_sequence: right_return # handover.yaml sequence run with the approach; "" = off
       place_return_sequence: cup_right_return # Right return beside menu 0 PLACE_CUP; "" = right_return
-      # Cup view (2026-12-09): after the cell handover, PTP to a pose that sees the rim past the held
+      # Cup view: after the cell handover, PTP to a pose that sees the rim past the held
       # cell, measure the cup again (one wrist_cup_init VALID_VIEW frame, xy only: the saved rim z
       # is kept), then LIN to the release pose above it. No new cup in cup_view_wait, or one beyond
       # cup_view_max_shift: CUP_VIEW_FAILED, and the demo measures again from the initial pose
       # (cup_moved_recoveries, cup_recover_timeout; that approach skips the view). "off": the old
       # approach straight to the saved cup. Quote "on"/"off".
       cup_view: "on"
-      cup_view_pitch_deg: 70.0 # 2026-12-09 offline check: rim seen whole for a cup moved up to 10 cm
+      cup_view_pitch_deg: 70.0 # Offline check: rim seen whole for a cup moved up to 10 cm
       cup_view_back: 0.188 # TCP behind the saved rim along tcp_yaw_deg, m
-      cup_view_up: 0.037 # TCP above the saved rim, m (2026-12-09 offline IK and path check)
+      cup_view_up: 0.037 # TCP above the saved rim, m (offline IK and path check)
       cup_view_wait: 3.0 # s for one VALID_VIEW frame (wrist_cup_init: 3 stable fits, >= 0.4 s)
       cup_view_max_shift: 0.15 # m; a farther new cup goes to the initial-pose recovery
       cup_moved_recoveries: 2 # CUP_MOVED (on mode): left arm home holding the cell, new cup, approach again; 0 = operator wait.
@@ -44,8 +44,8 @@ handover_demo:
       # Wrist refinement action, separate from coarse approach.
       refine_observe: false # false: open at the approach pose; the saved wrist rim is accurate enough.
       refine_gripper_open: 0.3
-      cup_check: "off" # Wrist rim check before that release: "off", log (judge, release as before), "on" (judge and act). Quote "on"/"off": bare YAML reads them as bool. 2026-12-09: off, the cup view measures the cup before the approach instead.
-      cup_check_baseline_xy: [0.001, -0.005] # Found minus saved rim center of an unmoved cup (2026-12-07 log-mode runs, 6 rounds).
+      cup_check: "off" # Wrist rim check before that release: "off", log (judge, release as before), "on" (judge and act). Quote "on"/"off": bare YAML reads them as bool. Off: the cup view measures the cup before the approach instead.
+      cup_check_baseline_xy: [0.001, -0.005] # Found minus saved rim center of an unmoved cup (log-mode runs, 6 rounds).
       cup_check_release_max: 0.010 # Offset after the baseline up to this: release in place.
       cup_check_correct_max: 0.030 # Up to this: horizontal correction, then release; beyond: CUP_MOVED stop.
       cup_check_frames: 10 # Frames collected at most.

@@ -48,14 +48,7 @@ std::string ApproachConfig::validate(const std::string & arm) const {
     return "Cup scene radius must be at most 0.3 m and its margin 0..0.1 m";
   }
   if (cup_height > .5 || inner_radius > .3 || max_position_error > .2 || travel_scale > 1 ||
-      offset_xy.size() != 2 ||
-      !std::all_of(offset_xy.begin(),
-          offset_xy.end(),
-          [](double x) {
-            return std::isfinite(x);
-          }) ||
-      std::hypot(offset_xy[0], offset_xy[1]) > .3 || !std::isfinite(offset_z) ||
-      std::abs(offset_z) > .3) {
+      !std::isfinite(offset_z) || std::abs(offset_z) > .3) {
     return "Invalid approach dimensions, offset or limits";
   }
   if (!std::isfinite(forward_offset) || forward_offset < 0 || forward_offset > .06) {
@@ -206,7 +199,6 @@ ApproachConfig load_approach_config(rclcpp::Node & node, const SpeedConfig & spe
   number("cup_view_up", c.cup_view_up);
   number("cup_view_wait", c.cup_view_wait);
   number("cup_view_max_shift", c.cup_view_max_shift);
-  c.offset_xy = node.declare_parameter("approach.offset_xy", c.offset_xy, descriptor);
   c.other_arm_return_sequence = node.declare_parameter(
       "approach.other_arm_return_sequence", c.other_arm_return_sequence, descriptor);
   c.place_return_sequence = node.declare_parameter(
@@ -281,8 +273,8 @@ std::optional<geometry_msgs::msg::Pose> approach_tcp_target(const geometry_msgs:
   }
   auto target = body;
   const double yaw = (arm == "left" ? 1 : -1) * config.tcp_yaw_deg * M_PI / 180;
-  target.position.x += config.offset_xy[0] + config.forward_offset * std::cos(yaw);
-  target.position.y += config.offset_xy[1] + config.forward_offset * std::sin(yaw);
+  target.position.x += config.forward_offset * std::cos(yaw);
+  target.position.y += config.forward_offset * std::sin(yaw);
   target.position.z += config.cup_height + config.offset_z;
   target.orientation = geometry_msgs::msg::Quaternion();
   target.orientation.w = 1; // Position goal placeholder; roll/pitch have separate goal constraints.
