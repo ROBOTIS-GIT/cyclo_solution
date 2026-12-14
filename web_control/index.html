@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Worker 관제</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="identity">
+      <svg class="mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M4 19h16M7 19v-4l5-4M12 11l4 2 3-4M12 11l-1-5 5-2" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+        <circle cx="12" cy="11" r="2" fill="currentColor"/>
+      </svg>
+      <div>
+        <h1>AI Worker 관제</h1>
+        <p class="robot-name">SG2 · Jetson</p>
+      </div>
+    </div>
+    <div class="topbar-controls">
+      <p id="connection" class="signal" data-tone="muted" role="status">연결 확인 중</p>
+      <button class="stop" data-command="operator_stop" disabled>■ 작업 정지</button>
+    </div>
+  </div>
+</header>
+<main>
+  <form id="auth" class="panel auth" hidden>
+    <label for="token">운영 토큰</label>
+    <input id="token" type="password" required autocomplete="off">
+    <button type="submit">연결</button>
+  </form>
+  <div class="workspace">
+    <aside class="operations" aria-label="로봇 운영">
+      <section class="panel">
+        <h2>로봇 준비</h2>
+        <div class="service">
+          <div class="service-title">
+            <h3>Bringup</h3>
+            <p id="bringup-status" class="signal" data-tone="muted">확인 중</p>
+          </div>
+          <div class="buttons pair">
+            <button data-command="bringup_up" disabled>시작</button>
+            <button data-command="bringup_down" disabled>종료</button>
+          </div>
+        </div>
+        <div class="service">
+          <div class="service-title">
+            <h3>Full Demo</h3>
+            <p id="demo-status" class="signal" data-tone="muted">확인 중</p>
+          </div>
+          <div class="buttons pair">
+            <button data-command="demo_up" disabled>켜기</button>
+            <button data-command="demo_down" disabled>끄기</button>
+          </div>
+        </div>
+      </section>
+      <section class="panel action-controls">
+        <h2>작업 제어</h2>
+        <button class="primary full" data-action="start" disabled>▶ 전체 데모 시작</button>
+        <div class="buttons pair">
+          <button data-action="initial" disabled>시작 자세</button>
+          <button data-action="loop" disabled>반복 데모</button>
+          <button data-command="stop_after_cycle" disabled>이번 회차까지만</button>
+          <button data-action="resume" disabled>데모 재개</button>
+        </div>
+        <button class="full cancel" data-command="cancel" disabled>현재 액션 취소</button>
+        <details>
+          <summary>개별 동작</summary>
+          <div class="buttons pair">
+            <button data-action="pick_cell" disabled>셀 집기</button>
+            <button data-action="handover_cell" disabled>셀 넘기기</button>
+            <button data-action="approach_cup" disabled>컵 접근</button>
+            <button data-action="refine_cup" disabled>보정·셀 놓기</button>
+            <button data-action="pick_cup" disabled>컵 집기</button>
+            <button data-action="handover_cup" disabled>컵을 오른손으로</button>
+            <button data-action="pour_cup" disabled>붓기</button>
+            <button data-action="handover_cup_back" disabled>컵을 왼손으로</button>
+            <button data-action="place_cup" disabled>컵 내려놓기</button>
+          </div>
+        </details>
+      </section>
+      <section class="panel safety" aria-label="정지 안내">
+        <h2>안전</h2>
+        <p class="safety-note">비상 상황에서는 물리 Remote E‑STOP을 누르세요.</p>
+        <p id="stop-state" role="status">웹 작업 정지는 액션 취소를 요청합니다.</p>
+        <button class="full" data-command="reset_stop" disabled>웹 정지 잠금 해제</button>
+      </section>
+    </aside>
+    <div class="monitoring">
+      <p id="error" role="alert" hidden></p>
+      <section class="panel overview">
+        <div class="section-head">
+          <h2>작업 진행</h2>
+          <p id="freshness" class="signal" data-tone="muted">상태 수신 대기</p>
+        </div>
+        <p id="action-status" class="action-status" role="status">대기 중</p>
+        <p id="action-detail" class="detail" hidden></p>
+        <dl class="metrics">
+          <div><dt>현재 단계</dt><dd id="phase">—</dd></div>
+          <div><dt>마지막 완료 단계</dt><dd id="last-step">—</dd></div>
+          <div><dt>활성 컨트롤러</dt><dd id="controllers">—</dd></div>
+        </dl>
+      </section>
+      <section class="panel cameras">
+        <div class="section-head">
+          <h2>손목 카메라</h2>
+        </div>
+        <div class="camera-grid">
+          <figure>
+            <figcaption><span>왼손 · 컵 인식</span><span id="feed-left" class="signal" data-tone="muted">수신 대기</span></figcaption>
+            <div class="feed">
+              <img id="camera-left" alt="왼손 컵 인식 영상" hidden>
+              <p id="camera-left-note">영상 대기 중</p>
+            </div>
+          </figure>
+          <figure>
+            <figcaption><span>오른손 · DYNAMIXEL 인식</span><span id="feed-right" class="signal" data-tone="muted">수신 대기</span></figcaption>
+            <div class="feed">
+              <img id="camera-right" alt="오른손 DYNAMIXEL 인식 영상" hidden>
+              <p id="camera-right-note">영상 대기 중</p>
+            </div>
+          </figure>
+        </div>
+      </section>
+      <section class="panel terminal">
+        <div class="section-head">
+          <div class="terminal-heading">
+            <h2>로봇 터미널</h2>
+            <span class="muted">로그 보기</span>
+          </div>
+          <button id="follow-log" aria-pressed="true">자동 스크롤 켜짐</button>
+        </div>
+        <div class="log-tabs" role="group" aria-label="로그 소스">
+          <button data-log="events" aria-pressed="true">작업 이벤트</button>
+          <button data-log="demo" aria-pressed="false">Full Demo</button>
+          <button data-log="bringup" aria-pressed="false">Bringup</button>
+        </div>
+        <pre id="terminal-output" tabindex="0" aria-label="로봇 로그">로그 수신 대기 중</pre>
+      </section>
+    </div>
+  </div>
+</main>
+</body>
+</html>
