@@ -130,7 +130,10 @@ class WristCupInit(Node):
         self.status.publish(String(data=detail))
         if frame is not None:
             color = (0, 220, 0) if fit is not None else (0, 80, 220)
-            cv2.putText(frame, detail[:48], (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.42, color, 1)
+            # The web panel shows this image rotated 90 deg CCW: write the line upright there.
+            view = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+            cv2.putText(view, detail[:48], (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.42, color, 1)
+            frame = cv2.rotate(view, cv2.ROTATE_90_CLOCKWISE)
             image = self.bridge.cv2_to_imgmsg(frame, "bgr8")
             image.header = message.header
             self.images.publish(image)

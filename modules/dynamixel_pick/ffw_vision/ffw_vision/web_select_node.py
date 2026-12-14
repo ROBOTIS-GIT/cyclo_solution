@@ -11,6 +11,7 @@ from ffw_vision.depth_stats import color_from_msg
 from ffw_vision.display_mapping import display_to_source
 from ffw_vision.frame_registry import FrameInfo, FrameRegistry
 from ffw_vision.input_check import NS_PER_SEC
+from ffw_vision.overlay import put_text_cw
 from ffw_vision_msgs.srv import SelectPixel
 import numpy as np
 import rclpy
@@ -96,8 +97,7 @@ class WebSelectNode(Node):
             points = np.round(guide[1]['polygon']).astype(np.int32).reshape(-1, 1, 2)
             color = tuple(guide[1]['color'])
             cv2.polylines(image, [points], True, color, 3)
-            cv2.putText(image, guide[1]['label'], (10, image.shape[0] - 12),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+            put_text_cw(image, guide[1]['label'], (12, 10), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
         ok, data = cv2.imencode(
             '.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
         return (latest[0], data.tobytes()) if ok else (None, None)
