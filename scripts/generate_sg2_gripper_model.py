@@ -38,6 +38,7 @@ LAYER_M = mm('layer_mm')
 PROFILE_END = mm('profile_end_mm')
 FINGER_PROFILE = profile('thickness_by_height_mm')
 WIDTH_PROFILE = profile('width_by_height_mm')
+JOINT7_LIMITS = {'l': ('-1.8201', '1.5804'), 'r': ('-1.5804', '1.8201')}
 
 
 def interpolate(points, height):
@@ -83,6 +84,9 @@ def extended_model(text):
     for side in ('l', 'r'):
         if root.find(f"link[@name='gripper_{side}_tcp']") is not None:
             raise ValueError('Model already has extended TCP frames')
+        limit = root.find(f"joint[@name='arm_{side}_joint7']/limit")
+        limit.set('lower', JOINT7_LIMITS[side][0])
+        limit.set('upper', JOINT7_LIMITS[side][1])
         parent = f'end_effector_{side}_link'
         if root.find(f"link[@name='{parent}']") is None:
             raise ValueError(f'Missing SG2 tool link: {parent}')
