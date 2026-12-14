@@ -120,17 +120,18 @@ TEST(HandoverReturnConfig, RejectsExitFlagOutsideSameArmJointPair) {
       std::invalid_argument);
 }
 
-TEST(CupBackReturnConfig, LoadsTheExitWaypointWithoutStrictCupChecks) {
+TEST(CupBackReturnConfig, LoadsTheExitAndClearWaypointsWithAStrictCupCheckOnTheHomeStep) {
   auto config = taught_handover_config();
   ASSERT_EQ(config.cup_back_return_sequence, "cup_back_right_return");
   const auto & steps = config.motion_sequences.at(config.cup_back_return_sequence).steps;
-  ASSERT_EQ(steps.size(), 2u);
+  ASSERT_EQ(steps.size(), 3u);
+  EXPECT_EQ(steps[1].name, "cup_clear");
   EXPECT_TRUE(steps.front().exit_along_line);
   EXPECT_TRUE(steps.front().endpoints_only);
   EXPECT_EQ(steps.front().target,
       config.motion_sequences.at("cup_left_to_right").steps.front().right_target);
   EXPECT_TRUE(steps.front().strict_objects.empty());
-  EXPECT_TRUE(steps.back().strict_objects.empty());
+  EXPECT_EQ(steps.back().strict_objects, std::vector<std::string>{"demo_place_cup"});
   const auto & old_home = config.motion_sequences.at("cup_right_return").steps.back();
   EXPECT_EQ(steps.back().target, old_home.target);
   EXPECT_EQ(steps.back().tolerance, old_home.tolerance);
@@ -153,7 +154,7 @@ TEST(CupBackReturnConfig, RejectsIncompleteRoutesAndAllowsTheEmptySwitch) {
   EXPECT_FALSE(cup_back_return_error(invalid, true).empty());
   invalid = config;
   auto & route = invalid.motion_sequences.at(config.cup_back_return_sequence).steps;
-  route.back().strict_objects = {"demo_place_cup"}; // Optional on the home step only.
+  route.back().strict_objects.clear(); // Optional on the home step, refused on cup_exit.
   EXPECT_TRUE(cup_back_return_error(invalid, true).empty());
   route.front().strict_objects = {"demo_place_cup"};
   EXPECT_FALSE(cup_back_return_error(invalid, true).empty());

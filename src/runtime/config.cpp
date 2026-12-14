@@ -307,14 +307,14 @@ std::string cup_back_return_error(const Config & config, bool independent_return
   if (error.empty()) error = handover_line_error(sequence);
   if (!error.empty()) return name + ": " + error;
   const auto & steps = sequence.steps;
-  if (steps.size() != 2 || steps[0].name != "cup_exit" || steps[1].name != "giver_home" ||
+  if (steps.size() < 2 || steps.front().name != "cup_exit" || steps.back().name != "giver_home" ||
       !steps[0].exit_along_line || !steps[0].endpoints_only ||
       !std::all_of(steps.begin(), steps.end(), [](const Step & step) {
         return step.type == "joint" && step.arm == "right";
       })) {
-    return name + " requires right joint cup_exit (exit_along_line) then right joint giver_home";
+    return name + " requires right joint cup_exit (exit_along_line) first and right joint giver_home last";
   }
-  if (!steps[0].strict_objects.empty()) return name + " allows strict_objects on giver_home only";
+  if (!steps[0].strict_objects.empty()) return name + " does not allow strict_objects on cup_exit";
   return {};
 }
 

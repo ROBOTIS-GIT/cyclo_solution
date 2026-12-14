@@ -302,17 +302,25 @@ handover_demo:
           - 0.0
           - 0.35
           - 0.0
+      # One path, no stop. Passing cup_exit (80 mm) starts PLACE_CARRY, so both arms move together.
+      # cup_clear (150 mm, same line): turning home at 80 mm swept the fingers back through the cup.
       cup_back_right_return:
-        steps: [cup_exit, giver_home]
+        steps: [cup_exit, cup_clear, giver_home]
         cup_exit:
           type: joint
           arm: giver
           exit_along_line: true
           timeout: 45.0
           target: [-0.16689005, -0.56646028, 0.46308456, -1.40465305, -0.59675961, -0.22609564, 1.27616791]
+        cup_clear:
+          type: joint
+          arm: giver
+          timeout: 45.0
+          target: [-0.1606123, -0.63651937, 0.39528822, -1.30812685, -0.67969575, -0.28565612, 1.41940613]
         giver_home:
           type: joint
           arm: giver
+          strict_objects: [demo_place_cup]  # Meets the cup: refused before motion, cup_retreat LIN instead.
           tolerance: 0.01
           timeout: 45.0
           target: [1.05, 0.0, 0.0, -2.27, 0.0, 0.35, 0.0]

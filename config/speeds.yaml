@@ -62,6 +62,7 @@ handover_demo:
           giver_home: {velocity: 0.35, acceleration: 0.35} # 0/d/l giver_home.
         cup_back_right_return:
           cup_exit: {velocity: 0.28, acceleration: 0.28}
+          cup_clear: {velocity: 0.28, acceleration: 0.28}
           giver_home: {velocity: 0.35, acceleration: 0.35}
         place_left_return:
           left_lift_via: {velocity: 0.35, acceleration: 0.35} # l left_lift_via.
