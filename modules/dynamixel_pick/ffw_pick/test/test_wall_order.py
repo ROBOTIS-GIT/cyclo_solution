@@ -55,21 +55,6 @@ class TestBasketBoxes(unittest.TestCase):
         self.assertAlmostEqual(center[1] - dims[0] / 2, 0.108)  # inner face 2 mm in
         self.assertAlmostEqual(center[1] + dims[0] / 2, 0.12)  # outer size unchanged
 
-    def test_far_margin_only_on_the_far_side(self):
-        task = dict(TASK, basket_far_margin=0.008)
-        plain = {b[0]: b for b in basket_boxes(task)}  # no rotation: unchanged
-        self.assertEqual(plain['wall_y-'][1][0], TASK['basket_wall'])
-        # the basket is measured at yaw +90 or -90 for the same placement: far = base +x
-        for deg, far in ((90, 'y-'), (-90, 'y+'), (0, 'x+')):
-            boxes = {b[0]: b for b in basket_boxes(task, yaw(deg))}
-            for name, box in boxes.items():
-                thick = name in (f'wall_{far}', f'slope_{far}')
-                self.assertAlmostEqual(box[1][0] - plain[name][1][0], 0.008 if thick else 0.0)
-                outer = np.array(box[2]) + box[3][:, 0] * box[1][0] / 2
-                np.testing.assert_allclose(outer, np.array(plain[name][2])
-                                           + plain[name][3][:, 0] * plain[name][1][0] / 2,
-                                           atol=1e-12)  # outer face kept
-
 
 class TestBoxGaps(unittest.TestCase):
 

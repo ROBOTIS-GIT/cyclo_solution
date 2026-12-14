@@ -129,9 +129,6 @@
     basket_wall_height: 0.035  # vertical wall top = real rim (user 2026-11-20)
     basket_slope_height: 0.025  # slope_* slabs end at the rim size this high
     basket_wall_margin: 0.0  # scene walls this much thicker inward (measured basket error)
-    # ... and the far wall (from the robot) only, this much more: fingertips hit its rim top
-    # at a +4 mm model gap in 2 of 2 picks (robot 2026-12-11)
-    basket_far_margin: 0.008
     table_margin: 0.0  # table box reaches this far beyond the basket
     table_thick: 0.04
     finger_overlap: 0.01  # finger extension boxes reach this far into the URDF fingers

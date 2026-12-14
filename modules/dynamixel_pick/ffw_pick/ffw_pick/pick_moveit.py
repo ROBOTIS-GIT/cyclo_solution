@@ -94,13 +94,11 @@ def pick_result_code(status, hooks=None):
     return 0 if status in ('ok', 'basket empty') else 1
 
 
-def basket_boxes(task, base_rotation=None):
+def basket_boxes(task):
     """[(id, dims, center, rotation)] in the basket frame (x long side, z up, origin = outer
     bottom center on the table). Each side: a vertical wall_* (inner face at the inner rim size,
     floor to basket_wall_height) and a slope_* slab from the inner floor edge (on the floor) up to
-    the inner rim size at basket_slope_height; both thick inward by basket_wall_margin.
-    base_rotation (basket -> base): the far side's (outward nearest base +x) two boxes are also
-    thick inward by basket_far_margin."""
+    the inner rim size at basket_slope_height; both thick inward by basket_wall_margin."""
     length, width, height = task['basket_length'], task['basket_width'], task['basket_height']
     wall, floor = task['basket_wall'], task['floor_height']
     wall_height = task.get('basket_wall_height', height)
@@ -128,14 +126,6 @@ def basket_boxes(task, base_rotation=None):
         rotation = np.column_stack((x, np.cross(z, x), z))
         boxes.append((f'slope_{side}', (wall, span, float(np.linalg.norm(top - bottom))),
                       (bottom + top) / 2 + x * wall / 2, rotation))
-    far = task.get('basket_far_margin', 0.0)
-    if far and base_rotation is not None:
-        # fingers hit the far rim at a +4 mm model gap (robot 2026-12-11): outer face kept,
-        # inner face moved in (box x = outward for both wall_* and slope_*)
-        side = max(sides, key=lambda s: (base_rotation @ s[1])[0])[0]
-        boxes = [(n, (d[0] + far,) + tuple(d[1:]), c - r[:, 0] * far / 2, r)
-                 if n in (f'wall_{side}', f'slope_{side}') else (n, d, c, r)
-                 for n, d, c, r in boxes]
     margin, thick = task['table_margin'], task['table_thick']
     table = (length + 2 * margin, width + 2 * margin, thick)
     boxes.append(('table', table, np.array([0.0, 0.0, -thick / 2]), np.eye(3)))
@@ -191,8 +181,7 @@ def path_gap(tcp_poses, fingers, basket, task):
     over 4x4 TCP poses; < 0 = overlap."""
     position, base = basket
     walls = [(position + base @ center, base @ rot, np.array(dims) / 2)
-             for name, dims, center, rot in basket_boxes(task, base)
-             if name.startswith(WALL_BOXES)]
+             for name, dims, center, rot in basket_boxes(task) if name.startswith(WALL_BOXES)]
     poses = np.array(tcp_poses)
     jobs = []  # (least possible gap, pose, finger group, wall): nearest first, the rest skipped
     for f, (_, centers, halves) in enumerate(fingers):
@@ -756,7 +745,7 @@ def _main(argv, hooks, resources):
         """Basket, table and the finger boxes for opening."""
         scene = PlanningScene(is_diff=True)
         scene.robot_state.is_diff = True
-        for name, dims, center, rotation in basket_boxes(task, basket_rotation):
+        for name, dims, center, rotation in basket_boxes(task):
             obj = CollisionObject(id=f'basket_{name}', operation=CollisionObject.ADD)
             obj.header.frame_id = arm_cfg.base_frame
             obj.pose = pose(basket_position + basket_rotation @ center,

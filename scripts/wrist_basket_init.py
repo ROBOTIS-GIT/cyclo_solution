@@ -310,7 +310,7 @@ class WristBasketInit(Node):
             return  # The next measurement retries.
         scene = PlanningScene(is_diff=True)
         scene.robot_state.is_diff = True
-        for name, dims, center, rotation in basket_boxes(self.task, frame):
+        for name, dims, center, rotation in basket_boxes(self.task):
             obj = CollisionObject(id=f"basket_{name}", operation=CollisionObject.ADD)
             obj.header.frame_id = self.frame
             obj.pose = pose(position + frame @ center, frame @ rotation)
