@@ -261,6 +261,28 @@ that the grippers are empty. Restart after resolving a latched stop fault.
 ## Geometry and verification limits
 
 The demo builds `urdf/sg2_extended_grippers.urdf` from the installed SG2 description.
+Edit [the finger dimensions](../config/sg2_finger.json) in mm and rebuild demo_1f.
+See the [measurement drawing](sg2_finger_measurements.svg). The measured distances
+are A = 85 mm from pin to tip, B = 5 mm from pin to pad, and C = 50 mm from tip
+to the first 25 mm wide section. Width is interpolated linearly from 10 to 25 mm
+and held at 25 mm through the 55 mm overlap endpoint. Both profiles use pairs
+of distance from tip and dimension. All four mirrored fingers share one profile.
+
+The confirmed fully open gap is 92 mm at zero radians. The SG2 distal link
+origins are 114.7268 mm apart at that angle. The generator fits each pad
+11.3634 mm inward, including the measured B of 5 mm and a 6.3634 mm empirical
+correction per side. The same calibration is assumed for both hands. This fits
+the fully open gap exactly. At the other four measured openings, the largest
+total gap error is 1.71 mm at 0.2 rad. The correction does not identify the
+physical cause of the offset or change the joint command table.
+
+Both wall ordering and rim path checks use the same TCP-frame collisions at the
+commanded opening. They use the URDF extension boxes directly and bound each
+stock binary STL with a local box, which can overestimate collisions. MoveIt keeps
+the original meshes. The point-cloud planner has a separate screening envelope.
+The fixed TCP is a planning reference. The moving finger tips can lie above or
+below it as the gripper opens and closes.
+
 Both hands use `gripper_l_tcp` / `gripper_r_tcp`, fixed 45 mm along the original
 end-effector frame's local -Z. The handover launch publishes only these two added
 static transforms; existing bringup/camera transforms are preserved. All demo

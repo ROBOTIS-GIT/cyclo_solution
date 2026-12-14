@@ -1,7 +1,7 @@
 """ffw_grasp poses -> MoveIt scene -> searched approach and lift; --run picks with them.
 
 Scene: table and basket (floor + four sloped walls) where ffw_grasp measured them, and the
-fingers' printed extensions attached to end_effector_r_link. The approach is searched until one
+printed extensions on the moving URDF finger links. The approach is searched until one
 passes (stop only when none does; a big motion is refused only when it collides):
   grasp options (ffw_grasp: every usable candidate x free tilt) x both gripper yaws, by TCP turn
   from initial pose 3 (all within --turn-window of the least: least joint motion of those that
@@ -68,7 +68,6 @@ CHECK_BATCH = 8  # state validity requests in flight at once (first_bad); the se
 # keeps 10 (2026-11-18: 16 lost requests, each batch waited out its timeout)
 CHECK_WAIT = 2.0  # s for a batch; requests still unanswered are sent again one at a time
 WALL_SAMPLE = 0.01  # m between gripper positions checked against the basket walls (wall_gap)
-WALL_FINGER_LENGTH = 0.128  # m of finger in wall_gap: URDF rh_p12_rn (MoveIt checks that one)
 RAISE_STEPS = 12  # Newton steps of raise_joints
 RAISE_TOLERANCE = 1e-4  # m and rad
 RAISE_DELTA = 1e-5  # rad
@@ -174,56 +173,17 @@ def box_gaps(a_center, a_rot, a_half, b_centers, b_rot, b_half):
     return (np.abs((np.asarray(b_centers) - a_center) @ axes.T) - reach).max(axis=1)
 
 
-def profile_edges(task, length):
-    """[(low, high, thickness)] as the demo URDF extension: finger_profile_layer steps up to
-    finger_profile_top, then one part to length; each takes the profile at its top."""
-    heights, thick = task['finger_profile_heights'], task['finger_profile_thickness']
-    step, top = task['finger_profile_layer'], task['finger_profile_top']
-    edges = [i * step for i in range(round(top / step) + 1)] + [length]
-    return [(low, high, float(np.interp(high, heights, thick)))
-            for low, high in zip(edges, edges[1:])]
-
-
-def finger_layers(task, opening, length=WALL_FINGER_LENGTH):
-    """[(half dims, center)] of the two fingers from the tip to length up in the end effector
-    frame (y closes, z up the fingers): the measured profile when the task has one (as the
-    demo URDF), else the linear tip taper, then the rest at its widest."""
-    below = task['tip_below_end_effector']
-    tip, thick, taper = task['finger_tip'], task['finger_thick'], task['taper_height']
-    width, root = task['finger_width'], task.get('finger_width_root') or task['finger_width']
-    if task.get('finger_profile_heights'):
-        parts = profile_edges(task, length)
-        span = task.get('finger_length') or length  # URDF width taper length
-    else:
-        parts = [(low, high, min(tip + (thick - tip) * high / taper, task['finger_max']))
-                 for low, high in ((0.0, taper), (taper, length))]
-        span = length
-    out = []
-    for low, high, t in parts:
-        w = width + (root - width) * min(high / span, 1.0)
-        out += [(np.array([w, t, high - low]) / 2,
-                 np.array([0.0, side * (opening / 2 + t / 2), -below + (low + high) / 2]))
-                for side in (1, -1)]
-    return out
-
-
-def wall_gap(option, rotation, lift, basket, task):
+def wall_gap(option, rotation, lift, basket, task, fingers):
     """Least gap (m) between the finger boxes and the basket walls from the hover down to the
     grasp and lift m up; < 0 = a finger overlaps a wall there (MoveIt likely rejects it)."""
     grasp = option['position']
     points = line_points(option['hover'], grasp, WALL_SAMPLE)
     if lift:
         points += line_points(grasp, grasp + np.array([0.0, 0.0, lift]), WALL_SAMPLE)[1:]
-    points = np.array(points)
-    layers = finger_layers(task, option['opening'])
-    centers = np.vstack([points + rotation @ offset for _, offset in layers])
-    halves = np.vstack([np.tile(half, (len(points), 1)) for half, _ in layers])
-    position, base = basket
-    gaps = [box_gaps(position + base @ center, base @ wall_rot, np.array(dims) / 2, centers,
-                     rotation, halves).min()
-            for name, dims, center, wall_rot in basket_boxes(task, base)
-            if name.startswith(WALL_BOXES)]
-    return min(gaps) if gaps else math.inf
+    poses = np.tile(np.eye(4), (len(points), 1, 1))
+    poses[:, :3, :3] = rotation
+    poses[:, :3, 3] = points
+    return path_gap(poses, fingers, basket, task)
 
 
 def path_gap(tcp_poses, fingers, basket, task):
@@ -686,6 +646,9 @@ def _main(argv, hooks, resources):
             print(f'no {DESCRIPTION_TOPIC}: is bringup running? (or give --urdf)')
             return 1
         urdf = got.pop('urdf')
+    # The standalone CLI can also load the shared model. Never attach a second extension.
+    if 'demo_extension_0' in urdf:
+        args.no_finger_boxes = True
     chain = Chain(urdf, arm_cfg.base_frame, arm_cfg.end_effector_link)
     arm = ArmIK(chain, arm_joints, margin=arm_cfg.joint_margin)
     # joint speed from the URDF, acceleration and fingertip speed from the arm file
@@ -1283,15 +1246,17 @@ def _main(argv, hooks, resources):
         return None, why + timing(), ompl
 
     def fingers_at(opening):
-        """Finger boxes in the TCP frame at this opening (URDF, else the task's layers)."""
+        """URDF collisions and any legacy scene attachment at this opening, in TCP."""
         if opening not in finger_cache:
             found = link_boxes(urdf, arm_cfg.wrist_link, arm_cfg.end_effector_link,
                                arm_cfg.finger_links,
                                {arm_cfg.gripper_joint: joint_for(gripper.table, opening)})
+            if not args.no_finger_boxes:
+                boxes = finger_boxes(task, opening)
+                found.append((np.eye(3), np.array([c for _, c in boxes]),
+                              np.array([d for d, _ in boxes]) / 2))
             if not found:
-                layers = finger_layers(task, opening)
-                found = [(np.eye(3), np.array([c for _, c in layers]),
-                          np.array([h for h, _ in layers]))]
+                raise ValueError('No URDF finger collision geometry')
             finger_cache[opening] = found
         return finger_cache[opening]
 
@@ -1425,7 +1390,8 @@ def _main(argv, hooks, resources):
         started, gaps = time.time(), {}
         for oi, o in enumerate(options):
             try:
-                gaps[oi] = wall_gap(o, o['rotation'], lift, scene_opening['basket'], task)
+                gaps[oi] = wall_gap(o, o['rotation'], lift, scene_opening['basket'], task,
+                                    fingers_at(o['opening']))
             except Exception as e:  # ordering only: a failed estimate keeps the option in place
                 print(f'note: wall gap of {o["label"]}: {e}')
         late = sum(1 for g in gaps.values() if g < 0)

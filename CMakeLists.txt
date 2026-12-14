@@ -35,7 +35,7 @@ add_custom_command(
   OUTPUT "${sg2_demo_model}"
   COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_sg2_gripper_model.py"
           --input "${sg2_base_model}" --output "${sg2_demo_model}"
-  DEPENDS "${sg2_base_model}" scripts/generate_sg2_gripper_model.py
+  DEPENDS "${sg2_base_model}" scripts/generate_sg2_gripper_model.py config/sg2_finger.json
   VERBATIM
 )
 add_custom_target(demo_gripper_model ALL DEPENDS "${sg2_demo_model}")
