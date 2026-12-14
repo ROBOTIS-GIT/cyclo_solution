@@ -32,16 +32,9 @@
     finger_thick: 0.020  # 3 cm above the tip; line covers the measured profile below (was 0.025)
     taper_height: 0.030
     finger_max: 0.025  # thickest part, measured (was 0.030)
-    # Measured printed finger thickness by height above the tip (user 2026-11-25). Same table as
-    # scripts/generate_sg2_gripper_model.py FINGER_PROFILE (test_gripper_model checks).
-    # ffw_pick wall_gap layers it like the demo URDF.
-    finger_profile_heights: [0.0, 0.010, 0.020, 0.030, 0.040, 0.050]
-    finger_profile_thickness: [0.005, 0.008, 0.015, 0.020, 0.023, 0.025]
-    finger_profile_layer: 0.0025  # URDF LAYER_M
-    finger_profile_top: 0.045  # URDF EXTENSION_M: layers end here, the rest at the profile end
-    finger_width: 0.015  # across the closing axis at the tip (user 2026-10-29)
+    finger_width: 0.015  # point-cloud screening width, padded beyond the 10 mm tip
     finger_width_root: 0.025  # ... near the gripper body
-    finger_length: 0.100  # tip to the gripper body (user); URDF says 128 mm, nearer is safer
+    finger_length: 0.100  # point-cloud body check start above tip, independent of URDF collision boxes
     # gripper body (URDF rh_p12_rn base 80 x 54 mm, user 80 x 50) and arm_r_link7 with the
     # camera (URDF x -45..+133, y +-24; user 173 x 41, starts 155 mm up), each + 15 mm
     # (+5 mm left the wrist very close to the basket wall, user 2026-10-29)
