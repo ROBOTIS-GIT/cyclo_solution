@@ -38,7 +38,7 @@ LAYER_M = mm('layer_mm')
 PROFILE_END = mm('profile_end_mm')
 FINGER_PROFILE = profile('thickness_by_height_mm')
 WIDTH_PROFILE = profile('width_by_height_mm')
-JOINT7_LIMITS = {'l': ('-1.8201', '1.5804'), 'r': ('-1.5804', '1.8201')}
+JOINT7_LIMITS = {'l': ('-2.0944', '1.5804'), 'r': ('-1.5804', '2.0944')}
 
 
 def interpolate(points, height):
