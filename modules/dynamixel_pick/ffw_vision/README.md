@@ -315,7 +315,7 @@ source /workspace/vision_ws/install/setup.bash
 - 빌드 결과는 `/workspace/vision_ws/{build,install,log}` 에만 생긴다.
 - 컨테이너 안에서 `cb`(`/root/ros2_ws` 전체 빌드)는 쓰지 않는다. 이 패키지들이 underlay 에 섞인다.
 
-데모 통합 기본값은 `dynamixel_basket_hybrid.yaml`이며 `dynamixel_obb_n640.pt`도 함께 사용합니다.
+데모 통합 기본값은 `dynamixel_basket_hybrid.yaml`이며 `dynamixel_obb_s640.pt`도 함께 사용합니다.
 
 TensorRT: 데모 컨테이너에서 `tools/build_engines.sh`를 한 번 실행하면 설치된 `.pt` 옆에 FP16 `.engine`과
 `.engine.sha256`이 생기고, `object_detector`는 해시가 그 `.pt`와 맞을 때만 엔진을 씁니다(아니면 `.pt`, 시작 로그에 이유).

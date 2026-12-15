@@ -7,7 +7,7 @@ set -euo pipefail
 python="${PICK_PYTHON:-/opt/demo-pick-venv/bin/python3}"
 models="${1:-/root/ros2_ws/install/ffw_vision/share/ffw_vision/models}"
 imgsz="${IMGSZ:-640}"  # must equal imgsz / obb_imgsz of the task file
-for name in dynamixel_seg_n640 dynamixel_obb_n640; do
+for name in dynamixel_seg_n640 dynamixel_obb_s640; do
   pt="$models/$name.pt"
   [[ -r "$pt" ]] || { echo "missing $pt" >&2; exit 1; }
   work="$(mktemp -d)"

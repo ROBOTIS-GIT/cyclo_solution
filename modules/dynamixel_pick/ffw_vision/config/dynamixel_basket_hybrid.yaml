@@ -11,7 +11,7 @@
     detector: yolo_hybrid
     model_file: dynamixel_seg_n640.pt  # YOLO11n-seg 640, retrained 2026-11-25
     imgsz: 640  # same as training of model_file
-    obb_model_file: dynamixel_obb_n640.pt  # YOLO11n-obb 640 top faces, retrained 2026-11-25
+    obb_model_file: dynamixel_obb_s640.pt  # YOLO11s-obb 640 top faces, retrained 2026-12-14 (white desk, lighting)
     obb_imgsz: 640  # same as training of obb_model_file
     hybrid_window_deg: 25.0  # seg direction kept within this of the box; else seg peak near it
     hybrid_match_px: 10.0  # seg mask partner = center this close to the box center

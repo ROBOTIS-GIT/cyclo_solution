@@ -725,7 +725,7 @@ CPU 사용량이 늘 수 있습니다. 1로 설정하면 단일 탐색으로 돌
 
 `modules/dynamixel_pick`는 내장 `ai_worker`의 `9202268`까지 셀 인식·파지 변경을 통합했습니다.
 `dynamixel_pick.launch.py`는 `dynamixel_basket_hybrid.yaml`을 사용합니다.
-분할 모델(`dynamixel_seg_n640.pt`)과 회전 박스 모델(`dynamixel_obb_n640.pt`)을 함께 사용해
+분할 모델(`dynamixel_seg_n640.pt`)과 회전 박스 모델(`dynamixel_obb_s640.pt`)을 함께 사용해
 OBB 중심과 분할 경계의 방향을 조합하고, 측정 높이에 맞는 셀 면 크기를 파지 계획에 전달합니다.
 보정값은 `ffw_grasp/config/robot_calibration.yaml`에 있습니다. 2026-11-10 기준
 `camera_z_bias` 0.012 m(손가락이 바구니 바닥에 닿던 0.016에서 변경, 오른손 손목 책상 높이 0.732 vs 줄자 0.720),
