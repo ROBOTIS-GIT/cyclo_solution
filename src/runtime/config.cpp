@@ -68,6 +68,12 @@ std::string validate_motion_sequence(const MotionSequence & sequence, const Conf
     if (step.gripper_wait_only && step.type != "gripper") {
       return prefix + "Gripper wait-only completion requires a gripper step";
     }
+    if (!step.other_gripper_target.empty() &&
+        (step.type != "gripper" || step.gripper_wait_only || config.arms.size() != 2 ||
+            step.other_gripper_target.size() != 1 ||
+            !std::isfinite(step.other_gripper_target[0]))) {
+      return prefix + "Other gripper target needs one finite value on a non-wait-only gripper step";
+    }
     if (step.position_only && step.type != "pose") {
       return prefix + "Position-only goals require a pose step";
     }
@@ -496,6 +502,8 @@ Config load_config(rclcpp::Node & node, const SpeedConfig & speeds) {
           q + "gripper_target", std::vector<double>{}, descriptor);
       step.frame = text(q + "frame", c.planning_frame);
       step.gripper_wait_only = node.declare_parameter<bool>(q + "gripper_wait_only", false, descriptor);
+      step.other_gripper_target = node.declare_parameter<std::vector<double>>(
+          q + "other_gripper_target", std::vector<double>{}, descriptor);
       step.pipeline = text(q + "pipeline", "");
       step.planner = text(q + "planner", "");
       step.fallback_pipeline = text(q + "fallback_pipeline", "");

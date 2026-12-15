@@ -105,6 +105,7 @@ private:
     bool cancel_requested{false};
     bool topic_command{false};
     bool hold_sent{false};
+    bool other_gripper_sent{false}; // other_gripper_target published (topic)
     std::string cancel_code;
     std::string cancel_reason;
     std::string completion_wait_reason;
@@ -180,6 +181,7 @@ private:
   // A stationary gripper within its goal tolerance; wait-only steps never count.
   bool gripper_already_at_target(const Step & step) const;
   void publish_hold(const std::shared_ptr<Operation> & op);
+  bool hold_gripper(const std::string & side); // false: no fresh feedback to hold at
   void publish_state();
   void set_operation(const std::shared_ptr<Operation> & op);
   // Ahead start: overrides, else a live side path's end, else measured (arms and grippers).

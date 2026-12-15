@@ -466,6 +466,13 @@ void TrajectoryExecutor::prepare_path(
     trajectory_msgs::msg::JointTrajectoryPoint initial, target;
     initial.positions = {snapshot.joints.at(arm.gripper_joint).position};
     target.positions = op->step.target;
+    if (const auto * other = other_gripper_side(config_, op->step)) {
+      // One profile for both grippers: validation sees them move together.
+      const auto & joint = config_.arms.at(*other).gripper_joint;
+      segment.joint_trajectory.joint_names.push_back(joint);
+      initial.positions.push_back(snapshot.joints.at(joint).position);
+      target.positions.push_back(op->step.other_gripper_target.front());
+    }
     segment.joint_trajectory.points = {initial, target};
     segments = {segment};
     steps = {op->step};

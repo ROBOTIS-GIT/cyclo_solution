@@ -28,6 +28,9 @@ bool TrajectoryExecutor::settled(const std::shared_ptr<Operation> & op, bool che
       joints.push_back(name);
     }
   }
+  const auto * other = other_gripper_side(config_, op->step);
+  const std::string paired = other ? config_.arms.at(*other).gripper_joint : "";
+  if (other) joints.push_back(paired); // Stationary only: it may stop on a held object.
   const auto after = op->cancel_requested ? op->cancelling : op->started;
   bool valid = true;
   std::string reason;
@@ -36,7 +39,7 @@ bool TrajectoryExecutor::settled(const std::shared_ptr<Operation> & op, bool che
     const bool commanded_gripper =
         (op->step.type == "gripper" || op->step.type == "joint_gripper" ||
             op->step.type == "dual_joint_gripper") && joints[i] == arm.gripper_joint;
-    if (check_target && !op->cancel_requested && !commanded_gripper &&
+    if (check_target && !op->cancel_requested && !commanded_gripper && joints[i] != paired &&
         !config_.require_passive_gripper_stationary && context_.is_gripper_joint(joints[i])) {
       // A held current-limited finger is not an arm goal or a grasp sensor.
       // Cancellation still uses the normal measured-stop checks below.
@@ -54,7 +57,8 @@ bool TrajectoryExecutor::settled(const std::shared_ptr<Operation> & op, bool che
       valid = false;
       break;
     }
-    if (check_target && op->step.type != "linear" && op->step.type != "pose") {
+    if (check_target && joints[i] != paired && op->step.type != "linear" &&
+        op->step.type != "pose") {
       const double target =
           op->joint_targets.empty() ? op->step.target[i] : op->joint_targets.at(joints[i]);
       const double error = std::abs(it->second.position - target);

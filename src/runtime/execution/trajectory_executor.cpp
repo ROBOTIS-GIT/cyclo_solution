@@ -191,7 +191,11 @@ bool TrajectoryExecutor::refuse_for_side(const Step & step) {
 }
 
 bool TrajectoryExecutor::gripper_already_at_target(const Step & step) const {
-  if (step.type != "gripper" || step.gripper_wait_only || step.target.size() != 1) return false;
+  // A paired gripper is always sent: where it stops (on an object) is not a target to compare.
+  if (step.type != "gripper" || step.gripper_wait_only || step.target.size() != 1 ||
+      !step.other_gripper_target.empty()) {
+    return false;
+  }
   const auto & name = config_.arms.at(step.arm).gripper_joint;
   const auto state = context_.snapshot();
   const auto it = state.joints.find(name);
@@ -287,6 +291,10 @@ void TrajectoryExecutor::cancel_main(const std::string & code, const std::string
     } catch (const std::exception & e) {
       op->cancel_reason += "; " + std::string(e.what());
     }
+  }
+  // The paired gripper went by topic; publish_hold above already covers a topic main command.
+  if (!op->topic_command && op->other_gripper_sent) {
+    if (const auto * other = other_gripper_side(config_, op->step)) hold_gripper(*other);
   }
   publish_state();
 }

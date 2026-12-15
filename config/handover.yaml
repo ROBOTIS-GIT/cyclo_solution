@@ -197,6 +197,10 @@ handover_demo:
           arm: giver
           target:
           - 0.0  # full open: menu 7 inserts the right hand around the cup without reopening it
+          # 2026-12-15: left squeezes past receiver_close 0.8 (22 mm) while the right opens, one
+          # profile; 1.0 in receiver_close failed the gripper collision check (right still closed)
+          other_gripper_target:
+          - 1.0
           duration: 0.6
           timeout: 12.0
         retreat_together:

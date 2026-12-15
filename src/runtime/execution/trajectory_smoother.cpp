@@ -352,7 +352,8 @@ SmoothPath smooth_segments(const std::vector<moveit_msgs::msg::RobotTrajectory> 
       if (step.type == "joint_gripper" && side != step.arm) {
         held_joints.insert(arm.joints.begin(), arm.joints.end());
       }
-      if (step.type == "dual_joint" || side != step.arm) {
+      const auto * moved = other_gripper_side(config, step);
+      if ((step.type == "dual_joint" || side != step.arm) && !(moved && *moved == side)) {
         held_joints.insert(arm.gripper_joint);
       }
     }
@@ -687,7 +688,8 @@ void validate_smooth_path(const SmoothPath & path,
             }
           }
         }
-        if (step.type == "dual_joint" || side != step.arm) {
+        const auto * moved = other_gripper_side(config, step);
+        if ((step.type == "dual_joint" || side != step.arm) && !(moved && *moved == side)) {
           const auto index = std::find(
               trajectory.joint_names.begin(), trajectory.joint_names.end(), arm.gripper_joint);
           if (index != trajectory.joint_names.end() &&

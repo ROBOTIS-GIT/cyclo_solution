@@ -105,6 +105,9 @@ struct Step {
   std::vector<std::string> joint_names{};
   // Gripper only: wait for command duration without checking physical closure.
   bool gripper_wait_only{false};
+  // Gripper only: the other arm's gripper moves in the same profile (topic command); completion
+  // waits for it to stop, not to reach this target (it may stop on a held object).
+  std::vector<double> other_gripper_target{};
   // Optional planner override (e.g. pilz_industrial_motion_planner + PTP for dual_joint).
   std::string pipeline{}, planner{};
   // joint only: after a planning failure with the arm unmoved, plan again with this planner up
@@ -181,6 +184,16 @@ struct Config {
   std::map<std::string, ArmConfig> arms;
   std::map<std::string, MotionSequence> motion_sequences;
 };
+
+// The arm whose gripper a gripper step moves through other_gripper_target, if any.
+inline const std::string * other_gripper_side(const Config & config, const Step & step) {
+  if (step.type != "gripper" || step.other_gripper_target.empty()) return nullptr;
+  for (const auto & [side, arm] : config.arms) {
+    (void)arm;
+    if (side != step.arm) return &side;
+  }
+  return nullptr;
+}
 
 struct JointObservation {
   double position{0.0};

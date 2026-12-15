@@ -1,6 +1,7 @@
 #include "demo_1f/runtime/config.hpp"
 #include "demo_1f/runtime/execution/trajectory_executor.hpp"
 #include "demo_1f/tasks/task_manager.hpp"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -2289,6 +2290,60 @@ TEST_F(RosFixture, TopicDeliveryDoesNotCountAsReachingGripperTarget) {
   EXPECT_EQ(executor.result().code, "TIMEOUT");
   EXPECT_NE(executor.result().detail.find("right_gripper"), std::string::npos);
   EXPECT_GE(requests.size(), 2u); // original trajectory plus the measured-position hold
+}
+
+TEST(HandoverConfig, RightToLeftReleaseAlsoClosesTheLeftGripper) {
+  const auto config = taught_handover_config();
+  auto sequence = config.motion_sequences.at("right_to_left");
+  const auto release = std::find_if(sequence.steps.begin(), sequence.steps.end(),
+      [](const Step & step) { return step.name == "giver_release"; });
+  ASSERT_NE(release, sequence.steps.end());
+  EXPECT_EQ(release->arm, "right");
+  EXPECT_EQ(release->other_gripper_target, std::vector<double>{1.0});
+  ASSERT_NE(other_gripper_side(config, *release), nullptr);
+  EXPECT_EQ(*other_gripper_side(config, *release), "left");
+  EXPECT_TRUE(validate_motion_sequence(sequence, config).empty());
+  release->gripper_wait_only = true; // completion must check the paired finger
+  EXPECT_FALSE(validate_motion_sequence(sequence, config).empty());
+  release->gripper_wait_only = false;
+  release->other_gripper_target = {1.0, 1.0};
+  EXPECT_FALSE(validate_motion_sequence(sequence, config).empty());
+}
+
+TEST_F(RosFixture, OtherGripperMovesInTheSameProfileAndOnlyNeedsToStop) {
+  enable_smoothing();
+  follow_topic = false; // The left finger stops on the object, short of its target.
+  positions["right_gripper"] = 0.4;
+  TrajectoryExecutor executor(*node, config, *context);
+  warmup(executor);
+  auto step = config.motion_sequences.at("right_to_left").steps[3];
+  ASSERT_EQ(step.name, "giver_release");
+  ASSERT_EQ(step.arm, "right");
+  step.other_gripper_target = {0.9};
+  const double left_before = positions.at("left_gripper");
+  ASSERT_TRUE(executor.start(step));
+  ASSERT_TRUE(until([&]() { return executor.result().state != ExecutionState::Running; }, 3.0,
+      [&]() { executor.tick(); })) << executor.result().detail;
+  EXPECT_EQ(executor.result().state, ExecutionState::Succeeded) << executor.result().detail;
+  EXPECT_EQ(requests, (std::vector<std::string>{"gripper:right", "topic:left"}));
+  ASSERT_EQ(joint_goals.size(), 1u);
+  EXPECT_EQ(joint_goals.front().trajectory.joint_names, std::vector<std::string>{"right_gripper"});
+  EXPECT_DOUBLE_EQ(positions.at("left_gripper"), left_before);
+}
+
+TEST_F(RosFixture, OtherGripperCommandCarriesItsOwnTarget) {
+  enable_smoothing();
+  positions["right_gripper"] = 0.4;
+  TrajectoryExecutor executor(*node, config, *context);
+  warmup(executor);
+  auto step = config.motion_sequences.at("right_to_left").steps[3];
+  step.other_gripper_target = {0.9};
+  ASSERT_TRUE(executor.start(step));
+  ASSERT_TRUE(until([&]() { return executor.result().state != ExecutionState::Running; }, 3.0,
+      [&]() { executor.tick(); })) << executor.result().detail;
+  EXPECT_EQ(executor.result().state, ExecutionState::Succeeded) << executor.result().detail;
+  EXPECT_NEAR(positions.at("left_gripper"), 0.9, 1e-9);
+  EXPECT_NEAR(positions.at("right_gripper"), 0.0, 1e-9);
 }
 
 TEST_F(RosFixture, GripperAlreadyAtTargetSucceedsWithoutSendingAGoal) {
