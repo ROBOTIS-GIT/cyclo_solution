@@ -2325,7 +2325,9 @@ TEST_F(RosFixture, OtherGripperMovesInTheSameProfileAndOnlyNeedsToStop) {
   ASSERT_TRUE(until([&]() { return executor.result().state != ExecutionState::Running; }, 3.0,
       [&]() { executor.tick(); })) << executor.result().detail;
   EXPECT_EQ(executor.result().state, ExecutionState::Succeeded) << executor.result().detail;
-  EXPECT_EQ(requests, (std::vector<std::string>{"gripper:right", "topic:left"}));
+  auto sent = requests; // An action goal and a topic message arrive in either order.
+  std::sort(sent.begin(), sent.end());
+  EXPECT_EQ(sent, (std::vector<std::string>{"gripper:right", "topic:left"}));
   ASSERT_EQ(joint_goals.size(), 1u);
   EXPECT_EQ(joint_goals.front().trajectory.joint_names, std::vector<std::string>{"right_gripper"});
   EXPECT_DOUBLE_EQ(positions.at("left_gripper"), left_before);
