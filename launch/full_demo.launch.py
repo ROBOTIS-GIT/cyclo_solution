@@ -27,7 +27,7 @@ def generate_launch_description():
         DeclareLaunchArgument('start_cup_perception', default_value='true'),
         DeclareLaunchArgument('start_dynamixel_pick', default_value='true'),
         DeclareLaunchArgument('speeds_config', default_value=str(package / 'config/speeds.yaml')),
-        DeclareLaunchArgument('pour_fixed_config', default_value=str(package / 'config/pour_fixed_trajectory.yaml')),
+        DeclareLaunchArgument('pour_fixed_config', default_value=str(package / 'config/pour_fixed_shake.yaml')),
         DeclareLaunchArgument('cup_topic', default_value='/perception_test_head/cup'),
         DeclareLaunchArgument('viewer_host', default_value='0.0.0.0'),
         # Appends every d/l run's step and pick times to /root/demo_runs (subscribe-only).

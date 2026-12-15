@@ -118,7 +118,7 @@ def generate_launch_description():
             DeclareLaunchArgument("demo_config", default_value=PathJoinSubstitution(
                 [FindPackageShare("demo_1f"), "config", "demo.yaml"])),
             DeclareLaunchArgument("pour_fixed_config", default_value=PathJoinSubstitution(
-                [FindPackageShare("demo_1f"), "config", "pour_fixed_trajectory.yaml"])),
+                [FindPackageShare("demo_1f"), "config", "pour_fixed_shake.yaml"])),
             DeclareLaunchArgument("cup_topic", default_value="/perception/cup"),
             DeclareLaunchArgument("start_moveit", default_value="true"),
             DeclareLaunchArgument("use_sim_time", default_value="true"),

@@ -138,8 +138,8 @@ hold 없이 [`pour_lift_mid`(PTP) + `pour_lift` + `pour_return`], 그것도 움�
 `pour_return`입니다. 움직인 뒤 실패는 재시도 없이 실패(컵이 기울어진 채일 수 있음). 결과 detail의 `return:`에 쓴 복귀
 (continuous / PTP lift / LIN lift)를 남깁니다. 값은 `check_pour_plans` 격자로 골랐습니다(`docs/check_pour_plans.md`).
 
-**고정 궤적 재생**은 `pour_fixed.enabled`로 켭니다(기본 `false`). `full_demo.launch.py`와 `handover.launch.py`의
-`pour_fixed_config` 기본값은 설치된 `config/pour_fixed_trajectory.yaml`입니다. 실행 중 다음과 같이 켤 수 있습니다.
+**고정 궤적 재생**은 `pour_fixed.enabled`로 켭니다(`config/demo.yaml`은 `true`). `full_demo.launch.py`와 `handover.launch.py`의
+`pour_fixed_config` 기본값은 설치된 `config/pour_fixed_shake.yaml`(아래 털기 궤적)입니다. 실행 중 다음과 같이 켤 수 있습니다.
 
 ```bash
 ros2 param set /handover_demo pour_fixed.speed_scale 0.5
@@ -154,6 +154,34 @@ ros2 param set /handover_demo pour_fixed.enabled true
 `cup pour: fixed trajectory start`, `Prepare timing pour_return_line`, 상태의 `pour_hold` 등 단계 이름과 결과의
 `return: fixed trajectory`로 확인합니다. 단계별 완료 로그 대신 하나의 완료 로그가 남으므로 `tools/pour_metrics.py`의
 기존 구간별 집계는 재생에서 일부 구간을 표시하지 못할 수 있습니다.
+
+**8번 감속 및 털기 궤적**이 기본입니다. 원본으로 되돌리려면 launch 명령에
+`pour_fixed_config:=$(ros2 pkg prefix --share demo_1f)/config/pour_fixed_trajectory.yaml`을
+추가합니다. 감속만 시험하려면 원본에서
+`pour_fixed.speed_scale`을 `0.9`로 설정하면 됩니다.
+
+기존 이동 구간의 속도는 90%입니다. `pour_lower`에서 오른손 TCP를 원본 대비
+`base_link` 기준 X −20 mm, Y +2 mm로 옮깁니다. 손목 카메라 브라켓과 바구니 사이에
+여유를 두고 털기 최고점에서도 컵 입구가 바구니 테두리 안쪽에 있도록 정한 값입니다.
+`pour_rise` 전반까지 이 위치 보정을 유지하고 `pour_return_via` 끝까지 서서히 해제합니다.
+
+125°에서 0.2초 멈춘 뒤 `pour_shake`에서 보정된 위치를 기준으로 Y −10 mm, Z +24 mm
+대각선으로 올렸다가 되돌아오는 동작을 세 번 연속 수행합니다.
+첫 상승과 마지막 하강은 각각 0.63초, 중간 상승과 하강은 각각 0.49초입니다.
+털기는 3.22초, 전체는 15.06초입니다. 중간에 정지 시간을 두지 않고 바로 방향을 바꿉니다.
+`pour_fixed.speed_scale`이 1.0일 때 계산상 최대 상하 가속도는 약 0.60 m/s²입니다.
+추가 감속 시 가속도는 배율의 제곱에 비례해 줄어듭니다.
+기존 설정 비교를 유지하므로 `pour.sweep_hold`는 바꾸지 않습니다. 실시간 계획으로 전환되면
+위치 보정과 털기는 없습니다. 저장된 바구니 위치 기준으로만 계산한 후보입니다. 사용 전 컵이 부착된
+장면에서 간섭을 확인하고 실제 셀 배출 효과는 별도로 확인해야 합니다.
+
+원본이 변경되면 같은 데모용 URDF로 다시 생성합니다. 출력 파일은 새 경로여야 합니다.
+
+```bash
+python3 scripts/generate_pour_shake.py \
+  --urdf "$(ros2 pkg prefix --share demo_1f)/urdf/sg2_extended_grippers.urdf" \
+  --output /tmp/pour_fixed_shake.yaml
+```
 
 - 계산: 넘김 자세에서 컵 축은 TCP 4 cm 뒤, 컵 바닥은 TCP 12 cm 아래입니다. 130°에서 컵 입구가 바구니 중심에서
   오른쪽 5 cm(`shift: -0.05`), 벽 위 9 cm(`clearance: 0.09`)에 오도록 TCP를 정합니다. 바구니 (0.412, −0.247)에서

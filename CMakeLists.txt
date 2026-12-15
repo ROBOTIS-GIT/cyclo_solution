@@ -191,6 +191,8 @@ if(BUILD_TESTING)
   target_include_directories(test_arm_coordination PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   add_test(NAME test_cup_handover_targets
            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_cup_handover_targets.py")
+  add_test(NAME test_pour_shake COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_pour_shake.py")
+  set_tests_properties(test_pour_shake PROPERTIES ENVIRONMENT "SG2_TEST_URDF=${sg2_demo_model}")
   add_test(NAME test_gripper_model COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_gripper_model.py")
   add_test(NAME test_initial_pose_check
            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_initial_pose_check.py")
