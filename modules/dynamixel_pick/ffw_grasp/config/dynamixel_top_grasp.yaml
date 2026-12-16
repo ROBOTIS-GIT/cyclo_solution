@@ -26,7 +26,7 @@
     max_open: 0.090
     clearance: 0.012
     min_clearance: 0.005  # less than this per side = too wide to grasp
-    backup_clearances: [0.008, 0.005]  # narrower openings tried after the normal ones: a low
+    backup_clearances: [0.008, 0.005]  # narrower openings can outrank obstructed ones: a low
     # object beside a wall fits only so (2026-11-03, fail_scene01: 5 mm clears MoveIt's walls too)
     finger_tip: 0.005  # at the tip
     finger_thick: 0.020  # 3 cm above the tip; line covers the measured profile below (was 0.025)
@@ -62,24 +62,28 @@
     grasp_depth: 0.010  # +5 mm with floor_clearance (user 2026-11-25, was 0.015)
     floor_height: 0.005  # basket floor above the table the plane is fitted to
     floor_clearance: 0.013  # lowest finger corner above the floor after closing (was 0.008, +5 mm)
-    close_drop: 0.009  # URDF linkage: tips go ~6 mm further closing 60 -> 25 mm, more to 22 mm
+    rh_p12_sweep: true  # lying: SG2 linkage, then one min_grip_depth retry per clear width
+    close_drop: 0.009  # standing cells and fallback when rh_p12_sweep is off
     grip_drop: -1.0  # drop for the closed grip depth; < 0 = close_drop (not measured yet: a
     # smaller real drop means a shallower real grip than computed)
     # Neighbor tops under the closing fingers (2026-12-09: a standing target between lying cells;
     # the 9 mm closing drop wedged the tips under the neighbors' tops and pushed them out)
+    # Lying cells: check detected footprints first. Measured points block a tilt/roll
+    # only in the swept finger or body geometry. Occlusion still reserves an assumed height.
     neighbor_margin: 0.004  # closed lowest finger corner this far above a neighbor top; 0 = off
     # raised over a neighbor: closed tip at least this under the top (user 12-09, was 0.008: raised
     # grips caught only the top edge, empty-grasp releases at 0.960-0.980 rad = 3-7 mm gap)
     min_grip_depth: 0.012
-    # no object safe: the one whose closed finger corner dips least under the margin over its
+    # Standing cells only: the one whose closed finger corner dips least under the margin over its
     # neighbor top is grasped min_grip_depth deep anyway (user 12-09: no stop), at most this dip
     # (standing between lying cells ~3.5 mm, leaning on a standing one ~13); 0 = stop instead
     neighbor_force_max: 0.015
+    # Closing sweep: target contact tolerance is capped at half the free gap per side.
     face_tol: 0.006  # band starts this far off the gripped face (known size, target points out;
     # 3 mm let a standing target's own side in: a steady "40mm" neighbor, robot 12-09)
     neighbor_min_points: 5
     neighbor_percentile: 95.0
-    neighbor_floor_band: 0.008  # a band top this close above floor_height is the floor
+    neighbor_floor_band: 0.008  # standing neighbor height filter, not a lying-cell veto
     neighbor_min_height: 0.0335  # lowest neighbor top: a cell lying 28.5 mm high on the floor
     # a band unseen at that height holds a cell lying 28.5 mm high (top 33.5). A standing
     # target always hides its own far band: 39 (34 mm high) refused every standing cell (grip
@@ -102,6 +106,8 @@
     # inner size at the rim and at the flat floor (v2 drawing), floor thickness = floor_height
     basket_inner_top: [0.300, 0.220]
     basket_inner_floor: [0.2523, 0.1723]
+    # Assume only modeled cells and basket walls in the lying finger sweep.
+    ignore_unresolved_finger_depth: true
     wall_band: 0.0  # wall points block the fingers again (user 2026-11-02, fingers hit the basket);
     # 0.02 = wall points within 2 cm of the model do not block them (walls bulge, depth wavers)
     basket_rim_band: 0.008  # rim = blue points this close to the top level
@@ -116,12 +122,13 @@
     # 1-77 stray far rim points turned the rim box 17-45 deg
     basket_cluster_gap: 0.06  # m: groups this close are one (floor hidden behind a rim, holes)
     basket_box_margin: 0.05  # m: rim box over the known size by this = not the basket
-    # MoveIt scene for ffw_pick (not grasp_planner parameters)
+    # Shared inner wall profile for ffw_grasp and MoveIt (ffw_pick.basket_boxes).
     # v2 basket (2026-11-20 drawing): 40 deg slope floor edge -> rim size at 25 mm, then vertical
-    basket_wall: 0.010
+    basket_wall: 0.010  # MoveIt slab thickness
     basket_wall_height: 0.035  # vertical wall top = real rim (user 2026-11-20)
     basket_slope_height: 0.025  # slope_* slabs end at the rim size this high
     basket_wall_margin: 0.0  # scene walls this much thicker inward (measured basket error)
+    # MoveIt scene for ffw_pick
     table_margin: 0.0  # table box reaches this far beyond the basket
     table_thick: 0.04
     finger_overlap: 0.01  # finger extension boxes reach this far into the URDF fingers

@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from ffw_pick.pick_moveit import plan_kind, search_tiers, summary_line
+from ffw_pick.pick_moveit import plan_kind, search_tiers, summary_line, wall_order
 import numpy as np
 
 
@@ -26,9 +26,25 @@ class TestSearchTiers(unittest.TestCase):
         # rows without the flag are normal
         self.assertEqual(len(search_tiers([{'rotation': yaw(0)}], np.eye(3))[0]), 2)
 
-
-if __name__ == '__main__':
-    unittest.main()
+    def test_neighbor_state_order_survives_the_search(self):
+        # ffw_grasp's list (2026-12-16): FREE normal options, then backups narrow FREE, UNKNOWN,
+        # OCCUPIED, roll. search_approach: search_tiers, then wall_order inside each tier
+        options = [{'rotation': yaw(30), 'backup': False, 'label': 'free far'},
+                   {'rotation': yaw(5), 'backup': False, 'label': 'free near'},
+                   {'rotation': yaw(2), 'backup': True, 'label': 'narrow free'},
+                   {'rotation': yaw(80), 'backup': True, 'label': 'unknown'},
+                   {'rotation': yaw(70), 'backup': True, 'label': 'unknown wall'},
+                   {'rotation': yaw(0), 'backup': True, 'label': 'occupied'},
+                   {'rotation': yaw(1), 'backup': True, 'label': 'roll'}]
+        normal, backups = search_tiers(options, np.eye(3))
+        gaps = {4: -0.004}  # 'unknown wall' overlaps a basket wall in the box model
+        normal, _ = wall_order(normal, gaps)
+        backups, clear = wall_order(backups, gaps)
+        # normal by TCP turn (both yaws each); backups keep the state order, not the turn
+        self.assertEqual([options[e[1]]['label'] for e in normal][::2], ['free near', 'free far'])
+        self.assertEqual([options[e[1]]['label'] for e in backups][::2],
+                         ['narrow free', 'unknown', 'occupied', 'roll', 'unknown wall'])
+        self.assertEqual(clear, 8)  # the wall one goes last whatever its state (user 12-16)
 
 
 class TestRecovery(unittest.TestCase):
@@ -48,3 +64,7 @@ class TestRecovery(unittest.TestCase):
         line = summary_line({'cycle': 4, 'picked': 3, 'switch': 1}, 'basket empty')
         self.assertIn('4 cycles, 3 picked, 0 empty fingers, 1 other objects', line)
         self.assertTrue(line.endswith('ended: basket empty'))
+
+
+if __name__ == '__main__':
+    unittest.main()
