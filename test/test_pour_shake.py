@@ -12,7 +12,8 @@ import yaml
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE / 'scripts'))
 from generate_pour_shake import (
-    CYCLES, ENTRY_NS, FIELDS, HALF_NS, NS, PULL, SPEED, STROKE, check_limits, derive,
+    CYCLES, EARLY_Y, ENTRY_NS, FIELDS, HALF_NS, NS, PULL, SPEED, STROKE, TIP_DEG,
+    TIP_NS, TIP_OFFSET, check_limits, derive,
 )
 from generate_sg2_targets import Arm
 
@@ -65,13 +66,15 @@ class TestPourShake(unittest.TestCase):
             self.assertTrue(np.all(fixed == fixed[0]))
             if order:
                 self.assertFalse(np.any(new[pause]))
-        turns = [times.index(times[pause] + ENTRY_NS + i * HALF_NS)
+        self.assertEqual(CYCLES, 2)
+        tip = times.index(times[pause] + TIP_NS)
+        turns = [times.index(times[tip] + ENTRY_NS + i * HALF_NS)
                  for i in range(2 * CYCLES - 1)]
-        self.assertEqual(times[end] - times[turns[-1]], ENTRY_NS)
+        self.assertEqual(times[end] - times[turns[-1]], ENTRY_NS + TIP_NS)
         model = os.getenv('SG2_TEST_URDF', SOURCE / 'build/sg2_extended_grippers.urdf')
         arm = Arm(ET.parse(model), 'right', tcp_joint='gripper_r_tcp_joint')
         for i, turn in enumerate(turns):
-            target = turns[0] if i % 2 == 0 else pause
+            target = turns[0] if i % 2 == 0 else tip
             np.testing.assert_allclose(rows[0][turn], rows[0][target], atol=1e-12)
             np.testing.assert_allclose(rows[1][turn], 0, atol=1e-12)
             # Reverse without settling between strokes.
@@ -84,12 +87,36 @@ class TestPourShake(unittest.TestCase):
                                        atol=.001)
         original = np.array(self.old['positions']).reshape(-1, width)
         anchor = arm.fk(original[begin, columns])
-        for i in (indices[names.index('pour_lower')], begin, pause, end, *turns[::2]):
+        lower = indices[names.index('pour_lower')]
+        mid = indices[names.index('pour_sweep_mid')]
+        for i in (lower, mid, begin, pause, end):
             old_pose = arm.fk(original[i, columns]) if i < begin else anchor
             pose = arm.fk(rows[0][i, columns])
-            expected = PULL + STROKE if i in turns else PULL
-            np.testing.assert_allclose(pose[:3, 3] - old_pose[:3, 3], expected, atol=1e-5)
+            delta = pose[:3, 3] - old_pose[:3, 3]
+            if i == mid:
+                self.assertAlmostEqual(delta[1], PULL[1] + EARLY_Y / 2, delta=.0002)
+            else:
+                expected = PULL + ([0, EARLY_Y, 0] if i == lower else 0)
+                np.testing.assert_allclose(delta, expected, atol=1e-5)
             np.testing.assert_allclose(pose[:3, :3], old_pose[:3, :3], atol=1e-5)
+
+        tipped = arm.fk(rows[0][tip, columns])
+        # TCP +X follows the cup axis.
+        angle = np.degrees(np.arccos(tipped[2, 0]))
+        self.assertAlmostEqual(angle, data['end_angle_deg'] + TIP_DEG, delta=.02)
+        for i in (tip, *turns[::2]):
+            pose = arm.fk(rows[0][i, columns])
+            expected = PULL + TIP_OFFSET + (STROKE if i != tip else 0)
+            np.testing.assert_allclose(pose[:3, 3] - anchor[:3, 3], expected, atol=1e-5)
+            np.testing.assert_allclose(pose[:3, :3], tipped[:3, :3], atol=1e-5)
+
+        # Low lip of the 135 mm cup relative to the recorded basket.
+        poses = np.array([arm.fk(q) for q in rows[0][lower:end+1, columns]])
+        lip = poses @ [.135 - .124, .0425, .040, 1.]
+        x, y, _, yaw = data['basket']
+        c, s = np.cos(yaw), np.sin(yaw)
+        local = (lip[:, :2] - [x, y]) @ [[c, -s], [s, c]]
+        self.assertTrue(np.all(np.abs(local) <= np.array([.150, .110]) - .030))
         check_limits(data, np.array(times), rows, columns)
 
     def test_refuses_duplicate_shake(self):

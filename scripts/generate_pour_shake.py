@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive a slower menu 8 replay with two continuous strokes. Offline, no ROS commands."""
+"""Derive a slower menu 8 replay with a deeper tilt and continuous strokes. Offline, no ROS commands."""
 
 import argparse
 import xml.etree.ElementTree as ET
@@ -13,12 +13,16 @@ from scipy.interpolate import BPoly, make_interp_spline
 from scipy.spatial.transform import Rotation
 
 SPEED = 0.9
-STROKE = np.array([0., -.010, .024])
-PULL = np.array([-.020, .002, 0.])  # Keep the diagonal peak inside the rim margin.
+STROKE = np.array([0., -.024, .024])
+PULL = np.array([-.020, .002, .010])  # Keep the diagonal peak inside the rim margin.
 PAUSE_NS = 200_000_000
 ENTRY_NS = 630_000_000
 HALF_NS = 490_000_000
 CYCLES = 2
+EARLY_Y = -.032
+TIP_DEG = 15.
+TIP_OFFSET = np.array([0., .025, .010])
+TIP_NS = 1_100_000_000
 NS = 1_000_000_000
 FIELDS = ('positions', 'velocities', 'accelerations')
 
@@ -41,6 +45,12 @@ def pull_toward_base(arm, rows, columns, times, names, ends):
         original = rows[0][np.ix_(idx, columns)]
         poses = np.array([arm.fk(q) for q in original])
         poses[:, :3, 3] += weight[:, None] * PULL
+        if not initial:
+            # Bias the early discharge toward -Y, tapering before the far rim.
+            u = np.clip((times[idx] - stages['pour_lower']) /
+                        (stop - stages['pour_lower']), 0., 1.)
+            early = weight * (1 - u**3 * (10 - 15*u + 6*u**2))
+            poses[:, 1, 3] += early * EARLY_Y
         # Sparse IK samples avoid amplifying solver noise in acceleration and jerk.
         knots = np.unique(np.r_[np.arange(0, len(idx)-4, 8), len(idx)-1])
         corrections = [
@@ -59,6 +69,26 @@ def pull_toward_base(arm, rows, columns, times, names, ends):
         print(f'Pull TCP error {error*1000:.3f} mm, rotation {np.degrees(angle.magnitude().max()):.4f} deg')
         if error > .0001 or angle.magnitude().max() > .0005:
             raise ValueError('Pull deviates from the requested pull offset or orientation')
+
+
+def tip_and_shake(arm, start):
+    # The saved cup points toward +Y. Tip around base -X and move inward
+    # to leave room for the longer stroke opposite the cup axis.
+    pose = arm.fk(start)
+    rotation = Rotation.from_euler('x', -TIP_DEG, degrees=True).as_matrix() @ pose[:3, :3]
+    tipped = np.array(arm.solve(pose[:3, 3] + TIP_OFFSET, rotation, start))
+    zero = np.zeros_like(start)
+    ramp = BPoly.from_derivatives([0., TIP_NS / NS], [[start, zero, zero], [tipped, zero, zero]])
+    step = 10_000_000
+    t = np.arange(0, TIP_NS + step, step)
+    offsets, shake = strokes(arm, tipped)
+    times = np.r_[t[1:], TIP_NS + offsets, TIP_NS + offsets[-1] + t[1:]]
+    rows = []
+    for order, middle in enumerate(shake):
+        forward = ramp(t / NS, nu=order)
+        reverse = forward[-2::-1] * (-1)**order
+        rows.append(np.vstack((forward[1:], middle, reverse)))
+    return times, rows
 
 
 def strokes(arm, start):
@@ -139,7 +169,7 @@ def derive(data, arm):
     pull_toward_base(arm, rows, columns, times, names, ends)
     if not np.array_equal(rows[0][i], rows[0][i+1]):
         raise ValueError('Pull changed the stationary hold')
-    offsets, shake = strokes(arm, rows[0][i, columns])
+    offsets, shake = tip_and_shake(arm, rows[0][i, columns])
     pause_end = round(begin / SPEED) + PAUSE_NS
     shake_end = pause_end + int(offsets[-1])
 
@@ -169,6 +199,8 @@ def derive(data, arm):
     data['generator'] = data.get('generator', []) + [
         f'source={data["generated"]}', f'speed={SPEED}', f'shake_height_m={STROKE[2]}',
         f'shake_y_m={STROKE[1]}', f'pour_x_m={PULL[0]}', f'pour_y_m={PULL[1]}',
+        f'early_y_m={EARLY_Y}', f'pour_z_m={PULL[2]}', f'tip_extra_deg={TIP_DEG}', f'tip_s={TIP_NS / NS}',
+        f'tip_y_m={TIP_OFFSET[1]}', f'tip_z_m={TIP_OFFSET[2]}',
         f'shake_half_s={HALF_NS / NS}', f'shake_entry_s={ENTRY_NS / NS}', f'shake_cycles={CYCLES}']
     data['generated'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     print(f'{len(times)} points, {times[-1]/NS:.3f} s')
