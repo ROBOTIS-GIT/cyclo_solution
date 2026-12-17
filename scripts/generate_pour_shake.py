@@ -3,6 +3,7 @@
 
 import argparse
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,11 +21,21 @@ ENTRY_NS = 630_000_000
 HALF_NS = 490_000_000
 CYCLES = 2
 EARLY_Y = -.032
-TIP_DEG = 15.
-TIP_OFFSET = np.array([0., .025, .010])
-TIP_NS = 1_100_000_000
 NS = 1_000_000_000
 FIELDS = ('positions', 'velocities', 'accelerations')
+
+
+@dataclass(frozen=True)
+class Tip:
+    extra_deg: float
+    offset: np.ndarray
+    duration_ns: int
+
+
+TIPS = {
+    140: Tip(15., np.array([0., .025, .010]), 1_100_000_000),
+    180: Tip(55., np.array([-.030, .080, .075]), 1_800_000_000),
+}
 
 
 def pull_toward_base(arm, rows, columns, times, names, ends):
@@ -71,18 +82,18 @@ def pull_toward_base(arm, rows, columns, times, names, ends):
             raise ValueError('Pull deviates from the requested pull offset or orientation')
 
 
-def tip_and_shake(arm, start):
+def tip_and_shake(arm, start, tip):
     # The saved cup points toward +Y. Tip around base -X and move inward
     # to leave room for the longer stroke opposite the cup axis.
     pose = arm.fk(start)
-    rotation = Rotation.from_euler('x', -TIP_DEG, degrees=True).as_matrix() @ pose[:3, :3]
-    tipped = np.array(arm.solve(pose[:3, 3] + TIP_OFFSET, rotation, start))
+    rotation = Rotation.from_euler('x', -tip.extra_deg, degrees=True).as_matrix() @ pose[:3, :3]
+    tipped = np.array(arm.solve(pose[:3, 3] + tip.offset, rotation, start))
     zero = np.zeros_like(start)
-    ramp = BPoly.from_derivatives([0., TIP_NS / NS], [[start, zero, zero], [tipped, zero, zero]])
+    ramp = BPoly.from_derivatives([0., tip.duration_ns / NS], [[start, zero, zero], [tipped, zero, zero]])
     step = 10_000_000
-    t = np.arange(0, TIP_NS + step, step)
+    t = np.arange(0, tip.duration_ns + step, step)
     offsets, shake = strokes(arm, tipped)
-    times = np.r_[t[1:], TIP_NS + offsets, TIP_NS + offsets[-1] + t[1:]]
+    times = np.r_[t[1:], tip.duration_ns + offsets, tip.duration_ns + offsets[-1] + t[1:]]
     rows = []
     for order, middle in enumerate(shake):
         forward = ramp(t / NS, nu=order)
@@ -149,7 +160,10 @@ def check_limits(data, times, rows, columns):
         print(f'Peak {key}: {peaks.max():.4f} rad/s^{order}')
 
 
-def derive(data, arm):
+def derive(data, arm, tip_angle=140):
+    tip = TIPS[tip_angle]
+    if data['end_angle_deg'] + tip.extra_deg != tip_angle:
+        raise ValueError('Expected a 125 degree sweep endpoint')
     names = data['segment_names']
     hold = names.index('pour_hold')
     ends = [round(s * NS) for s in data['segment_end_times']]
@@ -169,7 +183,7 @@ def derive(data, arm):
     pull_toward_base(arm, rows, columns, times, names, ends)
     if not np.array_equal(rows[0][i], rows[0][i+1]):
         raise ValueError('Pull changed the stationary hold')
-    offsets, shake = tip_and_shake(arm, rows[0][i, columns])
+    offsets, shake = tip_and_shake(arm, rows[0][i, columns], tip)
     pause_end = round(begin / SPEED) + PAUSE_NS
     shake_end = pause_end + int(offsets[-1])
 
@@ -199,8 +213,8 @@ def derive(data, arm):
     data['generator'] = data.get('generator', []) + [
         f'source={data["generated"]}', f'speed={SPEED}', f'shake_height_m={STROKE[2]}',
         f'shake_y_m={STROKE[1]}', f'pour_x_m={PULL[0]}', f'pour_y_m={PULL[1]}',
-        f'early_y_m={EARLY_Y}', f'pour_z_m={PULL[2]}', f'tip_extra_deg={TIP_DEG}', f'tip_s={TIP_NS / NS}',
-        f'tip_y_m={TIP_OFFSET[1]}', f'tip_z_m={TIP_OFFSET[2]}',
+        f'early_y_m={EARLY_Y}', f'pour_z_m={PULL[2]}', f'tip_extra_deg={tip.extra_deg}', f'tip_s={tip.duration_ns / NS}',
+        f'tip_x_m={tip.offset[0]}', f'tip_y_m={tip.offset[1]}', f'tip_z_m={tip.offset[2]}',
         f'shake_half_s={HALF_NS / NS}', f'shake_entry_s={ENTRY_NS / NS}', f'shake_cycles={CYCLES}']
     data['generated'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     print(f'{len(times)} points, {times[-1]/NS:.3f} s')
@@ -211,12 +225,14 @@ def main():
     parser.add_argument('--input', type=Path, default=Path('config/pour_fixed_trajectory.yaml'))
     parser.add_argument('--urdf', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--tip-angle', type=int, choices=TIPS, default=140,
+                        help='Cup tilt in degrees during both strokes')
     args = parser.parse_args()
     root = ET.parse(args.urdf)
     arm = Arm(root, 'right', tcp_joint='gripper_r_tcp_joint')
     params = yaml.safe_load(args.input.read_text())['handover_demo']['ros__parameters']
     data = {key.removeprefix('pour_fixed.'): value for key, value in params.items()}
-    derive(data, arm)
+    derive(data, arm, args.tip_angle)
     output = {'handover_demo': {'ros__parameters': {f'pour_fixed.{k}': v for k, v in data.items()}}}
     with args.output.open('x') as stream:
         yaml.dump(output, stream, Dumper=RosDumper, default_flow_style=None, sort_keys=False,

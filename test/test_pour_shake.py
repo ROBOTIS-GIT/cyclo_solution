@@ -12,8 +12,8 @@ import yaml
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE / 'scripts'))
 from generate_pour_shake import (
-    CYCLES, EARLY_Y, ENTRY_NS, FIELDS, HALF_NS, NS, PULL, SPEED, STROKE, TIP_DEG,
-    TIP_NS, TIP_OFFSET, check_limits, derive,
+    CYCLES, EARLY_Y, ENTRY_NS, FIELDS, HALF_NS, NS, PULL, SPEED, STROKE, TIPS,
+    check_limits, derive,
 )
 from generate_sg2_targets import Arm
 
@@ -30,7 +30,14 @@ class TestPourShake(unittest.TestCase):
         cls.new = read('pour_fixed_shake.yaml')
 
     def test_replay(self):
-        data = self.new
+        self.assertEqual(self.new, read('pour_fixed_shake_140.yaml'))
+        self.check_replay(self.new, 140)
+
+    def test_inverted_replay(self):
+        self.check_replay(read('pour_fixed_shake_180.yaml'), 180)
+
+    def check_replay(self, data, target_angle):
+        profile = TIPS[target_angle]
         for key in ('start', 'basket', 'frame', 'joint_names', 'settings_names', 'settings_values'):
             self.assertEqual(self.old[key], data[key])
         names = data['segment_names']
@@ -67,10 +74,10 @@ class TestPourShake(unittest.TestCase):
             if order:
                 self.assertFalse(np.any(new[pause]))
         self.assertEqual(CYCLES, 2)
-        tip = times.index(times[pause] + TIP_NS)
+        tip = times.index(times[pause] + profile.duration_ns)
         turns = [times.index(times[tip] + ENTRY_NS + i * HALF_NS)
                  for i in range(2 * CYCLES - 1)]
-        self.assertEqual(times[end] - times[turns[-1]], ENTRY_NS + TIP_NS)
+        self.assertEqual(times[end] - times[turns[-1]], ENTRY_NS + profile.duration_ns)
         model = os.getenv('SG2_TEST_URDF', SOURCE / 'build/sg2_extended_grippers.urdf')
         arm = Arm(ET.parse(model), 'right', tcp_joint='gripper_r_tcp_joint')
         for i, turn in enumerate(turns):
@@ -103,10 +110,10 @@ class TestPourShake(unittest.TestCase):
         tipped = arm.fk(rows[0][tip, columns])
         # TCP +X follows the cup axis.
         angle = np.degrees(np.arccos(tipped[2, 0]))
-        self.assertAlmostEqual(angle, data['end_angle_deg'] + TIP_DEG, delta=.02)
+        self.assertAlmostEqual(angle, target_angle, delta=.02)
         for i in (tip, *turns[::2]):
             pose = arm.fk(rows[0][i, columns])
-            expected = PULL + TIP_OFFSET + (STROKE if i != tip else 0)
+            expected = PULL + profile.offset + (STROKE if i != tip else 0)
             np.testing.assert_allclose(pose[:3, 3] - anchor[:3, 3], expected, atol=1e-5)
             np.testing.assert_allclose(pose[:3, :3], tipped[:3, :3], atol=1e-5)
 
