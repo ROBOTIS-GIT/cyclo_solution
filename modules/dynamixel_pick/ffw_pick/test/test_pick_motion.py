@@ -8,7 +8,7 @@ import numpy as np
 
 from ffw_pick.analytic_ik import shortest_path
 from ffw_pick.config import PickConfig, from_file
-from ffw_pick.pick_moveit import bounded_arm, paired_yaws, pick_motion
+from ffw_pick.pick_moveit import bounded_arm, lift_arm, paired_yaws, pick_motion
 
 
 CFG = from_file(PickConfig, Path(__file__).parents[1] / 'config' / 'pick.yaml')
@@ -35,6 +35,33 @@ class TestPickMotion(unittest.TestCase):
         self.assertEqual(local.lower[1], -2.9)
         self.assertAlmostEqual(local.lower[0], 1. - math.radians(120))
         self.assertEqual(ARM.lower[0], -2.9)
+
+    def test_lift_ik_keeps_the_pick_origin_after_approach(self):
+        origin = dict(START, J1=math.radians(-30))
+        here = dict(START, J1=math.radians(80))
+        approach = [segment(0, 80)]
+        local = lift_arm(ARM, JOINTS, origin, approach, here, CFG)
+        self.assertAlmostEqual(math.degrees(local.upper[0]), 90.)
+        # A 10.8 degree lift from this stop would reach 120.8 from the pick start.
+        self.assertGreater(math.radians(90.8), local.upper[0])
+        self.assertLess(math.radians(89.), local.upper[0])
+        self.assertEqual(ARM.upper[0], 2.9)
+
+    def test_lift_budget_accounts_for_reversal_and_measured_stop(self):
+        # 0 -> 90 -> 30 -> 25 leaves 25 degrees of travel on J1.
+        here = dict(START, J1=math.radians(25))
+        local = lift_arm(ARM, JOINTS, START, [segment(90), segment(30)], here, CFG)
+        self.assertAlmostEqual(math.degrees(local.lower[0]), 0.)
+        self.assertAlmostEqual(math.degrees(local.upper[0]), 50.)
+        self.assertAlmostEqual(math.degrees(local.upper[1]), 120.)
+
+    def test_lift_rejects_out_of_bounds_or_nonfinite_feedback(self):
+        for angle in (120.8, -120.8, math.nan):
+            here = dict(START, J1=math.radians(angle))
+            with self.assertRaises(RuntimeError):
+                lift_arm(ARM, JOINTS, START, [segment(90)], here, CFG)
+        with self.assertRaisesRegex(RuntimeError, 'J1'):
+            lift_arm(ARM, JOINTS, START, [segment(100, 0)], START, CFG)
 
     def test_intermediate_excursion_including_ompl_segment(self):
         score, reason = pick_motion(ARM, JOINTS, START, [segment(10, 154), segment(14)], CFG)

@@ -293,6 +293,27 @@ def bounded_arm(arm, start, cfg):
     return local
 
 
+def lift_arm(arm, joints, pick_start, approach, here, cfg):
+    """Keep the original pick origin and subtract motion already used by the approach."""
+    origin = np.array([pick_start[n] for n in joints])
+    actual = np.array([here[n] for n in joints])
+    path = [origin]
+    for segment in approach:
+        path.extend([q[n] for n in joints] for _, q in trajectory_values(segment, pick_start))
+    path.append(actual)
+    if not np.isfinite(path).all():
+        raise RuntimeError('invalid measured lift start')
+    local = bounded_arm(arm, origin, cfg)
+    remaining = math.radians(cfg.max_travel_deg) - np.abs(np.diff(path, axis=0)).sum(axis=0)
+    for i, name in enumerate(joints):
+        if abs(actual[i] - origin[i]) > math.radians(cfg.max_excursion_deg) or remaining[i] < 0:
+            raise RuntimeError(f'{name} already exceeds pick motion limits at lift start')
+    # Necessary bounds only. Reversals are checked on the complete timed trajectory.
+    local.lower = np.maximum(local.lower, actual - remaining)
+    local.upper = np.minimum(local.upper, actual + remaining)
+    return local
+
+
 def pick_motion(arm, joints, start, trajectories, cfg):
     """Score all planned samples including the actual start and the lift, in joint order.
 
@@ -1093,11 +1114,12 @@ def _main(argv, hooks, resources):
             line.ban(i, lambda q: bool(bad_states([with_arm(base, q)], coarse=1)))
         return None, f'collides {text} ({BAN_TRIES} colliding solutions left out)'
 
-    def plan_line(start_values, end_position, rotation, label):
+    def plan_line(start_values, end_position, rotation, label, *, lift_solver=None):
         """Straight fingertip line from start_values, least joint motion (analytic IK). Checked."""
         points = line_points(chain.fk(start_values)[:3, 3], end_position, LINE_STEP)[1:]
-        states, why = free_path(Line(arm, start_values, points, rotation), start_values, True,
-                                time.time() + args.budget)
+        line = (Line(arm, start_values, points, rotation) if lift_solver is None else
+                Line(lift_solver, start_values, points, rotation, mean_weight=1.))
+        states, why = free_path(line, start_values, True, time.time() + args.budget)
         if states is None:
             raise RuntimeError(f'{label}: {why}')
         return own_trajectory([start_values] + states), 'analytic IK line'
@@ -1737,6 +1759,8 @@ def _main(argv, hooks, resources):
             print('NO SOLUTION: every option above failed; the arm is not moved')
             return 'no path'
         option, rotation, approach, how, grasp_values, lift, outbound = found
+        # The last option examined may have a different opening from the winner.
+        fingers_for(option['opening'])
         note(f'chosen: {option["label"]} - {how}')
         lift_end = option['position'] + np.array([0.0, 0.0, args.lift])
         lift_how = 'analytic IK line'
@@ -1801,6 +1825,21 @@ def _main(argv, hooks, resources):
             ask(f'approach {i}/{len(approach)}?')
             with timing.measure('approach'):
                 run_trajectory(seg, f'approach {i}/{len(approach)}')
+
+        def checked_lift(label):
+            here = current()
+            solver = lift_arm(arm, arm_joints, measured, approach, here, pick_cfg)
+            traj, how = plan_line(here, lift_end, rotation, label, lift_solver=solver)
+            score, detail = pick_motion(arm, arm_joints, measured, approach + [traj], pick_cfg)
+            if not math.isfinite(score):
+                raise RuntimeError(f'{label} exceeds pick motion limits: {detail}')
+            note(f'{label}: {detail}')
+            return traj, how
+
+        # Test a fixed-start lift at the measured approach endpoint before gripping.
+        # Do not allow wall contact during this check. After closing, measure again.
+        with timing.measure('lift'):
+            checked_lift('before close lift check')
         ask('close the gripper?')
         with timing.measure('close'):
             run_gripper(close_joint, 'close')
@@ -1820,14 +1859,9 @@ def _main(argv, hooks, resources):
         with timing.measure('lift'):
             finger_walls(True)  # fingers already hold the wall: contact is expected while lifting
             try:
-                lift, lift_how = plan_line(current(), lift_end, rotation, 'lift')
+                lift, lift_how = checked_lift('replanned lift')
             finally:
                 finger_walls(args.allow_finger_walls)  # move_group keeps the matrix: restore it
-        # The controller's measured stop can change the lift IK branch after closure.
-        score, detail = pick_motion(arm, arm_joints, measured,
-                                    approach + ([lift] if lift is not None else []), pick_cfg)
-        if not math.isfinite(score):
-            raise RuntimeError(f'replanned lift exceeds pick motion limits: {detail}')
         ask(f'lift {args.lift * 100:.0f} cm ({lift_how})?')
         with timing.measure('lift'):
             run_trajectory(lift, 'lift')
