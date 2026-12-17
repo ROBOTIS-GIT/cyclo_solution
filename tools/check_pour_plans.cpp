@@ -1,3 +1,4 @@
+#include "pour_mcap_writer.hpp"
 #include "demo_1f/motions/common/cup_config.hpp"
 #include "demo_1f/motions/pour/cup_pour_motion.hpp"
 #include "demo_1f/motions/pour/pour_fixed_trajectory.hpp"
@@ -1005,7 +1006,7 @@ void save_fixed(const rclcpp::Node::SharedPtr & node,
   display.model_id = model->getName();
   moveit::core::robotStateToRobotStateMsg(initial, display.trajectory_start);
   display.trajectory.push_back(std::move(combined.trajectory));
-  demo_1f::write_parameter_file(save.path, "handover_demo", data);
+  demo_1f::write_base_mcap(save.path, data);
   report_fixed(save, true, "");
   try {
     publisher->publish(display);
@@ -1023,7 +1024,7 @@ void save_fixed(const rclcpp::Node::SharedPtr & node,
 int run(const rclcpp::Node::SharedPtr & node, std::set<int, std::greater<int>> & remaining,
     FixedSave & fixed) {
   fixed.enabled = node->declare_parameter<bool>("save_trajectory", false);
-  fixed.path = node->declare_parameter<std::string>("save_path", "config/pour_fixed_trajectory.yaml");
+  fixed.path = node->declare_parameter<std::string>("save_path", "config/trajectories/pour_base.mcap");
   fixed.preview_topic = node->declare_parameter<std::string>("preview_topic", "/display_planned_path");
   fixed.preview_hold_s = node->declare_parameter<double>("preview_hold_s", 5.0);
   if (fixed.enabled) {

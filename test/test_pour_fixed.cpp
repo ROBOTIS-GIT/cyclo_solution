@@ -1,6 +1,8 @@
 #include "demo_1f/motions/pour/pour_fixed_trajectory.hpp"
 
+#include "pour_mcap_writer.hpp"
 #include <gtest/gtest.h>
+#include <rosbag2_cpp/reader.hpp>
 #include <rclcpp/parameter_map.hpp>
 #include <algorithm>
 #include <cmath>
@@ -162,14 +164,25 @@ TEST(PourFixedTrajectory, ReadsGeneratedYamlWithRosParameterParser) {
   expect_same(fixed, *copy);
 }
 
-TEST(PourFixedTrajectory, ReadsRepositoryReplayFile) {
-  const auto parameters = rclcpp::parameter_map_from_yaml_file(
-      std::string(DEMO_CONFIG_DIR) + "/pour_fixed_trajectory.yaml");
-  std::string reason;
-  const auto trajectory = PourFixedTrajectory::from_parameters(parameters.at("/handover_demo"), reason);
-  ASSERT_TRUE(trajectory) << reason;
-  EXPECT_EQ(trajectory->trajectory.joint_names.size(), 16u);
-  EXPECT_FALSE(trajectory->settings.empty());
+TEST(PourFixedTrajectory, WritesBaseMcapAndPreservesItOnInvalidInput) {
+  char directory[] = "/tmp/demo_1f_mcap_XXXXXX";
+  ASSERT_NE(mkdtemp(directory), nullptr);
+  const auto path = std::string(directory) + "/base.mcap";
+  auto fixed = example();
+  write_base_mcap(path, fixed);
+  auto invalid = fixed;
+  invalid.trajectory.points.clear();
+  EXPECT_THROW(write_base_mcap(path, invalid), std::invalid_argument);
+  rosbag2_cpp::Reader reader;
+  reader.open(path);
+  ASSERT_TRUE(reader.has_next());
+  EXPECT_EQ(reader.read_next()->topic_name, "/motion/metadata");
+  ASSERT_TRUE(reader.has_next());
+  fixed.trajectory.header.frame_id = fixed.frame;
+  EXPECT_EQ(reader.read_next<JointTrajectory>(), fixed.trajectory);
+  EXPECT_FALSE(reader.has_next());
+  reader.close();
+  std::filesystem::remove_all(directory);
 }
 
 TEST(PourFixedTrajectory, SlowsTimeAndDerivativesIncludingHold) {

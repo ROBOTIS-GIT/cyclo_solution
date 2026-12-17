@@ -24,7 +24,7 @@ handover_demo:
                     /approach_cup, /refine_cup, /pick_cup, /place_cup]
         look_middle: [PICK_CUP/PICK_TO_HANDOVER]
     # /pour_cup: targets from the latest /demo/basket_pose (wrist_basket_init), right-hand hold.
-    # Any pour.* change: regenerate config/pour_fixed_trajectory.yaml (a mismatch plans live).
+    # Any pour.* change: regenerate config/trajectories/pour_base.mcap (a mismatch plans live).
     # Sweep pour: tilt high, lower to the start angle, LIN right while tilting to angle_deg,
     # hold, lift while standing up, return.
     pour:

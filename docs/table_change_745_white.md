@@ -32,7 +32,7 @@
 |---|---|
 | `pick.yaml`, `dynamixel_top_grasp.yaml`, `approach.yaml` | 바구니·책상 평면·컵 입구를 매번 측정, 나머지는 측정면 기준 상대값 |
 | `handover.yaml`의 관절 목표, 복귀 경유점 | 팔이 리프트와 함께 올라감 |
-| `pour_fixed_trajectory.yaml` | 팔 관절값만 저장. 바구니 XY와 `pour.*`·`speeds.*` 설정만 비교하므로 그대로 재생됨 |
+| `pour_base.mcap` | 팔 관절값만 저장. 바구니 XY와 `pour.*`·`speeds.*` 설정만 비교하므로 그대로 재생됨 |
 | `robot_calibration.yaml` | 카메라·팔 오차라 책상 높이와 무관 |
 | `wrist_table_init.py` `level_search` [0.69, 0.78] | 새 측정값 0.750·0.760이 범위 안 |
 | C++ 소스 | 절대 높이 하드코딩 없음 |

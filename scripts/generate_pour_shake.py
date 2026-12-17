@@ -3,42 +3,17 @@
 
 import argparse
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
-import yaml
-from generate_sg2_targets import Arm, RosDumper
+from generate_sg2_targets import Arm
+from pour_mcap import FIELDS, NS, read_base, read_profile, write_motion
 from scipy.interpolate import BPoly, make_interp_spline
 from scipy.spatial.transform import Rotation
 
-SPEED = 0.9
-STROKE = np.array([0., -.024, .024])
-PULL = np.array([-.020, .002, .010])  # Keep the diagonal peak inside the rim margin.
-PAUSE_NS = 200_000_000
-ENTRY_NS = 630_000_000
-HALF_NS = 490_000_000
-CYCLES = 2
-EARLY_Y = -.032
-NS = 1_000_000_000
-FIELDS = ('positions', 'velocities', 'accelerations')
 
-
-@dataclass(frozen=True)
-class Tip:
-    extra_deg: float
-    offset: np.ndarray
-    duration_ns: int
-
-
-TIPS = {
-    140: Tip(15., np.array([0., .025, .010]), 1_100_000_000),
-    180: Tip(55., np.array([-.030, .080, .075]), 1_800_000_000),
-}
-
-
-def pull_toward_base(arm, rows, columns, times, names, ends):
+def pull_toward_base(arm, rows, columns, times, names, ends, profile):
     # SG2 arm_base_link is translated but not rotated relative to base_link.
     # Fit only the IK correction so the original joint derivatives are retained.
     stages = dict(zip(names, ends, strict=True))
@@ -55,13 +30,13 @@ def pull_toward_base(arm, rows, columns, times, names, ends):
         weight = initial + (final - initial) * u**3 * (10 - 15*u + 6*u**2)
         original = rows[0][np.ix_(idx, columns)]
         poses = np.array([arm.fk(q) for q in original])
-        poses[:, :3, 3] += weight[:, None] * PULL
+        poses[:, :3, 3] += weight[:, None] * profile.pull_m
         if not initial:
             # Bias the early discharge toward -Y, tapering before the far rim.
             u = np.clip((times[idx] - stages['pour_lower']) /
                         (stop - stages['pour_lower']), 0., 1.)
             early = weight * (1 - u**3 * (10 - 15*u + 6*u**2))
-            poses[:, 1, 3] += early * EARLY_Y
+            poses[:, 1, 3] += early * profile.early_y_m
         # Sparse IK samples avoid amplifying solver noise in acceleration and jerk.
         knots = np.unique(np.r_[np.arange(0, len(idx)-4, 8), len(idx)-1])
         corrections = [
@@ -82,18 +57,20 @@ def pull_toward_base(arm, rows, columns, times, names, ends):
             raise ValueError('Pull deviates from the requested pull offset or orientation')
 
 
-def tip_and_shake(arm, start, tip):
+def tip_and_shake(arm, start, profile):
+    duration_ns = profile.tip_ms * 1_000_000
     # The saved cup points toward +Y. Tip around base -X and move inward
     # to leave room for the longer stroke opposite the cup axis.
     pose = arm.fk(start)
-    rotation = Rotation.from_euler('x', -tip.extra_deg, degrees=True).as_matrix() @ pose[:3, :3]
-    tipped = np.array(arm.solve(pose[:3, 3] + tip.offset, rotation, start))
+    tilt = Rotation.from_euler("x", 125. - profile.tip_angle_deg, degrees=True)
+    rotation = tilt.as_matrix() @ pose[:3, :3]
+    tipped = np.array(arm.solve(pose[:3, 3] + profile.tip_offset_m, rotation, start))
     zero = np.zeros_like(start)
-    ramp = BPoly.from_derivatives([0., tip.duration_ns / NS], [[start, zero, zero], [tipped, zero, zero]])
+    ramp = BPoly.from_derivatives([0., duration_ns / NS], [[start, zero, zero], [tipped, zero, zero]])
     step = 10_000_000
-    t = np.arange(0, tip.duration_ns + step, step)
-    offsets, shake = strokes(arm, tipped)
-    times = np.r_[t[1:], tip.duration_ns + offsets, tip.duration_ns + offsets[-1] + t[1:]]
+    t = np.arange(0, duration_ns + step, step)
+    offsets, shake = strokes(arm, tipped, profile)
+    times = np.r_[t[1:], duration_ns + offsets, duration_ns + offsets[-1] + t[1:]]
     rows = []
     for order, middle in enumerate(shake):
         forward = ramp(t / NS, nu=order)
@@ -102,13 +79,16 @@ def tip_and_shake(arm, start, tip):
     return times, rows
 
 
-def strokes(arm, start):
+def strokes(arm, start, profile):
+    stroke = np.asarray(profile.stroke_m)
+    half_ns = profile.half_ms * 1_000_000
+    entry_ns = profile.entry_ms * 1_000_000
     pose = arm.fk(start)
     # Fit joint displacements at four heights. A straight joint line bows
     # sideways at larger amplitudes. Keep the same IK seed for each height.
     levels = np.linspace(0, 1, 4)
     targets = [start] + [
-        arm.solve(pose[:3, 3] + STROKE * z, pose[:3, :3], start)
+        arm.solve(pose[:3, 3] + stroke * z, pose[:3, :3], start)
         for z in levels[1:]
     ]
     coeff = np.polynomial.polynomial.polyfit(levels, np.array(targets) - start, 3)
@@ -116,15 +96,17 @@ def strokes(arm, start):
 
     # The middle half-cycles follow 3u²-2u³. Carry acceleration through
     # each reversal. Longer quintic entry and exit connect to rest.
-    turn = 6 / (HALF_NS / NS)**2
+    turn = 6 / (half_ns / NS)**2
     rest = [0., 0., 0.]
     turns = [[1., 0., -turn] if i % 2 == 0 else [0., 0., turn]
-             for i in range(2*CYCLES - 1)]
-    knots = [0] + [ENTRY_NS + i*HALF_NS for i in range(len(turns))]
-    knots.append(knots[-1] + ENTRY_NS)
+             for i in range(2*profile.cycles - 1)]
+    knots = [0] + [entry_ns + i*half_ns for i in range(len(turns))]
+    knots.append(knots[-1] + entry_ns)
     wave = BPoly.from_derivatives(np.array(knots) / NS, [rest, *turns, rest])
     times = np.arange(10_000_000, knots[-1] + 1, 10_000_000)
     z, dz, ddz = [wave(times / NS, nu=i)[:, None] for i in range(3)]
+    if z.min() < -1e-9 or z.max() > 1 + 1e-9 or np.any(dz[times < entry_ns] < -1e-9):
+        raise ValueError('Stroke timing produces overshoot or reversal')
     slope = coeff[1] + z*(2*coeff[2] + 3*z*coeff[3])
     q = start + z*(coeff[1] + z*(coeff[2] + z*coeff[3]))
     v = slope * dz
@@ -133,7 +115,7 @@ def strokes(arm, start):
         raise ValueError('Stroke exceeds the arm joint position bounds')
     poses = np.array([arm.fk(row) for row in q])
     offsets = poses[:, :3, 3] - pose[:3, 3]
-    error = np.linalg.norm(offsets - z * STROKE, axis=1).max()
+    error = np.linalg.norm(offsets - z * stroke, axis=1).max()
     angle = Rotation.from_matrix(poses[:, :3, :3] @ pose[:3, :3].T).magnitude().max()
     if (not np.isfinite(poses).all() or offsets[:, 2].min() < -1e-8 or
             error > .0001 or angle > .0005):
@@ -160,9 +142,8 @@ def check_limits(data, times, rows, columns):
         print(f'Peak {key}: {peaks.max():.4f} rad/s^{order}')
 
 
-def derive(data, arm, tip_angle=140):
-    tip = TIPS[tip_angle]
-    if data['end_angle_deg'] + tip.extra_deg != tip_angle:
+def derive(data, arm, profile):
+    if data['end_angle_deg'] != 125.:
         raise ValueError('Expected a 125 degree sweep endpoint')
     names = data['segment_names']
     hold = names.index('pour_hold')
@@ -180,25 +161,25 @@ def derive(data, arm, tip_angle=140):
     columns = [data['joint_names'].index(name) for name in arm.names]
     if data['frame'] != 'base_link':
         raise ValueError('Expected SG2 replay in base_link')
-    pull_toward_base(arm, rows, columns, times, names, ends)
+    pull_toward_base(arm, rows, columns, times, names, ends, profile)
     if not np.array_equal(rows[0][i], rows[0][i+1]):
         raise ValueError('Pull changed the stationary hold')
-    offsets, shake = tip_and_shake(arm, rows[0][i, columns], tip)
-    pause_end = round(begin / SPEED) + PAUSE_NS
+    offsets, shake = tip_and_shake(arm, rows[0][i, columns], profile)
+    pause_end = round(begin / profile.speed) + profile.pause_ms * 1_000_000
     shake_end = pause_end + int(offsets[-1])
 
     def retime(ns):
         if ns <= begin:
-            return round(ns / SPEED)
+            return round(ns / profile.speed)
         if ns == end:
             return pause_end
-        return shake_end + round((ns - end) / SPEED)
+        return shake_end + round((ns - end) / profile.speed)
 
     times = np.insert(np.array([retime(int(t)) for t in times]), i+2, pause_end + offsets)
     for order, (row, values) in enumerate(zip(rows, shake)):
         extra = np.tile(row[i], (len(offsets), 1))
         extra[:, columns] = values
-        rows[order] = np.insert(row * SPEED**order, i+2, extra, axis=0)
+        rows[order] = np.insert(row * profile.speed**order, i+2, extra, axis=0)
     if np.any(rows[0][:, columns] < arm.lower) or np.any(rows[0][:, columns] > arm.upper):
         raise ValueError('Replay exceeds the arm joint position bounds')
     check_limits(data, times, rows, columns)
@@ -211,32 +192,24 @@ def derive(data, arm, tip_angle=140):
     data['segment_end_times'].insert(hold+1, shake_end / NS)
     data['hold_start'], data['hold_end'] = retime(begin) / NS, pause_end / NS
     data['generator'] = data.get('generator', []) + [
-        f'source={data["generated"]}', f'speed={SPEED}', f'shake_height_m={STROKE[2]}',
-        f'shake_y_m={STROKE[1]}', f'pour_x_m={PULL[0]}', f'pour_y_m={PULL[1]}',
-        f'early_y_m={EARLY_Y}', f'pour_z_m={PULL[2]}', f'tip_extra_deg={tip.extra_deg}', f'tip_s={tip.duration_ns / NS}',
-        f'tip_x_m={tip.offset[0]}', f'tip_y_m={tip.offset[1]}', f'tip_z_m={tip.offset[2]}',
-        f'shake_half_s={HALF_NS / NS}', f'shake_entry_s={ENTRY_NS / NS}', f'shake_cycles={CYCLES}']
+        f'source={data["generated"]}', f'tip_angle_deg={profile.tip_angle_deg}',
+        f'shake_cycles={profile.cycles}', f'speed={profile.speed}']
     data['generated'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     print(f'{len(times)} points, {times[-1]/NS:.3f} s')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--input', type=Path, default=Path('config/pour_fixed_trajectory.yaml'))
+    parser.add_argument('--config', type=Path, required=True, help='Motion YAML or default selector')
     parser.add_argument('--urdf', type=Path, required=True)
-    parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--tip-angle', type=int, choices=TIPS, default=140,
-                        help='Cup tilt in degrees during both strokes')
     args = parser.parse_args()
-    root = ET.parse(args.urdf)
-    arm = Arm(root, 'right', tcp_joint='gripper_r_tcp_joint')
-    params = yaml.safe_load(args.input.read_text())['handover_demo']['ros__parameters']
-    data = {key.removeprefix('pour_fixed.'): value for key, value in params.items()}
-    derive(data, arm, args.tip_angle)
-    output = {'handover_demo': {'ros__parameters': {f'pour_fixed.{k}': v for k, v in data.items()}}}
-    with args.output.open('x') as stream:
-        yaml.dump(output, stream, Dumper=RosDumper, default_flow_style=None, sort_keys=False,
-                  width=160)
+    directory, profile = read_profile(args.config)
+    arm = Arm(ET.parse(args.urdf), 'right', tcp_joint='gripper_r_tcp_joint')
+    source = (directory / profile.source).read_bytes()
+    data = read_base(directory / profile.source)
+    derive(data, arm, profile)
+    write_motion(directory, profile, source, data)
+    print(directory / profile.trajectory)
 
 
 if __name__ == '__main__':

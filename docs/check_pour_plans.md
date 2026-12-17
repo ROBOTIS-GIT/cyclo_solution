@@ -71,10 +71,10 @@ temporary file.
 ros2 run demo_1f check_pour_plans --ros-args \
   -p save_trajectory:=true \
   -p return_via_raise:=-1.0 \
-  -p save_path:=/tmp/pour_fixed_baseline.yaml
+  -p save_path:=/tmp/pour_fixed_baseline.mcap
 ```
 
-`save_trajectory` defaults to `false`. The default `save_path` is `config/pour_fixed_trajectory.yaml` relative to
+`save_trajectory` defaults to `false`. The default `save_path` is `config/trajectories/pour_base.mcap` relative to
 the current directory. Use a path with an existing parent directory. The tool still prints the usual checks for
 all configured angles. Saving uses the primary `pour.angle_deg` and the live `pour.sweep_rise`,
 `pour.sweep_rise_inward`, and `pour.sweep_rise_untilt` settings.
@@ -106,7 +106,7 @@ This example selects a 30 mm raise.
 ros2 run demo_1f check_pour_plans --ros-args \
   -p save_trajectory:=true \
   -p return_via_raise:=0.03 \
-  -p save_path:=/root/ros2_ws/src/demo_1f/config/pour_fixed_trajectory.yaml
+  -p save_path:=/root/ros2_ws/src/demo_1f/config/trajectories/pour_base.mcap
 ```
 
 The file contains a single coordinated trajectory. The approach, tilt, and sweep are smoothed together, followed
@@ -130,10 +130,15 @@ the same topic in RViz. After saving, the tool publishes a transient-local `Disp
 state and keeps the publisher alive for `preview_hold_s` seconds (default `5.0`). Set **State Display Time** to
 **1x** to view the hold at its recorded duration.
 
-The ROS parameter YAML is rooted at `handover_demo` with `pour_fixed.*` keys. It records the angle, tilt kind,
-planning frame, basket XYZ in metres and yaw in radians, UTC generation timestamp, and settings as name/value
-strings. `joint_names` orders the `start` values and each row of the flattened positions, velocities, and
-accelerations. `point_count` and the integer `time_from_start_ns` array give the row count and point times.
+The tool saves a standalone MCAP in an existing directory. The file contains one
+`/motion/trajectory` message (`trajectory_msgs/msg/JointTrajectory`) with joint names, positions,
+velocities, accelerations and point times. The `/motion/metadata` message (`std_msgs/msg/String`)
+contains JSON with the trajectory checksum, angle, tilt kind, frame, basket pose, start positions,
+UTC generation time and settings. A base trajectory has a null `inputs_sha256`.
+After replacing the base file, regenerate both shake profiles as described in
+[cup_pick_handover.md](cup_pick_handover.md). The base file itself can be selected with
+`pour_fixed_config`. Derived MCAPs require their matching YAML profile.
+
 Stage ends and the two hold times are stored in seconds. Regenerate after changing `pour.*`, `speeds.*`,
 joint limits, or other saved settings. The optional `generator` array records the selected raise, fraction, and
 untilt as generation metadata. Replay settings comparison uses `settings`. Older files can omit `generator`.

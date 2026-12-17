@@ -1,6 +1,7 @@
 """Demo only; hardware bringup remains in its existing container."""
 
 from pathlib import Path
+from typing import List
 import xml.etree.ElementTree as ET
 
 import yaml
@@ -19,7 +20,23 @@ from rclpy.utilities import remove_ros_args
 def pour_fixed_parameters(context):
     path = Path(LaunchConfiguration("pour_fixed_config").perform(context))
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        base = path.suffix == ".mcap"
+        data = None if base else yaml.safe_load(path.read_text(encoding="utf-8"))
+        if base or (isinstance(data, dict) and ("profile" in data or "trajectory" in data)):
+            from pour_mcap import read_base, read_motion, read_profile
+
+            fixed = read_base(path) if base else read_motion(*read_profile(path))
+            # Preserve quoted settings and timestamps as strings through launch_ros.
+            parameters = {}
+            for key, value in fixed.items():
+                if key in ("enabled", "speed_scale", "basket_tolerance", "load_error"):
+                    raise ValueError(f"Unexpected control in MCAP: {key}")
+                if isinstance(value, str):
+                    value = ParameterValue(value, value_type=str)
+                elif isinstance(value, list) and value and isinstance(value[0], str):
+                    value = ParameterValue(value, value_type=List[str])
+                parameters[f"pour_fixed.{key}"] = value
+            return parameters
         if not isinstance(data, dict) or list(data) not in (["handover_demo"], ["/handover_demo"]):
             raise ValueError("expected one handover_demo parameter block")
         node = next(iter(data.values()))
@@ -35,7 +52,7 @@ def pour_fixed_parameters(context):
         # Check with the ROS argument parser before passing the original parameter file to the node.
         remove_ros_args(["handover_demo_node", "--ros-args", "--params-file", str(path)])
         return str(path)
-    except (OSError, ValueError, RuntimeError, yaml.YAMLError) as error:
+    except (ImportError, OSError, ValueError, RuntimeError, TypeError, KeyError, yaml.YAMLError) as error:
         return {"pour_fixed.load_error": ParameterValue(
             f"{path}: {' '.join(str(error).splitlines())}", value_type=str)}
 

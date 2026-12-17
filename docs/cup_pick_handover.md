@@ -123,7 +123,7 @@ sweep 두 구간은 Pilz LIN(위치 직선 + 자세 slerp)이고, 스무딩 후 
 `pour_lift`와 `pour_lift_mid`의 LIN 재시도는 `speeds.pour.tilt_lift_lin`(0.5/0.25)을 사용합니다.
 촘촘한 LIN 기울이기는 jerk 제한 때문에 느렸습니다.
 립 목표는 시작 `sweep_start_shift`(−0.03, 바구니 가운데에서 로봇 오른쪽 3 cm, 2026-12-10), 끝 `sweep_end_shift`(−0.11), 둘 다 림 안쪽 clamp.
-`pour.*`를 바꾸면 `config/pour_fixed_trajectory.yaml`을 다시 만들어야 고정 궤적이 재생됩니다(설정이 다르면 실시간 경로). 체인이 움직이기 전 실패하면
+`pour.*`를 바꾸면 `config/trajectories/pour_base.mcap`을 다시 만들어야 고정 궤적이 재생됩니다(설정이 다르면 실시간 경로). 체인이 움직이기 전 실패하면
 같은 각도의 LIN 기울이기(세운 컵에서 시작점까지 LIN 하나)로, 그다음 끝 각도 115°, 100°로 재시도하고, `pour_lift_mid`(PTP)가 움직이기 전 실패하면 LIN `pour_lift_mid` + `pour_lift`로 한 번 더 시도한 뒤 실패합니다(컵은 바구니 위에 기울어진 채;
 립이 낮아 제자리 세우기는 컵 바닥이 바구니 바닥에 닿으므로 fallback 없음). lift 뒤 `pour_return` 실패도 그대로 실패입니다.
 체인 경로는 스무딩 후 실행 전에 충돌 검사됩니다. 로봇 실행(2026-12-01, 바구니 (0.402, −0.221) yaw 89.6°): 재시도 없이 성공,
@@ -156,7 +156,7 @@ ros2 param set /handover_demo pour_fixed.enabled true
 기존 구간별 집계는 재생에서 일부 구간을 표시하지 못할 수 있습니다.
 
 **8번 감속 및 털기 궤적**이 기본입니다. 원본으로 되돌리려면 launch 명령에
-`pour_fixed_config:=$(ros2 pkg prefix --share demo_1f)/config/pour_fixed_trajectory.yaml`을
+`pour_fixed_config:=$(ros2 pkg prefix --share demo_1f)/config/trajectories/pour_base.mcap`을
 추가합니다. 감속만 시험하려면 원본에서
 `pour_fixed.speed_scale`을 `0.9`로 설정하면 됩니다.
 
@@ -177,7 +177,9 @@ X −20 mm, Y +2 mm, Z +10 mm 보정합니다. `pour_lower` 끝에서 보정을 
 위치 보정과 털기는 없습니다. 저장된 바구니 위치 기준으로만 계산한 후보입니다. 사용 전 컵이 부착된
 장면에서 간섭을 확인하고 실제 셀 배출 효과는 별도로 확인해야 합니다.
 
-기본 140° 궤적은 `config/pour_fixed_shake_140.yaml`에도 보관합니다.
+기본 선택 파일 `config/pour_fixed_shake.yaml`의 `profile`은 `pour_fixed_shake_140.yaml`입니다.
+각도별 YAML은 생성 설정이고 실제 관절 궤적은 `config/trajectories/pour_140.mcap`,
+`config/trajectories/pour_180.mcap`에 한 번씩 저장합니다.
 180° 궤적을 선택하려면 설치 후 launch 명령에 다음 인자를 추가합니다.
 
 ```bash
@@ -188,14 +190,33 @@ pour_fixed_config:="$(ros2 pkg prefix --share demo_1f)/config/pour_fixed_shake_1
 옮기며 컵 입구를 아래로 돌립니다. 같은 대각선 왕복을 두 번 하고 1.8초 동안 되돌립니다.
 전체는 17.68초입니다. 두 버전 모두 `end_angle_deg`는 털기 전 스윕 끝 각도인 125°입니다.
 
-원본이 변경되면 같은 데모용 URDF로 다시 생성합니다. 180° 버전은 아래 명령에
-`--tip-angle 180`을 추가합니다. 기본값은 140°입니다. 출력 파일은 새 경로여야 합니다.
+**8번 모션 수정 및 배포**
+
+1. 소스의 `config/pour_fixed_shake_140.yaml` 또는 `pour_fixed_shake_180.yaml`을 수정합니다.
+   `cycles`는 왕복 횟수, `stroke_m`은 털기 XYZ 이동량, `tip_angle_deg`는 털기 중 컵 각도입니다.
+   위치는 `base_link` 기준 m, 시간은 10 ms 단위입니다. `speed`는 원본 이동 구간에 적용되며
+   실행 시 전체를 감속하는 `demo.yaml`의 `pour_fixed.speed_scale`과 별개입니다.
+2. ROS 2 Jazzy 환경에서 패키지 소스 루트를 기준으로 아래 명령을 실행합니다.
+   생성에는 NumPy, SciPy, PyYAML, rosbag2_py와 MCAP 플러그인이 필요합니다.
+   `check_pour_plans`가 저장하는 원본 `config/trajectories/pour_base.mcap`을 갱신했다면 두 버전을 모두 다시 생성합니다.
 
 ```bash
-python3 scripts/generate_pour_shake.py \
-  --urdf "$(ros2 pkg prefix --share demo_1f)/urdf/sg2_extended_grippers.urdf" \
-  --output /tmp/pour_fixed_shake.yaml
+export SG2_TEST_URDF="$(ros2 pkg prefix --share demo_1f)/urdf/sg2_extended_grippers.urdf"
+python3 scripts/generate_pour_shake.py --urdf "$SG2_TEST_URDF" --config config/pour_fixed_shake_140.yaml
+python3 scripts/generate_pour_shake.py --urdf "$SG2_TEST_URDF" --config config/pour_fixed_shake_180.yaml
+python3 test/test_pour_shake.py
 ```
+
+3. 생성기는 관절 한계를 검사하고 임시 MCAP을 읽어 모든 값을 비교한 후 해당 파일을 교체합니다.
+   YAML과 MCAP을 함께 버전 관리하고 패키지를 다시 빌드한 뒤 launch를 재시작합니다.
+   오프라인 검사는 최신 장면의 충돌 검사와 실기 검증을 대체하지 않습니다.
+
+원본 `pour_base.mcap`과 두 파생 MCAP에는 `/motion/trajectory` (`trajectory_msgs/msg/JointTrajectory`)와
+`/motion/metadata` (`std_msgs/msg/String`, JSON) 각 한 건이 있습니다. launch는 파생 모션의 생성 설정과 원본 파일의
+SHA-256 및 궤적 체크섬을 확인한 뒤 기존 C++ 검증기에 파라미터를 전달합니다.
+파일 누락이나 해시 불일치 시 고정 재생은 거부되고 기존 실시간 계획으로 전환됩니다.
+이 경우 털기가 빠지므로 로그의 `fixed trajectory not used`와 `return: fixed trajectory`를 확인합니다.
+기존 형식의 전체 ROS 파라미터 YAML도 `pour_fixed_config`로 지정할 수 있습니다.
 
 - 계산: 넘김 자세에서 컵 축은 TCP 4 cm 뒤, 컵 바닥은 TCP 12 cm 아래입니다. 130°에서 컵 입구가 바구니 중심에서
   오른쪽 5 cm(`shift: -0.05`), 벽 위 9 cm(`clearance: 0.09`)에 오도록 TCP를 정합니다. 바구니 (0.412, −0.247)에서
