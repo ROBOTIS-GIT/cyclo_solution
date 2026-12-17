@@ -46,6 +46,7 @@
     link_x_min: -0.060
     link_x_max: 0.148
     known_short: 0.034  # DYNAMIXEL 28.5 x 34 x 46.5 mm
+    lying_thin: 0.0285  # centered short-side retry only; 0 disables it
     known_long: 0.0465  # narrower than the real object (measured tops are eroded)
     max_roll_deg: 25.0  # only when every upright grasp is blocked (thick finger top vs a wall)
     roll_step_deg: 5.0

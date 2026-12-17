@@ -9,7 +9,7 @@ from ffw_grasp.grasp_planner import (
     add_time, away_roll_sign, backup_rolls, band_obstacles, Basket, basket_core, boxes_outside, ceiling_stats,
     blocking_sources, closing_masks, depth_only_neighbors,
     finger_blocks, finger_space, fit_basket, force_dip, forced_tip_height, FREE, grip_depth, GraspParams,
-    in_boxes, is_standing, matrix_to_quat, merge_planes, merge_targets, narrowed, near_any,
+    in_boxes, is_standing, lying_width, matrix_to_quat, merge_planes, merge_targets, narrowed, near_any,
     neighbor_targets, object_box, OCCUPIED, opening_params, pick_object, pick_target,
     plan_grasp, preference,
     quat_to_matrix, rank_objects, rolled_blocks, scene_points, Target, tip_height_for, top_faces, UNKNOWN, UP,
@@ -835,6 +835,66 @@ NEIGHBOR = replace(PARAMS, finger_tip=0.005, finger_thick=0.020, taper_height=0.
                    floor_clearance=0.013, close_drop=0.009, max_tilt_deg=40.0,
                    neighbor_margin=0.004, min_grip_depth=0.008)
 STAND = (0.02, 0.01, 0.034, 0.0285, 0.0, 0.0465)  # 34 along base x: A closes along base y
+
+
+class TestCenteredShortSide(unittest.TestCase):
+    params = replace(NEIGHBOR, lying_thin=0.0285, backup_clearances=(0.008, 0.005),
+                     min_grip_depth=0.012, floor_height=0.005, rh_p12_sweep=True,
+                     max_roll_deg=25., roll_backup=True)
+
+    def plan(self, x, cfg=None, short=0.034, height=0.034, draw=True):
+        scene = Scene(tilt_deg=0.)
+        cell = (0., 0., 0.0465, short, 0., height)
+        other = (x, 0.039, 0.0465, 0.034, 0., 0.034)
+        scene.solid_box(*cell)
+        if draw:
+            scene.solid_box(*other)
+        return plan_grasp(scene.target(*cell), (scene.n, scene.plane_d), scene.depth, K,
+                          scene.d, scene.rays, scene.rotation, scene.translation,
+                          np.array([0., 1., 0.]), cfg or self.params,
+                          neighbors=[(2, scene.target(*other))])
+
+    def test_corner_clear_at_tip_only_keeps_center_and_no_roll(self):
+        old = self.plan(0.0335, replace(self.params, lying_thin=0.))
+        self.assertFalse(any(o.name == 'A' for o in old.options or []))
+        grasp = self.plan(0.0335)
+        a = [o for o in grasp.options if o.name == 'A']
+        self.assertTrue(a)
+        self.assertTrue(grasp.candidates[0].vertical_retry)
+        for option in a:
+            self.assertTrue(option.backup)
+            self.assertEqual((option.tilt, option.roll), (0., 0.))
+            np.testing.assert_allclose(option.tip[:2], [0.3, -0.2], atol=1e-6)
+
+    def test_real_overlap_still_vetoes_even_without_depth(self):
+        for x in (-0.030, 0.030):
+            g = self.plan(x, draw=False)
+            self.assertIn('cell #2', g.candidates[0].neighbor_note)
+            self.assertFalse(any(o.name == 'A' for o in g.options or []))
+
+    def test_narrow_top_needs_matching_height_and_length(self):
+        for height, expected in [(0.039, 0.029), (0.033, 0.034), (0.036, 0.034)]:
+            g = self.plan(0.0335, short=0.029, height=height)
+            self.assertAlmostEqual(g.candidates[0].grip, expected, places=5)
+        t = target(height=0.039)
+        self.assertEqual(lying_width(t, 0.0465, 0.028, self.params), 0.0285)
+        self.assertEqual(lying_width(t, 0.040, 0.028, self.params), 0.034)
+        self.assertEqual(lying_width(replace(t, angle_period=math.pi/2),
+                                     0.0465, 0.028, self.params), 0.034)
+
+    def test_profile_includes_taper_and_wider_section_reached_at_closure(self):
+        p = opening_params(self.params, 0.044, 0.034)
+        axis = np.array([1., 0., 0.])
+
+        def hit(x, y, z):
+            # Inner corner at (x,y), open fingertip at z=0.
+            box = (2, np.array([x + 0.005, y + 0.005, z]), axis, 0.01, 0.01)
+            return band_obstacles([box], np.zeros(3), axis, UP, 0.034, 0.044, p,
+                                  vertical_tip=np.zeros(3))[0]
+        self.assertIsNone(hit(0.032, 0., 0.004))
+        self.assertEqual(hit(0.032, 0., 0.010), 2)
+        self.assertEqual(hit(0.020, 0.00825, 0.010), 2)
+        self.assertIsNone(hit(0.020, 0.009, 0.010))
 
 
 class TestParallelLinkage(unittest.TestCase):

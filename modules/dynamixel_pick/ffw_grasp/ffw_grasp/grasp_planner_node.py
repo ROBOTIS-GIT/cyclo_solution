@@ -141,6 +141,7 @@ def grasp_summary(g):
             f' wrist turn {math.degrees(g.wrist_turn):+.0f}deg table z {g.table_z:.3f}'
             + (f' FORCED over a neighbor, dip {g.chosen.intrusion * 1000:.1f}mm'
                if g.chosen.forced else '')
+            + (' centered-A' if g.chosen.vertical_retry else '')
             + (' shallow' if g.chosen.shallow else '')
             + neighbor_summary(g))
 
@@ -158,6 +159,7 @@ def overlay_text(g):
             f' tilt {math.degrees(g.chosen.tilt):.0f}'
             + (f' roll {math.degrees(g.chosen.roll):+.0f}' if g.chosen.roll else '')
             + f' turn {math.degrees(g.wrist_turn):+.0f}deg'
+            + (' centered-A' if g.chosen.vertical_retry else '')
             + (' shallow' if g.chosen.shallow else '')
             + (' forced' if g.chosen.forced else ''))
 

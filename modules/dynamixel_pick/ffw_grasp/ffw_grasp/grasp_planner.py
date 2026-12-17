@@ -90,6 +90,7 @@ class GraspParams:
     veil_step: int = 2  # px; collision ignores pixels in the middle of a depth jump: mixed
     veil_jump: float = 0.008  # m   depth at object edges, it lands in empty space
     known_short: float = 0.0  # largest the top face can be across its short side; 0 = off
+    lying_thin: float = 0.0  # other short dimension; enables centered vertical A retry
     known_long: float = 0.0  # ... along its long side (measured tops are eroded, so smaller)
     max_tilt_deg: float = 0.0  # tilt about the closing axis, top toward lean_x/y; 0 = vertical
     tilt_step_deg: float = 10.0  # a blocked tilt is retried this much smaller, down to vertical
@@ -177,6 +178,7 @@ class Candidate:
     intrusion: float = 0.0  # forced: least dip under neighbor_margin over its free tilts (m)
     space: FingerSpace = FingerSpace()
     shallow: bool = False  # closed tip at min_grip_depth, after normal openings fail
+    vertical_retry: bool = False  # footprint clearance is valid only at zero tilt and roll
     check_closing: bool = False  # lying cell: include finger travel down to contact
 
     @property
@@ -870,7 +872,19 @@ def depth_only_neighbors(ranked, stable):
             if targets and rank not in stable]
 
 
-def cell_footprints(neighbors, k, d, normal, plane_d, params):
+def lying_width(target, length, width, params):
+    """A narrow top requires the complementary tall side above the basket floor."""
+    thin, wide = params.lying_thin, params.known_short
+    tol = 0.002
+    if (target.pose_label == 'lying' and target.angle_period >= math.pi - 1e-6
+            and 0 < thin < wide and length >= params.square_ratio * width
+            and abs(length - params.known_long) <= tol and abs(width - thin) <= tol
+            and abs(target.top_height - params.floor_height - wide) <= tol):
+        return max(width, thin)
+    return max(width, wide)
+
+
+def cell_footprints(neighbors, k, d, normal, plane_d, params, *, fit_width=False):
     """Hybrid detection faces projected onto the same plane as the current grasp."""
     boxes = []
     neighbors = list(neighbors)
@@ -879,13 +893,15 @@ def cell_footprints(neighbors, k, d, normal, plane_d, params):
         if other.pose_label == 'standing':
             length = width = max(length, width, params.known_short)
         else:
+            width = (lying_width(other, length, width, params) if fit_width
+                     else max(width, params.known_short))
             length = max(length, params.known_long)
-            width = max(width, params.known_short)
         boxes.append((n, origin, axis, length, width))
     return boxes
 
 
-def band_obstacles(boxes, center, close_axis, normal, grip, opening, params):
+def band_obstacles(boxes, center, close_axis, normal, grip, opening, params, *,
+                   vertical_tip=None):
     """First overlapping cell on either side using the four separating axes of the
     two rectangles. Include the closing sweep up to the gripped face itself."""
     hits = [None, None]
@@ -893,10 +909,23 @@ def band_obstacles(boxes, center, close_axis, normal, grip, opening, params):
         return hits
     across = np.cross(normal, close_axis)
     inner, outer = grip / 2, opening / 2 + params.finger_tip
-    half = (outer - inner) / 2
-    reach = (outer + inner) / 2
     span = max(params.finger_width, params.finger_width_root) / 2
     for n, origin, axis, length, width in boxes:
+        if vertical_tip is not None:
+            # The widest section reaches the neighbor at closure. For SG2 the
+            # outside edge retreats faster than the taper grows (linkage_masks).
+            run = (origin - vertical_tip) @ normal + params.neighbor_margin
+            final = run + params.close_drop
+            if final < 0:
+                continue
+            spread = max(0., params.finger_width_root - params.finger_width)
+            span = (params.finger_width + spread * min(1., final / params.finger_length)) / 2
+            slope = (params.finger_thick - params.finger_tip) / params.taper_height
+            depth = run if slope <= _PIN_Z / _PIN_Y else final
+            thick = min(params.finger_max, params.finger_tip + slope * max(0., depth))
+            outer = opening / 2 + thick
+        half = (outer - inner) / 2
+        reach = (outer + inner) / 2
         rel = origin - center
         x, y = rel @ close_axis, rel @ across
         c, s = axis @ close_axis, axis @ across
@@ -1118,6 +1147,7 @@ def plan_grasp(target, plane, depth, k, d, rays, rotation, translation, ee_y, pa
     standing = target.pose_label == 'standing'
     force = force and standing
     check_closing = not standing
+    neighbors = tuple(neighbors)
     boxes = [] if standing else cell_footprints(neighbors, k, d, normal, plane_d, params)
     depth_boxes = boxes
     if (params.ignore_unresolved_finger_depth and target.pose_label == 'lying'
@@ -1155,7 +1185,7 @@ def plan_grasp(target, plane, depth, k, d, rays, rotation, translation, ee_y, pa
     pending = []
     opening_settings = {}
 
-    def plan_axis(name, close_axis, grip):
+    def plan_axis(name, close_axis, grip, vertical_boxes=None):
         # Each deferred scan must retain its own axis, projections and body cache.
         nonlocal start
         opening = min(params.max_open, grip + 2 * params.clearance)
@@ -1185,8 +1215,18 @@ def plan_grasp(target, plane, depth, k, d, rays, rotation, translation, ee_y, pa
         primary = opening
         widths = sorted({opening} | {grip + 2 * gap for gap in params.backup_clearances
                                      if params.min_clearance <= gap and grip + 2 * gap < opening})
+        vertical = vertical_boxes is not None
+        if vertical:
+            tilts = [0.]
         for i, trial_open in enumerate(widths):
-            hits = band_obstacles(boxes, center, close_axis, normal, grip, trial_open, params)
+            if vertical:
+                cfg = opening_params(params, trial_open, grip)
+                height = tip_height_for(target.top_height, 0., cfg)
+                tip = center - normal * (target.top_height - height)
+                hits = band_obstacles(vertical_boxes, center, close_axis, normal, grip,
+                                      trial_open, cfg, vertical_tip=tip)
+            else:
+                hits = band_obstacles(boxes, center, close_axis, normal, grip, trial_open, params)
             if any(hits):
                 add_count(checks, 'cell_overlap:n', len(widths) - i)
                 widths = widths[:i]
@@ -1378,13 +1418,26 @@ def plan_grasp(target, plane, depth, k, d, rays, rotation, translation, ee_y, pa
                                     tuple(free), narrow=tuple(narrow) if reason != 'too wide'
                                     else (), block_points=shown, forced=dip is not None,
                                     intrusion=dip or 0.0, space=space,
-                                    backup=opening != primary, check_closing=check_closing))
+                                    backup=vertical or opening != primary, check_closing=check_closing,
+                                    vertical_retry=vertical))
         if (check_closing and params.rh_p12_sweep and params.min_grip_depth > 0
                 and not free and not narrow and reason != 'too wide'):
             pending.append((len(candidates) - 1, assessed, scan))
         start = add_time(timings, 'upright', start)
 
     plan_axis('A', np.cross(normal, axis), grips[0])
+    # One bounded retry only for the short side of a clearly oriented lying cell.
+    # Keep the original depth attribution boxes and contact center for every check.
+    if (candidates[0].reason == LYING_BLOCKED and target.pose_label == 'lying'
+            and not square and length >= params.square_ratio * width
+            and params.rh_p12_sweep and 0 < params.lying_thin < params.known_short
+            and params.finger_length > 0 and params.taper_height > 0
+            and params.finger_max >= params.finger_thick >= params.finger_tip
+            and params.max_open <= _FULL_GAP):
+        vertical_boxes = cell_footprints(neighbors, k, d, normal, plane_d, params, fit_width=True)
+        candidates.pop()
+        plan_axis('A', np.cross(normal, axis), lying_width(target, length, width, params),
+                  vertical_boxes)
     plan_axis('B', axis, grips[1])
     usable = [c for c in candidates if not c.reason]
     if not usable and any(c.narrow for c in candidates):
@@ -1418,7 +1471,7 @@ def plan_grasp(target, plane, depth, k, d, rays, rotation, translation, ee_y, pa
     backups = []  # (candidate, tilt, roll) tried after every upright option
     if usable and not usable[0].roll and params.roll_backup and params.max_roll_deg > 0:
         for c in sorted(candidates, key=preference):
-            if c.shallow or c.reason in ('too wide', LYING_BLOCKED, LYING_SHALLOW):
+            if c.vertical_retry or c.shallow or c.reason in ('too wide', LYING_BLOCKED, LYING_SHALLOW):
                 continue
             rolls, tilts, blocked = roll_grid(c, points, center, normal, target.top_height,
                                               params, finger_points, checks)
@@ -1559,7 +1612,7 @@ def roll_candidate(c, points, center, normal, top_height, params, finger_points=
                    timings=None):
     """Candidate retried rolled (both ways, roll_step_deg up to max_roll_deg) at each of its
     tilts: a finger whose thick upper part meets a wall leans away from it."""
-    if c.reason in ('too wide', LYING_BLOCKED, LYING_SHALLOW):
+    if c.vertical_retry or c.reason in ('too wide', LYING_BLOCKED, LYING_SHALLOW):
         return c
     rolls, tilts, blocked = roll_grid(c, points, center, normal, top_height, params,
                                       finger_points, timings)
