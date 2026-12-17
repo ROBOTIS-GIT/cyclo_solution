@@ -4,7 +4,7 @@ Scene: table and basket (floor + four sloped walls) where ffw_grasp measured the
 printed extensions on the moving URDF finger links. The approach is searched until one
 passes both collision checks and per-joint motion limits:
   grasp options (ffw_grasp: every usable candidate x free tilt) x both gripper yaws, by TCP turn
-  from initial pose 3. Compare both yaws even for backups. Rank paths by joint travel and
+  from initial pose 3. Try the larger turn only if the smaller one fails. Rank paths by joint travel and
   elbow and wrist motion. For each pose, find a low-motion path over the available
   analytic IK solutions (analytic_ik): joint path to the line start, straight to the grasp and
   straight up (lift); colliding solutions are left out until one passes. Backup options
@@ -277,8 +277,10 @@ def search_tiers(options, home_rot):
                for oi, o in enumerate(options)
                for flip, f in ((False, np.eye(3)), (True, FLIP))]
     normal = sorted((e for e in entries if not options[e[1]].get('backup')),
-                    key=lambda e: (round(e[0], 3), e[1], e[2]))
-    return normal, [e for e in entries if options[e[1]].get('backup')]
+                    key=lambda e: (e[0], e[1], e[2]))
+    backups = sorted((e for e in entries if options[e[1]].get('backup')),
+                     key=lambda e: (e[1], e[0]))
+    return normal, backups
 
 
 PLAN_KINDS = ('empty', 'unsure', 'objects', 'skipped', 'view')  # of a failed ffw_grasp plan
@@ -354,12 +356,16 @@ def pick_motion(arm, joints, start, trajectories, cfg):
                           + ' travel deg ' + np.array2string(np.degrees(travel), precision=1))
 
 
-def paired_yaws(entries):
-    """Keep option priority, try the two wrist orientations of each together."""
-    groups = {}
-    for entry in entries:
-        groups.setdefault(entry[1], []).append(entry)
-    return [entry for group in groups.values() for entry in group]
+def yaw_attempts(entries, clear, backup, window_deg, solved):
+    """The caller marks an option solved only after collision and motion checks pass."""
+    if not entries:
+        return
+    window = entries[0][0] + math.radians(window_deg)
+    for k, (turn, oi, flip) in enumerate(entries):
+        if solved and (backup or turn > window or k >= clear):
+            break
+        if oi not in solved:
+            yield turn, oi, flip
 
 
 def plan_kind(message):
@@ -1460,7 +1466,7 @@ def _main(argv, hooks, resources):
                 lifted, math.inf, traj_states(traj, now)), ''
 
     def search_approach(options, now, lift=0.0):
-        """Prefer clear normal options, compare both yaws, then backups and last OMPL."""
+        """Prefer small TCP turns within each tier. Try OMPL last."""
         def checked(found):
             segments, how, grasp_values, lifted, _, outbound = found
             score, detail = pick_motion(arm, arm_joints, now,
@@ -1488,18 +1494,14 @@ def _main(argv, hooks, resources):
             entries, clear = wall_order(entries, gaps)
             if tier == 'backup' and entries:
                 log.append(f'backups: {len(entries) // 2} options')
-            window = entries[0][0] + math.radians(args.turn_window) if entries else 0.0
-            previous = None
-            for k, (turn, oi, flip) in enumerate(paired_yaws(entries)):
+            solved = set()
+            for turn, oi, flip in yaw_attempts(entries, clear, tier == 'backup',
+                                              args.turn_window, solved):
                 if hooks:
                     hooks.check_cancel()
-                if (best is not None and oi != previous
-                        and (tier == 'backup' or turn > window or k >= clear)):
-                    break
                 if time.time() > deadline:
                     log.append(f'search budget {args.budget:.0f} s used up')
                     break
-                previous = oi
                 o = options[oi]
                 rotation = o['rotation'] @ FLIP if flip else o['rotation']
                 gap = f', wall gap {gaps[oi] * 1000:+.0f} mm' if oi in gaps else ''
@@ -1512,8 +1514,10 @@ def _main(argv, hooks, resources):
                 if found:
                     found, why = checked(found)
                 log.append(f'{name}: ' + (f'OK - {found[1]}' if found else why))
-                if found and (best is None or found[4] < best[2][4]):
-                    best = (o, rotation, found)
+                if found:
+                    solved.add(oi)
+                    if best is None or found[4] < best[2][4]:
+                        best = (o, rotation, found)
                 if ompl is not None:
                     retry.append((name, o, rotation, ompl))
         if best is not None:

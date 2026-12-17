@@ -8,7 +8,7 @@ import numpy as np
 
 from ffw_pick.analytic_ik import shortest_path
 from ffw_pick.config import PickConfig, from_file
-from ffw_pick.pick_moveit import bounded_arm, lift_arm, paired_yaws, pick_motion
+from ffw_pick.pick_moveit import bounded_arm, lift_arm, pick_motion
 
 
 CFG = from_file(PickConfig, Path(__file__).parents[1] / 'config' / 'pick.yaml')
@@ -92,10 +92,6 @@ class TestPickMotion(unittest.TestCase):
         for value in (0., -1., 181., math.nan):
             with self.assertRaises(ValueError):
                 replace(CFG, max_excursion_deg=value)
-
-    def test_compare_both_yaws_before_switching_option(self):
-        entries = [(0., 1, False), (.1, 2, True), (2., 2, False), (3., 1, True)]
-        self.assertEqual(paired_yaws(entries), [entries[i] for i in [0, 3, 1, 2]])
 
     def test_mean_cost_prefers_less_total_rotation_but_keeps_jump_limit(self):
         layers = [(np.array([[.1] * 7, [.11] + [0.] * 6]), None)]

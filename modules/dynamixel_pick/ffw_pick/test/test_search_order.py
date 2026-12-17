@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from ffw_pick.pick_moveit import plan_kind, search_tiers, summary_line, wall_order
+from ffw_pick.pick_moveit import plan_kind, search_tiers, summary_line, wall_order, yaw_attempts
 import numpy as np
 
 
@@ -25,6 +25,33 @@ class TestSearchTiers(unittest.TestCase):
                                                           (3, True)])
         # rows without the flag are normal
         self.assertEqual(len(search_tiers([{'rotation': yaw(0)}], np.eye(3))[0]), 2)
+
+    def test_small_turn_success_skips_opposite_even_inside_window(self):
+        normal, _ = search_tiers([{'rotation': yaw(89)}, {'rotation': yaw(90)}], np.eye(3))
+        solved = set()
+        attempts = yaw_attempts(normal, len(normal), False, 5., solved)
+        self.assertEqual(next(attempts)[1:], (0, False))
+        solved.add(0)
+        self.assertEqual(next(attempts)[1], 1)
+        solved.add(1)
+        self.assertEqual(list(attempts), [])
+
+    def test_normal_tries_other_small_turn_before_large_fallback(self):
+        normal, _ = search_tiers([{'rotation': yaw(30)}, {'rotation': yaw(40)}], np.eye(3))
+        attempts = yaw_attempts(normal, len(normal), False, 5., set())
+        self.assertEqual([e[1:] for e in attempts],
+                         [(0, False), (1, False), (1, True), (0, True)])
+
+    def test_backup_preserves_rank_and_can_try_flip_first(self):
+        _, backups = search_tiers([{'rotation': yaw(160), 'backup': True},
+                                   {'rotation': yaw(5), 'backup': True}], np.eye(3))
+        solved = set()
+        attempts = yaw_attempts(backups, len(backups), True, 5., solved)
+        self.assertEqual(next(attempts)[1:], (0, True))
+        solved.add(0)
+        self.assertEqual(list(attempts), [])
+        self.assertEqual([e[1:] for e in yaw_attempts(backups, len(backups), True, 5., set())],
+                         [(0, True), (0, False), (1, False), (1, True)])
 
     def test_neighbor_state_order_survives_the_search(self):
         # ffw_grasp's list (2026-12-16): FREE normal options, then backups narrow FREE, UNKNOWN,
