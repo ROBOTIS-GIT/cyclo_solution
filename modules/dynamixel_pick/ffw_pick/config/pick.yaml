@@ -19,3 +19,6 @@
     retry_wait: 2.0  # s between those plan calls
     empty_tries: 3  # --release-home: picks in a row with empty fingers before the loop stops
     state_tolerance: 0.01  # rad or m: move_group's robot state vs /joint_states before planning
+    # Per arm joint, observation through lift. Planning preferences, not safety-rated limits.
+    max_excursion_deg: 120.0  # absolute displacement from the actual start
+    max_travel_deg: 180.0  # cumulative absolute movement including reversals

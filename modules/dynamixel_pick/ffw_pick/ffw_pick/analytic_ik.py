@@ -275,11 +275,11 @@ def pairs(a, b, width):
     return np.concatenate(out_i), np.concatenate(out_j)
 
 
-def shortest_path(layers, start, jump, banned=None, fixed=False):
+def shortest_path(layers, start, jump, banned=None, fixed=False, mean_weight=0.):
     """(rows, cost, '') through one solution per layer with the least joint motion, or
     (None, inf, why). layers: [(Q, branch)] per waypoint; start: (7,) joints now. fixed: the
     path leaves from start itself (the layers follow it); else it starts anywhere in layer 0
-    and pays the move from start there. Cost = sum of the largest joint change per step; a step
+    and pays the move from start there. Cost = sum of peak + weighted mean absolute change per step; a step
     over jump rad on any joint is not allowed. banned: per layer, rows left out."""
     start = np.asarray(start, float)
     alive = [np.ones(len(q), bool) if banned is None else ~banned[i]
@@ -291,15 +291,19 @@ def shortest_path(layers, start, jump, banned=None, fixed=False):
         prev, cost, first = start[None], np.zeros(1), 0
     else:
         prev, first = layers[0][0], 1
-        cost = np.where(alive[0], np.abs(prev - start).max(axis=1) if len(prev) else 0.0, np.inf)
+        delta = np.abs(prev - start)
+        cost = np.where(alive[0], delta.max(axis=1) + mean_weight * delta.mean(axis=1), np.inf)
     back = []
     for i in range(first, len(layers)):
         if not np.isfinite(cost).any():
             break
         q = layers[i][0]
         a, b = pairs(prev, q, jump)
-        step = np.abs(prev[a] - q[b]).max(axis=1)
+        delta = np.abs(prev[a] - q[b])
+        step = delta.max(axis=1)
         keep = (step <= jump) & alive[i][b] & np.isfinite(cost[a])
+        if mean_weight:
+            step += mean_weight * delta.mean(axis=1)
         a, b, total = a[keep], b[keep], cost[a[keep]] + step[keep]
         new, parent = np.full(len(q), np.inf), np.full(len(q), -1)
         order = np.lexsort((total, b))
@@ -332,7 +336,8 @@ class Line:
     solution (it collides) so that the next path() finds the next shortest one.
     """
 
-    def __init__(self, arm, values, points, rotation, coarse=COARSE):
+    def __init__(self, arm, values, points, rotation, coarse=COARSE, mean_weight=0.):
+        self.mean_weight = mean_weight
         self.arm, self.values, self.rotation = arm, values, rotation
         self.points = np.asarray(points, float)
         self.keys = list(range(0, len(points), coarse))
@@ -399,7 +404,8 @@ class Line:
         start = np.asarray(start, float)
         for _ in range(FILL_TRIES):
             started = time.time()
-            rows, self.cost, why = shortest_path(self.layers, start, jump, self.banned, fixed)
+            rows, self.cost, why = shortest_path(
+                self.layers, start, jump, self.banned, fixed, self.mean_weight)
             self.times['search'] += time.time() - started
             if rows is None:
                 return None, why

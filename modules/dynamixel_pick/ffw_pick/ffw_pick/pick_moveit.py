@@ -2,11 +2,11 @@
 
 Scene: table and basket (floor + four sloped walls) where ffw_grasp measured them, and the
 printed extensions on the moving URDF finger links. The approach is searched until one
-passes (stop only when none does; a big motion is refused only when it collides):
+passes both collision checks and per-joint motion limits:
   grasp options (ffw_grasp: every usable candidate x free tilt) x both gripper yaws, by TCP turn
-  from initial pose 3 (all within --turn-window of the least: least joint motion of those that
-  pass; beyond it the first that passes); for each, the path with the least joint motion over every
-  analytic IK solution (analytic_ik): joint path to the line start, straight to the grasp and
+  from initial pose 3. Compare both yaws even for backups. Rank paths by joint travel and
+  elbow and wrist motion. For each pose, find a low-motion path over the available
+  analytic IK solutions (analytic_ik): joint path to the line start, straight to the grasp and
   straight up (lift); colliding solutions are left out until one passes. Backup options
   (ffw_grasp narrow openings and rolls) only when no normal one passes, in ffw_grasp's order;
   OMPL to the line start last. Every path is collision checked by move_group and shown in RViz
@@ -32,7 +32,7 @@ import os
 import sys
 import time
 
-from ffw_pick.analytic_ik import ArmIK, Line, line_points
+from ffw_pick.analytic_ik import ArmIK, Line, line_points, rot
 from ffw_pick.clearance import (
     gripper_parts, line_poses, part_text, path_clearance, sampled_parts, shifted, thin, tip_z)
 from ffw_pick.config import (
@@ -284,6 +284,63 @@ def search_tiers(options, home_rot):
 PLAN_KINDS = ('empty', 'unsure', 'objects', 'skipped', 'view')  # of a failed ffw_grasp plan
 
 
+def bounded_arm(arm, start, cfg):
+    """Restrict the IK grid for this pick without mutating the shared arm or URDF limits."""
+    local = copy.copy(arm)
+    excursion = math.radians(cfg.max_excursion_deg)
+    local.lower = np.maximum(arm.lower, start - excursion)
+    local.upper = np.minimum(arm.upper, start + excursion)
+    return local
+
+
+def pick_motion(arm, joints, start, trajectories, cfg):
+    """Score all planned samples including the actual start and the lift, in joint order.
+
+    No wrap modulo 2*pi: these are commanded positions of limited revolute joints.
+    Penalize peak and mean travel plus the elbow and wrist paths in shoulder coordinates.
+    """
+    path = [[start[n] for n in joints]]
+    for segment in trajectories:
+        jt = segment.joint_trajectory
+        if (not set(joints).issubset(jt.joint_names)
+                or len(set(jt.joint_names)) != len(jt.joint_names)
+                or any(len(pt.positions) != len(jt.joint_names) for pt in jt.points)):
+            return math.inf, 'incomplete arm trajectory'
+        rows = trajectory_values(segment, start)
+        if not rows:
+            return math.inf, 'empty arm trajectory'
+        path.extend([state[n] for n in joints] for _, state in rows)
+    q = np.asarray(path)
+    if len(q) < 2 or not np.isfinite(q).all():
+        return math.inf, 'invalid arm trajectory'
+    delta = np.abs(np.diff(q, axis=0))
+    travel = delta.sum(axis=0)
+    peak = np.abs(q - q[0]).max(axis=0)
+    for label, values, limit in (('excursion', peak, cfg.max_excursion_deg),
+                                 ('travel', travel, cfg.max_travel_deg)):
+        i = int(values.argmax())
+        if values[i] > math.radians(limit):
+            return math.inf, f'{joints[i]} {label} {math.degrees(values[i]):.1f} > {limit:g} deg'
+    # Same shoulder, elbow and wrist offsets as ArmIK.check. Normalize Cartesian
+    # path lengths by arm span so that the score is independent of length units.
+    r3 = rot(1, q[:, 0]) @ rot(0, q[:, 1]) @ rot(2, q[:, 2])
+    elbow = r3 @ arm.c
+    wrist = elbow + (r3 @ rot(1, q[:, 3])) @ arm.e
+    sweep = sum(np.linalg.norm(np.diff(x, axis=0), axis=1).sum() for x in (elbow, wrist))
+    span = np.linalg.norm(arm.c) + np.linalg.norm(arm.e)
+    score = delta.max(axis=1).sum() + travel.mean() + travel.max() + sweep / span
+    return float(score), ('peak deg ' + np.array2string(np.degrees(peak), precision=1)
+                          + ' travel deg ' + np.array2string(np.degrees(travel), precision=1))
+
+
+def paired_yaws(entries):
+    """Keep option priority, try the two wrist orientations of each together."""
+    groups = {}
+    for entry in entries:
+        groups.setdefault(entry[1], []).append(entry)
+    return [entry for group in groups.values() for entry in group]
+
+
 def plan_kind(message):
     """What a failed ffw_grasp plan says to do (PLAN_KINDS); an older message = view."""
     word = message.split(':', 1)[0].strip()
@@ -524,7 +581,7 @@ def _main(argv, hooks, resources):
     parser.add_argument('--accel', type=float, help='acceleration scaling 0-1')
     parser.add_argument('--turn-window', type=float,
                         help='deg: grasp options turned up to this much more than the least'
-                             ' turned one are all solved, least joint motion wins')
+                             ' turned one are compared by joint travel and arm sweep')
     parser.add_argument('--budget', type=float,
                         help='s of approach search before giving up (stops early on success)')
     parser.add_argument('--verbose', action='store_true', help='print every tried combination')
@@ -688,7 +745,7 @@ def _main(argv, hooks, resources):
     scene_opening = {}  # finger boxes currently in the scene
     finger_state = {}  # URDF fingers: gripper joint value collision checks use ('value')
     spent = {'checks': 0, 'check_s': 0.0, 'scene_s': 0.0, 'resent': 0,
-             'rim_s': 0.0}  # collision checks, scene, rim gap
+             'rim_s': 0.0, 'rim_calls': 0, 'rim_states': 0, 'fk_s': 0.0}  # collision checks, scene, rim gap
     finger_cache = {}  # opening -> finger boxes (fingers_at)
 
     def spin(seconds, until=lambda: False, check_cancel=True):
@@ -1022,7 +1079,7 @@ def _main(argv, hooks, resources):
         for _ in range(BAN_TRIES):
             path, why = line.path(start, fixed, LINE_JUMP, bound + BOUND_SLACK)
             if why == 'over bound':
-                return None, f'skipped: joint motion at least {line.cost:.2f} rad'
+                return None, f'skipped: IK motion cost {line.cost:.2f}'
             if path is None:
                 return None, why
             states = [with_arm(base, q) for q in path]
@@ -1215,7 +1272,7 @@ def _main(argv, hooks, resources):
         then straight to the grasp (and lift m straight up), least joint motion first; line
         starts whose joint path collides are left out (START_TRIES of them). ompl = (target,
         states, grasp index) of the first such line (OMPL may go around). Skipped when it
-        cannot beat bound (rad of joint motion). why and how end with where the time went."""
+        cannot beat the motion score bound. why and how end with where the time went."""
         started, before, lines = time.time(), dict(spent), []
 
         def timing():
@@ -1228,6 +1285,9 @@ def _main(argv, hooks, resources):
                     + (f' ({spent["resent"] - before["resent"]} resent)'
                        if spent['resent'] > before['resent'] else '')
                     + f', rim {spent["rim_s"] - before["rim_s"]:.1f}'
+                    + f' ({spent["rim_calls"] - before["rim_calls"]} paths,'
+                    + f' {spent["rim_states"] - before["rim_states"]} states,'
+                    + f' FK {spent["fk_s"] - before["fk_s"]:.2f} s)'
                     + f', scene {spent["scene_s"] - before["scene_s"]:.1f}]')
         found, why, ompl = attempt(option, rotation, now, lift, deadline, bound, lines)
         if found:
@@ -1251,10 +1311,13 @@ def _main(argv, hooks, resources):
 
     def rim_gap(states, opening):
         """path_gap of joint states at this opening; its time counts in spent."""
-        started = time.time()
-        gap = path_gap([chain.fk(s) for s in states], fingers_at(opening),
-                       scene_opening['basket'], task)
-        spent['rim_s'] += time.time() - started
+        started = time.monotonic()
+        poses = [chain.fk(s) for s in states]
+        spent['fk_s'] += time.monotonic() - started
+        gap = path_gap(poses, fingers_at(opening), scene_opening['basket'], task)
+        spent['rim_s'] += time.monotonic() - started
+        spent['rim_calls'] += 1
+        spent['rim_states'] += len(poses)
         return gap
 
     def path_to(goal, now, opening):
@@ -1290,6 +1353,12 @@ def _main(argv, hooks, resources):
         start = joints_of(now)
 
         def start_collides(q):
+            # Line.ban may probe many adjacent IK solutions within one attempt.
+            # Stop expanding the ban at the deadline. No unchecked path is accepted.
+            if hooks:
+                hooks.check_cancel()
+            if time.time() >= deadline:
+                return False
             return path_to(with_arm(now, q), now, option['opening'])[0] is None
         for target, begin in (('above', option['hover'] + args.above * z),
                               ('hover', option['hover'])):
@@ -1298,7 +1367,8 @@ def _main(argv, hooks, resources):
                 if lift else []
             g = len(approach) - 1
             hover_at = len(line_points(begin, option['hover'], LINE_STEP)) - 1
-            line = Line(arm, now, approach + up, rotation)
+            line = Line(bounded_arm(arm, start, pick_cfg), now, approach + up, rotation,
+                        mean_weight=1.)
             lines.append(line)
             blocked = None
             if not line.why:  # the first point has solutions
@@ -1319,6 +1389,8 @@ def _main(argv, hooks, resources):
                     continue  # only above the hover: from the hover may pass
                 return None, why, ompl
             for _ in range(START_TRIES):
+                if time.time() >= deadline:
+                    return None, 'search budget used up', ompl
                 states, why = free_path(line, now, False, deadline, bound)
                 if states is None:
                     return None, why, ompl
@@ -1366,14 +1438,15 @@ def _main(argv, hooks, resources):
                 lifted, math.inf, traj_states(traj, now)), ''
 
     def search_approach(options, now, lift=0.0):
-        """(option, rotation, segments, how, grasp values, lift trajectory) or None. Options x
-        gripper yaws in order of TCP turn from the initial pose; every one within --turn-window
-        of the least turn is solved and the least joint motion of those that pass wins (user
-        2026-11-02); past the window the first that passes. Within one, the least joint motion
-        (try_approach). Backups (narrow openings, rolls) only when no normal one passes: first
-        that passes, in ffw_grasp's order (2026-11-03). OMPL only after every one failed so.
-        In each tier, options whose fingers overlap a basket wall (wall_gap) go last, and are
-        not tried once one passed."""
+        """Prefer clear normal options, compare both yaws, then backups and last OMPL."""
+        def checked(found):
+            segments, how, grasp_values, lifted, _, outbound = found
+            score, detail = pick_motion(arm, arm_joints, now,
+                                        segments + ([lifted] if lifted is not None else []), pick_cfg)
+            if not math.isfinite(score):
+                return None, detail
+            return (segments, how + ' ' + detail, grasp_values, lifted, score, outbound), ''
+
         deadline = time.time() + args.budget
         normal, backups = search_tiers(options, home_rot)
         started, gaps = time.time(), {}
@@ -1394,21 +1467,28 @@ def _main(argv, hooks, resources):
             if tier == 'backup' and entries:
                 log.append(f'backups: {len(entries) // 2} options')
             window = entries[0][0] + math.radians(args.turn_window) if entries else 0.0
-            for k, (turn, oi, flip) in enumerate(entries):
+            previous = None
+            for k, (turn, oi, flip) in enumerate(paired_yaws(entries)):
                 if hooks:
                     hooks.check_cancel()
-                if best is not None and (tier == 'backup' or turn > window or k >= clear):
+                if (best is not None and oi != previous
+                        and (tier == 'backup' or turn > window or k >= clear)):
                     break
                 if time.time() > deadline:
                     log.append(f'search budget {args.budget:.0f} s used up')
                     break
+                previous = oi
                 o = options[oi]
                 rotation = o['rotation'] @ FLIP if flip else o['rotation']
                 gap = f', wall gap {gaps[oi] * 1000:+.0f} mm' if oi in gaps else ''
                 name = (f'{o["label"]}{" flip" if flip else ""}'
                         f' (TCP turn {math.degrees(turn):.0f} deg{gap})')
+                if hooks:
+                    node.get_logger().info(f'checking: {name}')
                 found, why, ompl = try_approach(o, rotation, now, lift, deadline,
                                                 best[2][4] if best else math.inf)
+                if found:
+                    found, why = checked(found)
                 log.append(f'{name}: ' + (f'OK - {found[1]}' if found else why))
                 if found and (best is None or found[4] < best[2][4]):
                     best = (o, rotation, found)
@@ -1423,6 +1503,8 @@ def _main(argv, hooks, resources):
                 log.append(f'search budget {args.budget:.0f} s used up')
                 return None
             found, why = approach_ompl(o, rotation, now, ompl)
+            if found:
+                found, why = checked(found)
             log.append(f'{name} OMPL: ' + (f'OK - {found[1]}' if found else why))
             if found:
                 return (o, rotation) + found[:4] + found[5:6]
@@ -1640,7 +1722,8 @@ def _main(argv, hooks, resources):
         started = time.time()
         with timing.measure('search'):
             found = search_approach(options, now, args.lift)
-        note(f'search: {len(log)} tried in {time.time() - started:.1f} s')
+        attempts = sum('(TCP turn ' in item for item in log)
+        note(f'search: {attempts} tried in {time.time() - started:.1f} s')
         tried = [f'  {line}' for line in log]
         if args.verbose or found is None:
             print('\n'.join(tried))
@@ -1700,6 +1783,14 @@ def _main(argv, hooks, resources):
               f' {close_joint:.3f} rad ({verification}), speed scaling {args.speed:.2f}')
 
         ask('open the gripper?')
+        measured = current()
+        moved = joints_moved(now, measured, chain.moving(), pick_cfg.state_tolerance)
+        if moved:
+            raise RuntimeError('arm moved during planning: ' + ', '.join(moved))
+        score, detail = pick_motion(arm, arm_joints, measured,
+                                    approach + ([lift] if lift is not None else []), pick_cfg)
+        if not math.isfinite(score):
+            raise RuntimeError(f'pick exceeds motion limits at execution: {detail}')
         merged = gripper_in_approach(approach, how, open_joint, now)
         if merged is None:
             with timing.measure('open'):
@@ -1732,6 +1823,11 @@ def _main(argv, hooks, resources):
                 lift, lift_how = plan_line(current(), lift_end, rotation, 'lift')
             finally:
                 finger_walls(args.allow_finger_walls)  # move_group keeps the matrix: restore it
+        # The controller's measured stop can change the lift IK branch after closure.
+        score, detail = pick_motion(arm, arm_joints, measured,
+                                    approach + ([lift] if lift is not None else []), pick_cfg)
+        if not math.isfinite(score):
+            raise RuntimeError(f'replanned lift exceeds pick motion limits: {detail}')
         ask(f'lift {args.lift * 100:.0f} cm ({lift_how})?')
         with timing.measure('lift'):
             run_trajectory(lift, 'lift')
