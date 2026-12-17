@@ -187,6 +187,7 @@ handover_demo:
         receiver_close:
           type: gripper
           gripper_wait_only: true
+          collision_check: false  # menu 3 only: finger contact not checked
           arm: receiver
           target:
           - 0.8
@@ -195,6 +196,7 @@ handover_demo:
         giver_release:
           type: gripper
           arm: giver
+          collision_check: false  # menu 3 only: finger contact not checked
           target:
           - 0.0  # full open: menu 7 inserts the right hand around the cup without reopening it
           # 2026-12-15: left squeezes past receiver_close 0.8 (22 mm) while the right opens, one

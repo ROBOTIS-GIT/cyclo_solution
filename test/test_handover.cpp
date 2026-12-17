@@ -2310,6 +2310,19 @@ TEST(HandoverConfig, RightToLeftReleaseAlsoClosesTheLeftGripper) {
   EXPECT_FALSE(validate_motion_sequence(sequence, config).empty());
 }
 
+TEST(HandoverConfig, RightToLeftGripperStepsSkipCollisionChecksOnly) {
+  const auto config = taught_handover_config();
+  auto sequence = config.motion_sequences.at("right_to_left");
+  for (const auto & step : sequence.steps) {
+    EXPECT_EQ(step.collision_check, step.type != "gripper") << step.name;
+  }
+  for (const auto & step : config.motion_sequences.at("left_to_right").steps) {
+    EXPECT_TRUE(step.collision_check) << step.name;
+  }
+  sequence.steps.front().collision_check = false; // arm steps keep their checks
+  EXPECT_FALSE(validate_motion_sequence(sequence, config).empty());
+}
+
 TEST_F(RosFixture, OtherGripperMovesInTheSameProfileAndOnlyNeedsToStop) {
   enable_smoothing();
   follow_topic = false; // The left finger stops on the object, short of its target.

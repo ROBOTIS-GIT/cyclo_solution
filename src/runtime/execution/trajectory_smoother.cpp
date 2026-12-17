@@ -631,6 +631,7 @@ void validate_smooth_path(const SmoothPath & path,
       for (size_t joint = 0; !check && joint < sampled.size(); ++joint) {
         check = std::abs(sampled[joint] - checked[joint]) >= config.collision_check_step;
       }
+      check = check && steps[path.point_steps[i]].collision_check;
       auto & line = lines[path.point_steps[i]];
       auto & point_line = point_lines[path.point_steps[i]];
       if (check || line || point_line) state.update(); // Link transforms only where they are read.

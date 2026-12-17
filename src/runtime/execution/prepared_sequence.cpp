@@ -22,6 +22,7 @@ bool TrajectoryExecutor::same_step(const Step & a, const Step & b) {
          a.tolerance == b.tolerance && a.planning_tolerance == b.planning_tolerance &&
          a.timeout == b.timeout && a.hold_arm == b.hold_arm &&
          a.hold_tolerance == b.hold_tolerance && a.strict_objects == b.strict_objects &&
+         a.collision_check == b.collision_check &&
          a.endpoints_only == b.endpoints_only && a.exit_along_line == b.exit_along_line &&
          a.tcp_line_tolerance == b.tcp_line_tolerance &&
          a.tcp_drop_tolerance == b.tcp_drop_tolerance && a.point_path == b.point_path;

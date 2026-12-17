@@ -74,6 +74,9 @@ std::string validate_motion_sequence(const MotionSequence & sequence, const Conf
             !std::isfinite(step.other_gripper_target[0]))) {
       return prefix + "Other gripper target needs one finite value on a non-wait-only gripper step";
     }
+    if (!step.collision_check && step.type != "gripper") {
+      return prefix + "collision_check: false requires a gripper step";
+    }
     if (step.position_only && step.type != "pose") {
       return prefix + "Position-only goals require a pose step";
     }
@@ -532,6 +535,7 @@ Config load_config(rclcpp::Node & node, const SpeedConfig & speeds) {
       step.endpoints_only = step.exit_along_line;
       step.strict_objects = node.declare_parameter<std::vector<std::string>>(
           q + "strict_objects", std::vector<std::string>{}, descriptor);
+      step.collision_check = node.declare_parameter<bool>(q + "collision_check", true, descriptor);
       sequence.steps.push_back(step);
     }
     sequence.validation_error = validate_motion_sequence(sequence, c);

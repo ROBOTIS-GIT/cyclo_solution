@@ -120,6 +120,8 @@ struct Step {
   bool joint_line_replan{false}; // joint_line: on a smoothed-path collision, plan the bundle once with OMPL.
   // Smoothed-path validation only: scene ACM allowances for these objects are ignored here.
   std::vector<std::string> strict_objects{};
+  // Gripper only: false skips smoothed-path collision checks (limits and bounds still checked).
+  bool collision_check{true};
   // Smoothing: keep only the planned segment's endpoints; enter it straight in joint space.
   bool endpoints_only{false};
   bool exit_along_line{false}; // endpoints_only step: leave its end knot along its own direction (no stop).
