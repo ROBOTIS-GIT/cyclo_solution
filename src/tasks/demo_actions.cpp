@@ -36,11 +36,14 @@ bool is_cup_stage(const std::string & stage) {
 
 void TaskManager::latch_fault(const std::string & code, const std::string & detail) {
   const auto cause = code + ": " + detail;
+  const bool known = std::find(demo_fault_causes_.begin(), demo_fault_causes_.end(), cause) !=
+                     demo_fault_causes_.end();
+  if (!known) demo_fault_causes_.push_back(cause);
   if (!demo_faulted_) {
     demo_fault_code_ = code;
     demo_fault_detail_ = detail;
     RCLCPP_ERROR(node_.get_logger(), "Fault latched: %s", cause.c_str());
-  } else if ((demo_fault_code_ + ": " + demo_fault_detail_).find(cause) == std::string::npos) {
+  } else if (!known) {
     // The first cause stays the reported code; a later one (an unconfirmed stop) is appended.
     demo_fault_detail_ += "; then " + cause;
     RCLCPP_ERROR(node_.get_logger(), "Further fault while %s is latched: %s",
@@ -1055,11 +1058,15 @@ void TaskManager::tick_demo() {
       if (!pick_->result && elapsed(pick_->stage_started_at) > demo_pick_timeout_) {
         demo_cancel_requested_ = true;
         cancel_demo_motion();
-        if (elapsed(pick_->stage_started_at) > demo_pick_timeout_ + 10.0) {
-          latch_fault("STOP_UNCONFIRMED", "Pick backend timed out without a final stop result");
-          finish_demo(false, "STOP_UNCONFIRMED", "Pick backend timed out without a final stop result");
-          return;
-        }
+      }
+      // Timeout, operator, shutdown or fault: a cancelled pick gets 10 s for its final result.
+      if (!pick_->result && pick_->cancel_wanted && elapsed(pick_->cancel_requested_at) > 10.0) {
+        const std::string detail = elapsed(pick_->stage_started_at) > demo_pick_timeout_ ?
+            "Pick backend timed out without a final stop result" :
+            "Pick backend sent no final stop result within 10 s of the cancel";
+        latch_fault("STOP_UNCONFIRMED", detail);
+        finish_demo(false, "STOP_UNCONFIRMED", detail);
+        return;
       }
       if (!pick_->result) tick_pick_release();
       if (pick_->result) {

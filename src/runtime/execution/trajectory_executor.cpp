@@ -130,6 +130,10 @@ bool TrajectoryExecutor::ready(const MotionSequence & sequence, std::string & re
   return true;
 }
 
+ExecutionResult TrajectoryExecutor::main_result() const {
+  return operation_ ? operation_->result : ExecutionResult{};
+}
+
 ExecutionResult TrajectoryExecutor::result() const {
   if (side_ && side_->result.state == ExecutionState::StopUnconfirmed) {
     return {ExecutionState::StopUnconfirmed, "STOP_UNCONFIRMED",

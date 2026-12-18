@@ -2,6 +2,7 @@
 #include "demo_1f/action/approach_cup.hpp"
 #include "demo_1f/action/handover.hpp"
 #include "demo_1f/action/run_demo.hpp"
+#include "demo_1f/core/executor_port.hpp"
 #include "demo_1f/core/head_command_port.hpp"
 #include "demo_1f/core/side_motion_port.hpp"
 #include "demo_1f/tasks/grasp_state.hpp"
@@ -33,7 +34,7 @@ public:
       HandoverMotion & motion,
       std::vector<CupMotionRegistration> cup_motions = {},
       InitialPoseMotion * initial_motion = nullptr, HeadCommandPort * head = nullptr,
-      SideMotionPort * side = nullptr);
+      SideMotionPort * side = nullptr, ExecutorPort * executor = nullptr);
   void request_shutdown();
   bool can_shutdown() const;
   bool demo_faulted() const { return demo_faulted_; }
@@ -77,6 +78,10 @@ private:
   void tick_handover_action();
   bool side_blocks_cup(const std::string & name, const std::string & arm) const;
   SideMotionPort * side_{nullptr};
+  // The modules' shared executor: read and stopped here only for a main motion no module tracks.
+  ExecutorPort * executor_{nullptr};
+  bool main_motion_active() const;
+  void stop_untracked_motion();
   bool demo_independent_return_{true};
   std::string place_return_sequence_; // approach.place_return_sequence; empty: the port's default
   std::string active_side_sequence_;
@@ -194,6 +199,7 @@ private:
   bool demo_faulted_{false}, demo_cancel_requested_{false};
   // The first fault's code and detail; the latch is never cleared in this process.
   std::string demo_fault_code_, demo_fault_detail_;
+  std::vector<std::string> demo_fault_causes_; // "CODE: detail" of every latched cause, in order.
   void latch_fault(const std::string & code, const std::string & detail);
   // A latched fault stops a running demo like an operator cancel (once); nothing new starts.
   void stop_demo_for_fault();

@@ -8,8 +8,8 @@ TaskManager::TaskManager(rclcpp::Node & node,
     RobotContext & context,
     HandoverMotion & motion,
     std::vector<CupMotionRegistration> cup_motions, InitialPoseMotion * initial_motion,
-    HeadCommandPort * head, SideMotionPort * side)
-    : head_(head), side_(side), node_(node), context_(context), motion_(motion), initial_motion_(initial_motion),
+    HeadCommandPort * head, SideMotionPort * side, ExecutorPort * executor)
+    : head_(head), side_(side), executor_(executor), node_(node), context_(context), motion_(motion), initial_motion_(initial_motion),
       cup_motions_(std::move(cup_motions)) {
   rcl_interfaces::msg::ParameterDescriptor descriptor;
   descriptor.read_only = true;
@@ -353,6 +353,25 @@ void TaskManager::request_shutdown() {
   }
 }
 
+bool TaskManager::main_motion_active() const {
+  if (!executor_) return false;
+  const auto state = executor_->main_result().state;
+  return state == ExecutionState::Running || state == ExecutionState::Cancelling;
+}
+
+void TaskManager::stop_untracked_motion() {
+  // After an unconfirmed side stop, result() reports it and the modules stop following the main
+  // operation, which may still move: under a fault, stop it and tick it to its own cancel_timeout.
+  if (!demo_faulted_ || !main_motion_active() || motion_.running() ||
+      (initial_motion_ && initial_motion_->running()) ||
+      std::any_of(cup_motions_.begin(), cup_motions_.end(),
+          [](const auto & module) { return module.motion.running(); })) {
+    return;
+  }
+  executor_->cancel("CANCELLED", "Fault latched (" + demo_fault_code_ + "): untracked main motion");
+  executor_->tick();
+}
+
 bool TaskManager::cup_motion_blocked() const {
   return std::any_of(cup_motions_.begin(), cup_motions_.end(), [](const auto & module) {
     return module.motion.blocks_other_motion();
@@ -360,9 +379,9 @@ bool TaskManager::cup_motion_blocked() const {
 }
 
 bool TaskManager::can_shutdown() const {
-  // A fault does not wait for pick or release requests (remote, unbounded), only for the arm
-  // return to stop: the executor's cancel_timeout ends that wait as StopUnconfirmed.
-  if (demo_faulted_ && !demo_goal_) return !side_active();
+  // A fault does not wait for pick or release requests (remote, unbounded), only for the arms to
+  // stop: the executor's cancel_timeout ends each wait as StopUnconfirmed.
+  if (demo_faulted_ && !demo_goal_) return !side_active() && !main_motion_active();
   return !demo_goal_ && !pick_unsettled() && !goal_start_pending_ && !active_goal_handle_ &&
          !motion_.running() && !side_active() &&
          (!initial_motion_ || !initial_motion_->running()) && !cup_goal_ &&
@@ -377,6 +396,7 @@ void TaskManager::tick() {
   if (side_) side_->tick(); // Progresses even when no module runs.
   watch_side();
   if (demo_faulted_) cancel_side_return(); // Fault latch: everything stops.
+  stop_untracked_motion();
   if (left_return_deferred_ && !side_active()) {
     // Before tick_demo: a waiting stage must not start in the gap between the two returns.
     left_return_deferred_ = false;

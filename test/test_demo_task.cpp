@@ -34,6 +34,9 @@ public:
       const rclcpp_action::ClientGoalHandle<ffw_vision_msgs::action::PickDynamixel>::WrappedResult & result) {
     manager.on_pick_result(request, result);
   }
+  static void latch(TaskManager & manager, const std::string & code, const std::string & detail) {
+    manager.latch_fault(code, detail);
+  }
   static void release(TaskManager & manager, const Request & request,
       std_srvs::srv::Trigger::Response::SharedPtr response) {
     manager.on_pick_release_response(request, response);
@@ -56,6 +59,7 @@ public:
   ExecutionResult state;
   std::string rejected_step;
   bool stall = false;
+  bool cancel_stalls = false; // Cancel leaves a running motion stopping until the test ends it.
   std::function<void()> on_tick;
   bool ready(const MotionSequence &, std::string &) const override { return true; }
   bool start(const Step & step) override {
@@ -73,6 +77,10 @@ public:
       state.state = ExecutionState::Succeeded;
   }
   void cancel(const std::string & code, const std::string & detail) override {
+    if (cancel_stalls) { // As cancel_main(): only a running motion takes the stop request.
+      if (state.state == ExecutionState::Running) state.state = ExecutionState::Cancelling;
+      return;
+    }
     state = {ExecutionState::Cancelled, code, detail};
   }
   ExecutionResult result() const override { return state; }
@@ -393,7 +401,7 @@ protected:
             {"/pick_cup", *pick_cup},
             {"/handover_cup", *handover_cup}, {"/pour_cup", *pour},
             {"/handover_cup_back", handover_back_module()}, {"/place_cup", *place}},
-        initial.get(), &head, &side);
+        initial.get(), &head, &side, &executor);
     backend_node = separate_backend ? std::make_shared<rclcpp::Node>("fake_pick_backend") : node;
     if (separate_backend) backend_loop.add_node(backend_node);
     backend = rclcpp_action::create_server<Pick>(backend_node, "/dynamixel_pick/execute",
@@ -3774,6 +3782,40 @@ TEST_F(DemoFaultShutdownTest, UnconfirmedStopAllowsTheShutdownAndKeepsBothCauses
   EXPECT_EQ(side.starts, starts);
 }
 
+TEST_F(DemoFaultShutdownTest, UntrackedMainMotionIsStoppedAndHoldsTheShutdownUntilItEnds) {
+  approach->failures = 1;
+  approach->failure = "SCENE_UNCONFIRMED";
+  auto goal = send(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal); wait(result);
+  ASSERT_TRUE(manager->demo_faulted());
+  // A main operation no module follows any more (a module ended on a masked side stop).
+  executor.stall = executor.cancel_stalls = true;
+  executor.state.state = ExecutionState::Running;
+  int ticks = 0;
+  executor.on_tick = [&ticks] { ++ticks; };
+  for (int i = 0; i < 50 && executor.state.state == ExecutionState::Running; ++i) pump();
+  EXPECT_EQ(executor.state.state, ExecutionState::Cancelling); // The latched fault stops it.
+  manager->request_shutdown();
+  const int before = ticks;
+  for (int i = 0; i < 20; ++i) pump();
+  EXPECT_GT(ticks, before); // Ticked toward its own cancel_timeout while nothing else does.
+  EXPECT_FALSE(manager->can_shutdown());
+  executor.state.state = ExecutionState::StopUnconfirmed; // cancel_timeout ran out.
+  EXPECT_TRUE(manager->can_shutdown());
+  EXPECT_TRUE(manager->demo_faulted());
+  executor.on_tick = nullptr;
+}
+
+TEST_F(DemoBaselineTest, FaultCausesAreComparedWhole) {
+  TaskManagerTestAccess::latch(*manager, "STOP_UNCONFIRMED", "right arm return stopped late");
+  TaskManagerTestAccess::latch(*manager, "STOP_UNCONFIRMED", "right arm return stopped late");
+  EXPECT_EQ(manager->fault_cause(), "STOP_UNCONFIRMED: right arm return stopped late");
+  // Part of the first cause, yet a cause of its own.
+  TaskManagerTestAccess::latch(*manager, "STOP_UNCONFIRMED", "right arm return stopped");
+  EXPECT_EQ(manager->fault_cause(), "STOP_UNCONFIRMED: right arm return stopped late; "
+      "then STOP_UNCONFIRMED: right arm return stopped");
+}
+
 TEST_F(DemoBaselineTest, ShutdownDuringThePickCancelsItAndWaitsForTheDemoToEnd) {
   stall_pick = true; // Unlike the cup modules, the pick request is cancelled only through the demo.
   auto goal = send(); ASSERT_TRUE(goal);
@@ -4081,6 +4123,31 @@ TEST_F(DemoLongReleaseFaultTest, ReleaseTimeoutCancelsTheRunningRightReturnAndSt
   EXPECT_TRUE(manager->demo_faulted());
   EXPECT_FALSE(send("resume"));
   EXPECT_EQ(side.starts, 2);
+}
+
+// The real 10 s stop wait: its own ctest (test_demo_task_long).
+class DemoLongPickCancelTest : public DemoBaselineTest {};
+
+TEST_F(DemoLongPickCancelTest, ShutdownGivesTheCancelledPickTenSecondsNotThePickTimeout) {
+  stall_pick = manual_cancel = true; // The backend never answers the cancel.
+  auto goal = send(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(stalled_pick());
+  auto result = client->async_get_result(goal);
+  const auto cancelled = std::chrono::steady_clock::now();
+  manager->request_shutdown(); // demo.pick_timeout stays 180 s.
+  EXPECT_FALSE(manager->can_shutdown());
+  const auto end = cancelled + 15s;
+  while (!manager->can_shutdown() && std::chrono::steady_clock::now() < end) pump();
+  const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - cancelled).count();
+  ASSERT_TRUE(manager->can_shutdown());
+  EXPECT_GE(waited, 10.0);
+  EXPECT_LT(waited, 12.0);
+  wait(result);
+  EXPECT_EQ(result.get().result->error_code, "STOP_UNCONFIRMED");
+  EXPECT_NE(result.get().result->message.find("within 10 s of the cancel"), std::string::npos)
+      << result.get().result->message;
+  EXPECT_TRUE(manager->demo_faulted());
+  EXPECT_EQ(cancelled_pick_ids.size(), 1u);
 }
 
 // demo.pick_timeout = 0.3 s.

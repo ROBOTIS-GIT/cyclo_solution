@@ -61,6 +61,8 @@ public:
   virtual void cancel(
       const std::string & code = "CANCELLED", const std::string & reason = "Cancelled") = 0;
   virtual ExecutionResult result() const = 0;
+  // The main operation alone: result() also reports an unconfirmed side stop in its place.
+  virtual ExecutionResult main_result() const { return result(); }
 };
 
 } // namespace demo_1f

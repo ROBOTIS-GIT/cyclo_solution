@@ -106,7 +106,8 @@ int main(int argc, char ** argv) {
             {"/pour_cup", cup_pour_motion},
             {"/handover_cup_back", cup_handover_back_motion},
             {"/place_cup", place_motion}}, &initial_motion, &head_commander,
-        approach_config.other_arm_return_sequence.empty() ? nullptr : &side_return);
+        approach_config.other_arm_return_sequence.empty() ? nullptr : &side_return,
+        &trajectory_executor);
     // TaskManager declared approach.cup_moved_recoveries; recovery needs the side port.
     if (node->get_parameter("approach.cup_moved_recoveries").as_int() > 0 &&
         !approach_config.other_arm_return_sequence.empty()) {

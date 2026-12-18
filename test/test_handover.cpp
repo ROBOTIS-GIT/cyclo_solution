@@ -2002,6 +2002,28 @@ TEST_F(SideFixture, RepeatedSideCancelsDoNotRestartTheStopTimeout) {
   EXPECT_LT(waited, config.cancel_timeout + .5) << "the repeated cancels restarted the timeout";
 }
 
+TEST_F(SideFixture, MainResultStaysVisibleBehindAnUnconfirmedSideStop) {
+  begin();
+  auto_gripper = false;
+  auto_execute = false;
+  ASSERT_TRUE(start_side(side_steps(.2, .3)));
+  ASSERT_TRUE(side_sent());
+  ASSERT_TRUE(executor->start(left_joint_step(.1)));
+  ASSERT_TRUE(until([&] { return !executions.empty(); }, 5.0, tick()));
+  executor->cancel_side();
+  velocities["right_joint0"] = .5; // The right arm never reports a stop.
+  ASSERT_TRUE(until([&] { return side_state() == ExecutionState::StopUnconfirmed; }, 2.0, tick()));
+  EXPECT_EQ(executor->result().state, ExecutionState::StopUnconfirmed);
+  const auto main = executor->main_result().state; // The left move was not stopped by it.
+  EXPECT_TRUE(main == ExecutionState::Running || main == ExecutionState::Cancelling)
+      << static_cast<int>(main);
+  executor->cancel();
+  ASSERT_TRUE(until([&] {
+    const auto state = executor->main_result().state;
+    return state != ExecutionState::Running && state != ExecutionState::Cancelling;
+  }, 2.0, tick()));
+}
+
 TEST_F(SideFixture, MainStopUnconfirmedCancelsTheSide) {
   begin();
   auto_gripper = false;
