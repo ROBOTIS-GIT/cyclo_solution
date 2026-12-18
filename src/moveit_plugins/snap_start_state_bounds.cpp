@@ -1,4 +1,5 @@
 #include "demo_1f/moveit_plugins/snap_start_state_bounds.hpp"
+#include "demo_1f/core/joint_bounds.hpp"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -10,7 +11,7 @@ namespace demo_1f {
 moveit::core::MoveItErrorCode SnapStartStateBounds::adapt(
     const planning_scene::PlanningSceneConstPtr & scene,
     planning_interface::MotionPlanRequest & request) const {
-  constexpr double roundoff_tolerance = 1e-8; // radians, or metres for prismatic joints
+  constexpr double roundoff_tolerance = kMeasuredBoundTolerance; // also a resting motor
   moveit::core::MoveItErrorCode result;
   result.val = moveit_msgs::msg::MoveItErrorCodes::SUCCESS;
   result.source = getDescription();

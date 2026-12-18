@@ -1,0 +1,14 @@
+# TCP offsets in base_link, in metres. Durations in milliseconds.
+source: trajectories/pour_base.mcap
+trajectory: trajectories/pour_140.mcap
+speed: 0.9
+pull_m: [-0.020, 0.002, 0.010]
+early_y_m: -0.032
+pause_ms: 200
+tip_angle_deg: 140
+tip_offset_m: [0.0, 0.025, 0.010]
+tip_ms: 1100
+cycles: 2
+stroke_m: [0.0, -0.024, 0.024]
+entry_ms: 630
+half_ms: 490

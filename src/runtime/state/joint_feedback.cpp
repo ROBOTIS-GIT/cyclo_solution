@@ -118,6 +118,15 @@ bool RobotContext::is_gripper_joint(const std::string & name) const {
   });
 }
 
+std::optional<double> RobotContext::gripper_position(const std::string & arm) const {
+  const auto side = config_.arms.find(arm);
+  if (side == config_.arms.end()) return std::nullopt;
+  const auto state = snapshot();
+  const auto joint = state.joints.find(side->second.gripper_joint);
+  if (joint == state.joints.end() || !joint_fresh(joint->second)) return std::nullopt;
+  return joint->second.position;
+}
+
 bool RobotContext::joint_ready_for_motion(const std::string & name,
     const JointObservation & joint, std::string & reason, bool normal_completion) const {
   if (!config_.require_passive_gripper_stationary && is_gripper_joint(name)) {

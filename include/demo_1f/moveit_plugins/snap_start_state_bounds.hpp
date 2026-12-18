@@ -3,7 +3,8 @@
 #include <moveit/planning_interface/planning_request_adapter.hpp>
 
 namespace demo_1f {
-// Correct floating-point roundoff in a planning start state, never robot limits.
+// Snap planning start values within kMeasuredBoundTolerance past a bound onto it (Gazebo
+// roundoff, a resting motor on a home-pose bound); never change robot limits.
 class SnapStartStateBounds : public planning_interface::PlanningRequestAdapter {
 public:
   std::string getDescription() const override {

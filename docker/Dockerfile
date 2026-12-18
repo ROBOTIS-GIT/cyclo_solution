@@ -1,5 +1,7 @@
 # The base tag provides native linux/amd64 and linux/arm64 variants.
 ARG BASE_IMAGE=robotis/ai-worker:2.2.7
+ARG ZENOH_IMAGE=robotis/ai-worker:2.3.0
+FROM ${ZENOH_IMAGE} AS zenoh
 FROM ${BASE_IMAGE}
 USER root
 SHELL ["/bin/bash", "-c"]
@@ -29,6 +31,9 @@ RUN --network=none source /opt/ros/jazzy/setup.bash && \
     CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL} colcon build --base-paths /root/ros2_ws/src/demo_1f /root/ros2_ws/src/demo_1f/modules/dynamixel_pick/ffw_* --packages-up-to demo_1f --cmake-args -DBUILD_TESTING=OFF && \
     chmod +x /root/ros2_ws/src/demo_1f/docker/entrypoint.sh && \
     printf '\nsource /root/ros2_ws/install/setup.bash\n' >> /root/.bashrc
+# rmw_zenoh_cpp 0.2.10 in the base loses wakeups (ros2/rmw_zenoh#1032): use the 0.2.11 libraries.
+COPY --from=zenoh /opt/ros/jazzy/lib/librmw_zenoh_cpp.so /opt/ros/jazzy/lib/
+COPY --from=zenoh /opt/ros/jazzy/opt/zenoh_cpp_vendor/lib/libzenohc.so /opt/ros/jazzy/opt/zenoh_cpp_vendor/lib/
 # Override the base image's /init: do not start s6 or robot hardware services.
 ENTRYPOINT ["/root/ros2_ws/src/demo_1f/docker/entrypoint.sh"]
 # An interactive `docker compose exec demo_1f bash` loads the ROS overlay above.

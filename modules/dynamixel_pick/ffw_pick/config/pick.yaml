@@ -2,11 +2,13 @@
 /**:
   ros__parameters:
     ns: /ffw_grasp/right_wrist  # ffw_grasp grasp_planner namespace (plan service, poses)
-    above: 0.10  # m: the joint path ends this far behind the hover along the finger axis
+    above: 0.02  # m: the joint path ends this far behind the hover along the finger axis
+    rim_margin: 0.010  # m kept between the fingers and the basket walls on the way to the hover
+    rim_raises: [0.03, 0.05, 0.0]  # m the middle of that path is raised, first that passes wins
     lift: 0.15  # m straight up after closing
-    speed: 0.35  # velocity scaling 0-1
-    accel: 0.35  # acceleration scaling 0-1
-    turn_window: 15.0  # deg: options turned up to this much more than the least turned one are
+    speed: 0.3  # velocity scaling 0-1
+    accel: 0.3  # acceleration scaling 0-1
+    turn_window: 5.0  # deg: options turned up to this much more than the least turned one are
     # all solved, the least joint motion wins
     budget: 30.0  # s of approach search before giving up (stops early on success)
     hold: 2.0  # s held up before --put-back or --release-home
@@ -15,3 +17,6 @@
     retry_wait: 2.0  # s between those plan calls
     empty_tries: 3  # --release-home: picks in a row with empty fingers before the loop stops
     state_tolerance: 0.01  # rad or m: move_group's robot state vs /joint_states before planning
+    # Per arm joint, observation through lift. Planning preferences, not safety-rated limits.
+    max_excursion_deg: 120.0  # absolute displacement from the actual start
+    max_travel_deg: 180.0  # cumulative absolute movement including reversals

@@ -146,19 +146,24 @@ def main(urdf_path, legacy=False, report=None, approach=False, approach_only=Fal
                 lambda message, side=side: controller_states[side].append(message),
                 10,
             )
-        preset = yaml.safe_load(
-            (Path(get_package_share_directory("demo_1f")) / "config/handover.yaml").read_text()
-        )["handover_demo"]["ros__parameters"]
+        config_dir = Path(get_package_share_directory("demo_1f")) / "config"
+        preset = yaml.safe_load((config_dir / "handover.yaml").read_text())["handover_demo"]["ros__parameters"]
+        preset["handover_return_sequence"] = ""  # Compare the original coordinated retreat presets.
+        speeds_config = config_dir / "speeds.yaml"
         if legacy:
             preset["smooth_motion"] = False
-            for sequence in preset["motion_sequences"].values():
+            preset["cup_back_return_sequence"] = ""
+            speeds = yaml.safe_load(speeds_config.read_text())
+            sequence_speeds = speeds["handover_demo"]["ros__parameters"]["speeds"]["sequences"]
+            for name, sequence in preset["motion_sequences"].items():
+                sequence_speeds.pop(name, None)
                 for step in sequence["steps"]:
                     options = sequence[step]
                     options["blend_with_next"] = False
-                    options["velocity_scale"] = 0.0
-                    options["acceleration_scale"] = 0.0
                     if options["type"] == "gripper":
                         options["duration"] = 2.0
+            speeds_config = work / "speeds.yaml"
+            speeds_config.write_text(yaml.safe_dump(speeds))
         demo_config = work / "handover.yaml"
         demo_config.write_text(yaml.safe_dump({"handover_demo": {"ros__parameters": preset}}))
         node.create_subscription(JointState, "/joint_states", joint_states.append, 10)
@@ -242,6 +247,7 @@ def main(urdf_path, legacy=False, report=None, approach=False, approach_only=Fal
                     "start_moveit:=true",
                     "description_file:=" + str(urdf_path),
                     "config:=" + str(demo_config),
+                    "speeds_config:=" + str(speeds_config),
                 ],
             )
             wait(
@@ -390,7 +396,7 @@ def main(urdf_path, legacy=False, report=None, approach=False, approach_only=Fal
                 from approach_integration import run_approach
 
                 approach_outcome = run_approach(
-                    node, tf_buffer, root, work, processes, start, wait, urdf_path, demo_config
+                    node, tf_buffer, root, work, processes, start, wait, urdf_path, demo_config, speeds_config
                 )
             for name, log in logs:
                 if name == "demo":

@@ -66,6 +66,14 @@ class PickConfig:
     retry_wait: float
     empty_tries: int
     state_tolerance: float
+    rim_margin: float
+    rim_raises: tuple
+    max_excursion_deg: float
+    max_travel_deg: float
+
+    def __post_init__(self):
+        if not 0 < self.max_excursion_deg <= self.max_travel_deg < 360:
+            raise ValueError('Require 0 < max_excursion_deg <= max_travel_deg < 360')
 
 
 COMMAND_LINE = ('ns', 'above', 'lift', 'speed', 'accel', 'turn_window', 'budget', 'hold',

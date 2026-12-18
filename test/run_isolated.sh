@@ -24,7 +24,8 @@ colcon test --packages-select demo_1f \
 RMW_IMPLEMENTATION=rmw_fastrtps_cpp /root/ros2_ws/build/demo_1f/validate_sg2_targets \
   /root/ros2_ws/install/demo_1f/share/demo_1f/urdf/sg2_extended_grippers.urdf \
   /root/ros2_ws/src/demo_1f/config/sg2_handover.srdf \
-  --ros-args --params-file /root/ros2_ws/src/demo_1f/config/handover.yaml
+  --ros-args --params-file /root/ros2_ws/src/demo_1f/config/handover.yaml \
+  --params-file /root/ros2_ws/src/demo_1f/config/speeds.yaml
 python3 /root/ros2_ws/src/demo_1f/test/perception_viewer_smoke.py
 python3 /root/ros2_ws/src/demo_1f/test/test_gripper_model.py
 python3 /root/ros2_ws/src/demo_1f/test/launch_smoke.py

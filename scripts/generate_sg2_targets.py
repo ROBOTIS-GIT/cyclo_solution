@@ -156,8 +156,6 @@ def generate(urdf, output, report):
         "coordinated_pipeline": "ompl",
         "coordinated_planner": "RRTConnectkConfigDefault",
         "gripper_transport": "action",
-        "velocity_scale": 0.15,
-        "acceleration_scale": 0.15,
         "planning_time": 5.0,
         "ompl_planning_attempts": 3,
         "state_max_age": 1.0,
@@ -195,16 +193,12 @@ def generate(urdf, output, report):
             "face_each_other": {
                 "type": "dual_joint",
                 "blend_with_next": True,
-                "velocity_scale": 0.40,
-                "acceleration_scale": 0.40,
                 "left_target": ready_cross["left"] if receiver == "left" else ready["left"],
                 "right_target": ready_cross["right"] if receiver == "right" else ready["right"],
                 "timeout": 45.0,
             },
             "open_approach": {
                 "type": "dual_joint_gripper",
-                "velocity_scale": 0.40,
-                "acceleration_scale": 0.40,
                 "arm": "receiver",
                 "left_target": approach["left"] if receiver == "left" else present["left"],
                 "right_target": approach["right"] if receiver == "right" else present["right"],
@@ -219,8 +213,6 @@ def generate(urdf, output, report):
                 "arm": "receiver",
                 "target": [0.8],
                 "duration": 0.6,
-                "velocity_scale": 1.0,
-                "acceleration_scale": 1.0,
                 "timeout": 12.0,
             },
             "giver_release": {
@@ -228,15 +220,11 @@ def generate(urdf, output, report):
                 "arm": "giver",
                 "target": [0.0],
                 "duration": 0.6,
-                "velocity_scale": 1.0,
-                "acceleration_scale": 1.0,
                 "timeout": 12.0,
             },
             "retreat_together": {
                 "type": "dual_joint",
                 "timeout": 45.0,
-                "velocity_scale": 0.40,
-                "acceleration_scale": 0.40,
             },
         }
         for side in arms:
@@ -246,6 +234,7 @@ def generate(urdf, output, report):
     Path(output).write_text(
         "# Generated from SG2 URDF by scripts/generate_sg2_targets.py.\n"
         "# Empty-hand simulation preset. TCP coordinates are referenced to elbow height.\n"
+        "# Stage scales are configured separately in config/speeds.yaml.\n"
         "# joint arrays follow arm_[lr]_joint1 ... joint7; angles are radians.\n"
         + yaml.dump(
             {"handover_demo": {"ros__parameters": config}}, Dumper=RosDumper, sort_keys=False

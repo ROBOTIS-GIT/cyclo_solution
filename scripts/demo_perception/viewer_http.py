@@ -3,7 +3,7 @@
 import json
 from http.server import BaseHTTPRequestHandler
 
-from .viewer_page import HTML
+from .viewer_page import ALL_HTML, HTML
 
 
 def make_handler(viewer):
@@ -12,6 +12,8 @@ def make_handler(viewer):
             path = self.path.split("?", 1)[0]
             if path == "/":
                 content, mime = HTML.encode(), "text/html; charset=utf-8"
+            elif path == "/all":
+                content, mime = ALL_HTML.encode(), "text/html; charset=utf-8"
             elif path == "/status":
                 content, mime = json.dumps(viewer.state()).encode(), "application/json"
             elif path == "/depth/left_rim.jpg":
@@ -19,6 +21,13 @@ def make_handler(viewer):
                     content = viewer.rim["jpeg"]
                 if content is None:
                     self.send_error(503, "Waiting for rim image")
+                    return
+                mime = "image/jpeg"
+            elif path == "/depth/left_init.jpg":
+                with viewer.lock:
+                    content = viewer.init["jpeg"]
+                if content is None:
+                    self.send_error(503, "Waiting for initial-pose cup image")
                     return
                 mime = "image/jpeg"
             elif path == "/depth/left_candidate.jpg":
@@ -41,13 +50,6 @@ def make_handler(viewer):
                     content = viewer.depth[camera]["jpeg"]
                 if content is None:
                     self.send_error(503, "Waiting for depth image")
-                    return
-                mime = "image/jpeg"
-            elif path == "/image.jpg":
-                with viewer.lock:
-                    content = viewer.jpeg
-                if content is None:
-                    self.send_error(503, "Waiting for image")
                     return
                 mime = "image/jpeg"
             else:

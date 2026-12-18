@@ -1,7 +1,9 @@
 // Read-only diagnostic: no action clients, action servers or motion publishers.
 #include "demo_1f/runtime/config.hpp"
 #include "demo_1f/runtime/state/robot_context.hpp"
+#include <ament_index_cpp/get_package_share_directory.hpp>
 #include <iomanip>
+#include <rclcpp/parameter_map.hpp>
 #include <iostream>
 #include <thread>
 
@@ -9,8 +11,12 @@ int main(int argc, char ** argv) {
   rclcpp::init(argc, argv);
   int code = 1;
   try {
-    auto node = std::make_shared<rclcpp::Node>("handover_feedback_check");
-    const auto config = demo_1f::load_config(*node);
+    const auto path = ament_index_cpp::get_package_share_directory("demo_1f") + "/config/speeds.yaml";
+    rclcpp::NodeOptions options;
+    options.parameter_overrides(rclcpp::parameter_map_from_yaml_file(path).at("/handover_demo"));
+    auto node = std::make_shared<rclcpp::Node>("handover_feedback_check", options);
+    const demo_1f::SpeedConfig speeds(*node);
+    const auto config = demo_1f::load_config(*node, speeds);
     demo_1f::RobotContext context(*node, config);
     const auto started = demo_1f::Clock::now();
     while (rclcpp::ok() && demo_1f::elapsed(started) < 5.0) {

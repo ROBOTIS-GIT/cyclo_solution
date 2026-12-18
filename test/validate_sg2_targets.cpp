@@ -20,7 +20,8 @@ std::string read(const char * path) {
 
 int validate(char ** argv) {
   auto node = std::make_shared<rclcpp::Node>("handover_demo");
-  const auto config = demo_1f::load_config(*node);
+  const demo_1f::SpeedConfig speeds(*node);
+  const auto config = demo_1f::load_config(*node, speeds);
   auto urdf = urdf::parseURDF(read(argv[1]));
   auto srdf = std::make_shared<srdf::Model>();
   if (!urdf || !srdf->initString(*urdf, read(argv[2]))) {

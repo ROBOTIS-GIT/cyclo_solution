@@ -12,7 +12,7 @@ double distance(const geometry_msgs::msg::Point & a, const geometry_msgs::msg::P
 
 void HeadCupTracker::observe(const CupState & sample) {
   const auto & input = sample.observation;
-  if (input.source != "head" || input.cup_id.empty()) return;
+  if (input.source != config_.source || input.cup_id.empty()) return;
   const int64_t stamp = rclcpp::Time(input.header.stamp).nanoseconds();
   auto & track = tracks_[input.cup_id];
   if (stamp <= track.last_stamp) return;
@@ -25,10 +25,8 @@ void HeadCupTracker::observe(const CupState & sample) {
       input.position_error >= config_.inner_radius + config_.wall_thickness &&
       input.position_error <= config_.max_position_error && std::isfinite(input.inner_radius) &&
       std::abs(input.inner_radius - config_.inner_radius) <= .003;
-  if (!eligible) {
-    track.samples.clear();
-    return;
-  }
+  // Skip rejected frames; the 1 s gap and 2 cm checks below still bound the window.
+  if (!eligible) return;
   auto & samples = track.samples;
   if (!samples.empty()) {
     const auto & previous = samples.back();

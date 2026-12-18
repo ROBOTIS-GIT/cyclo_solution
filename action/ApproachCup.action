@@ -8,8 +8,7 @@ bool execute false
 bool success
 bool reached_observation_pose
 geometry_msgs/PoseStamped target_pose
-# Compatibility name: for a head BODY observation this is the TF-transformed body surface
-# point, NOT an estimated rim. TCP target adds cup_height above this point.
+# TF-transformed saved cup point (z = cup middle), NOT the rim. TCP target adds cup_height above it.
 geometry_msgs/PoseStamped estimated_cup_pose
 string error_code
 string message

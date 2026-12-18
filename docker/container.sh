@@ -11,7 +11,8 @@ Usage: $0 [command]
 
 Commands:
   help     Show this help message
-  start    Build the image and start the idle container
+  start    Start the idle container (built only when it does not exist yet)
+  rebuild  Build the image and recreate the container (its files are lost)
   enter    Enter the running container with the ROS environment loaded
   stop     Stop the container without removing it
 
@@ -40,7 +41,7 @@ case "$task_command" in
         show_help
         exit 0
         ;;
-    start|enter|stop) ;;
+    start|rebuild|enter|stop) ;;
     *)
         printf 'Error: Unknown command: %s\n' "$task_command" >&2
         show_help >&2
@@ -59,9 +60,16 @@ fi
 
 case "$task_command" in
     start)
-        compose up -d --build "$task_service"
+        if [[ -n "$(compose ps --all --quiet "$task_service")" ]]; then
+            compose up -d --no-build --no-recreate "$task_service"
+        else
+            compose up -d --build "$task_service"
+        fi
         printf 'Container is ready. The demo and MoveIt must be started manually.\n'
         printf 'Enter with: %s enter\n' "$0"
+        ;;
+    rebuild)
+        compose up -d --build "$task_service"
         ;;
     enter)
         task_container_id="$(compose ps --status running --quiet "$task_service")"

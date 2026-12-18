@@ -1,22 +1,23 @@
-# Task: DYNAMIXELs in the blue basket, right_wrist at the initial pose; hybrid detector (2026-11-05)
+# Task: DYNAMIXELs in the blue basket, right_wrist at the initial pose; hybrid detector
 # the OBB top-face model gives the objects, center, size and top height; the seg model's color edge
 # votes give the direction (kept within hybrid_window_deg of the box angle, else the seg vote peak
 # near the box). Same seg settings as dynamixel_basket_seg.yaml (detector: yolo_seg = rollback).
-# Evaluation: angle_review/evidence/README.md
 /**:
   ros__parameters:
     camera_id: right_wrist
     target_label: dynamixel
     depth_scale: 0.001
     detector: yolo_hybrid
-    model_file: dynamixel_seg_n640.pt  # in ffw_vision/models: YOLO11n-seg, 640, cup-dump data (2026-11-03)
+    model_file: dynamixel_seg_n640.pt  # YOLO11n-seg 640
     imgsz: 640  # same as training of model_file
-    obb_model_file: dynamixel_obb_n640.pt  # ffw_vision/models: YOLO11n-obb 640, top faces (2026-11-05)
+    obb_model_file: dynamixel_obb_s640.pt  # YOLO11s-obb 640 top faces (white desk, lighting)
     obb_imgsz: 640  # same as training of obb_model_file
     hybrid_window_deg: 25.0  # seg direction kept within this of the box; else seg peak near it
     hybrid_match_px: 10.0  # seg mask partner = center this close to the box center
     box_max_length: 0.075  # m; a larger OBB box holds two objects (ambiguous): single boxes up to
     box_max_width: 0.048  # 67 x 44 mm (they run large), two side by side 57+ wide, end to end 93+
+    silhouette_margin: 0.10  # swap long side when the turned box fits the mask better by this IoU
+    silhouette_shift: 0.004  # m; box center search along each axis
     top_inner: 0.6  # top height from depth inside the box shrunk to this size
     box_merge_px: 8.0  # OBB boxes with centers this close are one object (best score kept)
     report_face_size: true  # size out = known face for the top height (face_long/mid/short);
@@ -44,8 +45,8 @@
     angle_method: edges  # edges = color edge directions, min_area_rect = top points
     edge_min_px: 30  # fewer strong edge pixels -> min_area_rect
     edge_min_share: 0.15  # weight within 5 deg of the peak; less -> min_area_rect
-    edge_skip_blue: true  # edges only from non-blue mask pixels +1 px; false = whole mask (before 2026-11-05)
-    face_long: 0.0465  # m, DYNAMIXEL box sides: the drawn top face (8765) only
+    edge_skip_blue: true  # edges only from non-blue mask pixels +1 px; false = whole mask
+    face_long: 0.0465  # m, DYNAMIXEL box sides: the drawn top face only
     face_mid: 0.034
     face_short: 0.0285
     min_depth: 0.07

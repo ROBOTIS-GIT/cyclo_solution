@@ -12,7 +12,7 @@ GRASP_CONFIG = os.path.join(HERE, '..', '..', 'ffw_grasp', 'config')
 
 
 class TestInstalledSettings(unittest.TestCase):
-    """The config files hold what pick_moveit had in its code before (2026-11-02)."""
+    """The installed config values; update together with the yaml files."""
 
     def test_arm(self):
         arm = from_file(ArmConfig, os.path.join(CONFIG, 'arm_r.yaml'))
@@ -31,7 +31,7 @@ class TestInstalledSettings(unittest.TestCase):
         self.assertEqual(arm.controller_topic,
                          '/leader/joint_trajectory_command_broadcaster_right/joint_trajectory')
         self.assertEqual(arm.home, (1.05, 0.0, 0.0, -2.27, 0.0, 0.35, 0.0))
-        self.assertEqual((arm.home_tolerance, arm.joint_margin), (0.05, 0.003))
+        self.assertEqual((arm.home_tolerance, arm.joint_margin), (0.05, 0.05))
         self.assertEqual((arm.max_acceleration, arm.max_fingertip_speed), (5.0, 1.0))
 
     def test_joint_speed_from_the_urdf(self):
@@ -43,9 +43,10 @@ class TestInstalledSettings(unittest.TestCase):
     def test_pick(self):
         pick = from_file(PickConfig, os.path.join(CONFIG, 'pick.yaml'))
         self.assertEqual(pick, PickConfig(
-            ns='/ffw_grasp/right_wrist', above=0.10, lift=0.15, speed=0.35, accel=0.35,
-            turn_window=15.0, budget=30.0, hold=2.0, home_lift=0.10, plan_tries=3,
-            retry_wait=2.0, empty_tries=3, state_tolerance=0.01))
+            ns='/ffw_grasp/right_wrist', above=0.02, lift=0.15, speed=0.3, accel=0.3,
+            turn_window=5.0, budget=30.0, hold=2.0, home_lift=0.10, plan_tries=3,
+            retry_wait=2.0, empty_tries=3, state_tolerance=0.01, rim_margin=0.010,
+            rim_raises=(0.03, 0.05, 0.0), max_excursion_deg=120., max_travel_deg=180.))
         self.assertIsInstance(pick.plan_tries, int)
         self.assertIsInstance(pick.turn_window, float)
 
@@ -63,7 +64,7 @@ class TestInstalledSettings(unittest.TestCase):
             self.skipTest('ffw_grasp is not next to ffw_pick')
         task = {**ros_parameters(task_file), **ros_parameters(calibration_file)}
         require(task, TASK_KEYS, task_file)
-        self.assertEqual((task['table_margin'], task['table_thick']), (0.15, 0.04))
+        self.assertEqual((task['table_margin'], task['table_thick']), (0.0, 0.04))
         self.assertEqual(task['finger_overlap'], 0.01)
         self.assertEqual(task['finger_layers'], [0.0, 0.01, 0.02, 0.03, 0.045])
         self.assertEqual(task['tip_below_end_effector'], 0.0)

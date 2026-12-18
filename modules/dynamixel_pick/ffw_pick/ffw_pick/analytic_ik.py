@@ -26,6 +26,7 @@ SMOOTH_SWEEPS = 3  # passes of smooth() over a path
 SMOOTH_SAMPLES = 9  # q7 values tried per waypoint in a pass, within +-one grid step
 WRAP_GAP = 1.0  # rad: a bigger difference is a +-pi wrap or another branch, not refined
 REFINE_LEVELS = 6  # halvings of the q7 step at most (1 deg -> 0.016 deg)
+REACH_STRIDE = 4  # Line.reachable tries every this many q7 grid values
 
 
 def rot(axis, q):
@@ -123,6 +124,21 @@ class ArmIK:
         order = np.argsort(owner, kind='stable')
         cuts = np.searchsorted(owner[order], np.arange(1, len(positions)))
         return [(r, b) for r, b in zip(np.split(rows[order], cuts), np.split(branch[order], cuts))]
+
+    def solve_any(self, values, positions, rotation, stride=REACH_STRIDE):
+        """[(7,) joints or None]: one solution inside the limits per position at every
+        stride-th q7 grid value. That grid is part of solve()'s, so solve() finds it too."""
+        positions = np.asarray(positions, float).reshape(-1, 3)
+        q7 = self.q7[::stride]
+        q, state = self.branches(values, np.repeat(positions, len(q7), axis=0), rotation,
+                                 np.tile(q7, len(positions)))
+        q = q.reshape(8, len(positions), len(q7), 7)
+        inside = (state == 2).reshape(8, len(positions), len(q7))
+        out = []
+        for n in range(len(positions)):
+            k, c = np.nonzero(inside[:, n])
+            out.append(q[k[0], n, c[0]] if len(k) else None)
+        return out
 
     def solve_at(self, values, position, rotation, q7):
         """solve() at the given q7 values only."""
@@ -259,11 +275,11 @@ def pairs(a, b, width):
     return np.concatenate(out_i), np.concatenate(out_j)
 
 
-def shortest_path(layers, start, jump, banned=None, fixed=False):
+def shortest_path(layers, start, jump, banned=None, fixed=False, mean_weight=0.):
     """(rows, cost, '') through one solution per layer with the least joint motion, or
     (None, inf, why). layers: [(Q, branch)] per waypoint; start: (7,) joints now. fixed: the
     path leaves from start itself (the layers follow it); else it starts anywhere in layer 0
-    and pays the move from start there. Cost = sum of the largest joint change per step; a step
+    and pays the move from start there. Cost = sum of peak + weighted mean absolute change per step; a step
     over jump rad on any joint is not allowed. banned: per layer, rows left out."""
     start = np.asarray(start, float)
     alive = [np.ones(len(q), bool) if banned is None else ~banned[i]
@@ -275,15 +291,19 @@ def shortest_path(layers, start, jump, banned=None, fixed=False):
         prev, cost, first = start[None], np.zeros(1), 0
     else:
         prev, first = layers[0][0], 1
-        cost = np.where(alive[0], np.abs(prev - start).max(axis=1) if len(prev) else 0.0, np.inf)
+        delta = np.abs(prev - start)
+        cost = np.where(alive[0], delta.max(axis=1) + mean_weight * delta.mean(axis=1), np.inf)
     back = []
     for i in range(first, len(layers)):
         if not np.isfinite(cost).any():
             break
         q = layers[i][0]
         a, b = pairs(prev, q, jump)
-        step = np.abs(prev[a] - q[b]).max(axis=1)
+        delta = np.abs(prev[a] - q[b])
+        step = delta.max(axis=1)
         keep = (step <= jump) & alive[i][b] & np.isfinite(cost[a])
+        if mean_weight:
+            step += mean_weight * delta.mean(axis=1)
         a, b, total = a[keep], b[keep], cost[a[keep]] + step[keep]
         new, parent = np.full(len(q), np.inf), np.full(len(q), -1)
         order = np.lexsort((total, b))
@@ -316,7 +336,8 @@ class Line:
     solution (it collides) so that the next path() finds the next shortest one.
     """
 
-    def __init__(self, arm, values, points, rotation, coarse=COARSE):
+    def __init__(self, arm, values, points, rotation, coarse=COARSE, mean_weight=0.):
+        self.mean_weight = mean_weight
         self.arm, self.values, self.rotation = arm, values, rotation
         self.points = np.asarray(points, float)
         self.keys = list(range(0, len(points), coarse))
@@ -345,6 +366,27 @@ class Line:
                 self.why = f'no IK solution at {where}% of the line'
                 break
 
+    def probe(self, stride=REACH_STRIDE):
+        """One solution per searched point (ArmIK.solve_any) without solving the line, or None
+        when a point has none on that grid (only solve() can tell then)."""
+        started = time.time()
+        found = self.arm.solve_any(self.values, self.points[self.keys], self.rotation, stride)
+        self.times['ik'] += time.time() - started
+        return None if any(q is None for q in found) else found
+
+    def reachable(self, stride=REACH_STRIDE):
+        """True if every searched point not solved yet is inside the limits at a q7 grid value
+        (solve() keeps the grid, so it finds a solution there); False = not known."""
+        todo = self.keys[len(self.layers):]
+        if not todo:
+            return True
+        q7 = self.arm.q7[::stride]
+        started = time.time()
+        _, state = self.arm.branches(self.values, np.repeat(self.points[todo], len(q7), axis=0),
+                                     self.rotation, np.tile(q7, len(todo)))
+        self.times['ik'] += time.time() - started
+        return bool((state == 2).reshape(8, len(todo), len(q7)).any(axis=(0, 2)).all())
+
     def start_bound(self, start):
         """Least possible move from start to the first point (largest joint change)."""
         q = self.layers[0][0]
@@ -362,7 +404,8 @@ class Line:
         start = np.asarray(start, float)
         for _ in range(FILL_TRIES):
             started = time.time()
-            rows, self.cost, why = shortest_path(self.layers, start, jump, self.banned, fixed)
+            rows, self.cost, why = shortest_path(
+                self.layers, start, jump, self.banned, fixed, self.mean_weight)
             self.times['search'] += time.time() - started
             if rows is None:
                 return None, why

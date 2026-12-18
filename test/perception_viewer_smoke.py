@@ -14,7 +14,6 @@ import numpy as np
 import rclpy
 from cv_bridge import CvBridge
 from sensor_msgs.msg import CameraInfo
-from std_msgs.msg import String
 
 assert os.environ.get("DEMO_ISOLATED_TEST") == "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -35,14 +34,7 @@ try:
     with urlopen(base + "/status", timeout=3) as response:
         status = json.load(response)
     assert "body" not in status
-    assert status["camera"] == "head" and not status["has_image"]
-    assert status["status_age"] is None and status["image_age"] is None
     assert all(not state["has_image"] for state in status["depth"].values())
-    try:
-        urlopen(base + "/image.jpg", timeout=3)
-        raise AssertionError("Missing image should return 503")
-    except HTTPError as error:
-        assert error.code == 503
     try:
         urlopen(base + "/depth/left.jpg", timeout=3)
         raise AssertionError("Missing depth should return 503")
@@ -72,18 +64,6 @@ try:
         with urlopen(base + f"/depth/{name}.jpg", timeout=3) as response:
             assert response.headers["Content-Type"] == "image/jpeg"
             assert response.read().startswith(b"\xff\xd8")
-    frame = CvBridge().cv2_to_imgmsg(np.zeros((32, 32, 3), dtype=np.uint8), "bgr8")
-    frame.header.stamp = viewer.get_clock().now().to_msg()
-    viewer.image(frame)
-    viewer.message(String(data="head: VALID: AI_BODY_COARSE"))
-    with urlopen(base + "/status", timeout=3) as response:
-        status = json.load(response)
-    assert "body" not in status
-    assert status["camera"] == "head" and status["has_image"]
-    assert "VALID" in status["status"] and status["status_age"] >= 0
-    with urlopen(base + "/image.jpg?t=1", timeout=3) as response:
-        assert response.headers["Content-Type"] == "image/jpeg"
-        assert response.read().startswith(b"\xff\xd8")
     raw = np.array([[0, 100, 180, 250, 380, 500]], dtype=np.uint16)
     filtered, meters, keep = module.filter_depth(raw, "16UC1", 0.18, 0.381)
     assert np.array_equal(filtered, [[0, 0, 180, 250, 380, 0]])
@@ -173,7 +153,7 @@ try:
     assert state["count"] == 2 and state["selected"] is None and state["stable_frames"] == 0
     viewer.set_filter(0.2, 0.4)
     assert viewer.state()["candidate"]["has_image"] is False
-    print("PASS: viewer HTTP RGB/depth endpoints, waiting and numeric/color depth")
+    print("PASS: viewer HTTP depth endpoints, waiting and numeric/color depth")
 finally:
     server.shutdown()
     server.server_close()

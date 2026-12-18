@@ -1,4 +1,5 @@
-# initial: initial pose only; start: full demo; pick: pick from current pose; resume: saved stage.
+# initial: initial pose only; start: full demo; loop: full demo repeated until
+# ~/stop_after_cycle; pick: pick from current pose; resume: saved stage.
 string command
 string cup_id
 ---

@@ -1,12 +1,65 @@
 handover_demo:
   ros__parameters:
+    pour_fixed: {enabled: true, speed_scale: 1.0, basket_tolerance: 0.03} # Menu 8 replay; tolerance: basket XY m.
     demo:
-      max_retries: 2       # Additional attempts for fresh perception / pre-motion pick planning.
-      retry_delay: 1.0     # Seconds before re-acquiring observations.
-      pick_timeout: 180.0 # Perception, IK search, close and lift; initialization is a separate stage.
+      max_retries: 2       # Stage retries before any motion.
+      retry_delay: 1.0     # s
+      grasp_check: # After PICK_DYNAMIXEL
+        recover: true     # false: only logged.
+        max_retries: 2
+        service: /ffw_grasp/right_wrist/check_grasp
+        empty_angle: 0.985 # rad
+        min_near: 0.5     # Held 1.00, one finger folded 0.00.
+        min_valid: 0.5    # Fewer depth pixels in the roi = not measured.
+        timeout: 1.0      # s until UNKNOWN.
+      pick_timeout: 180.0 # s per pick request.
+      cells_per_basket: 3 # Cup section after N rounds; 0: until the basket looks empty.
+      prepare_pick_during_refine: true   # Plan the next pick during REFINE_CUP.
+      left_return_after_refine: true     # Left arm home (handover.yaml left_return).
+      blend_cup_lift_into_handover: true # Needs cup_handover_continuous.
+      # head pose (motion_sequences below): [STAGE | /action | STAGE/PHASE]; unlisted = look_middle.
+      head_poses:
+        look_right: [PICK_DYNAMIXEL, POUR_CUP, /pour_cup, PLACE_CUP/PLACE_RETREAT]
+        look_left: [APPROACH_CUP, REFINE_CUP, PICK_CUP, PLACE_CUP,
+                    /approach_cup, /refine_cup, /pick_cup, /place_cup]
+        look_middle: [PICK_CUP/PICK_TO_HANDOVER]
+    # /pour_cup: targets from the latest /demo/basket_pose (wrist_basket_init), right-hand hold.
+    # Any pour.* change: regenerate config/trajectories/pour_base.mcap (a mismatch plans live).
+    # Sweep pour: tilt high, lower to the start angle, LIN right while tilting to angle_deg,
+    # hold, lift while standing up, return.
+    pour:
+      # Angles (0 = mouth up)
+      angle_deg: 125.0        # sweep end tilt.
+      fallback_angles_deg: [115.0, 100.0]
+      sweep_start_angle_deg: 95.0 # Tilt at the start lip target
+      sweep_high_angle_deg: 85.0 # Tilt high first, then lower onto the start
+      # Cup and hand
+      hand_yaw_deg: -90.0     # Hand turned about the cup axis; -90 points the right hand forward.
+      direction_deg: 90.0     # Lip toward +y: pours right to left.
+      axis_behind_tcp: 0.04   # Cup axis behind the right TCP at the transfer hold.
+      grasp_height: 0.124     # Right TCP above the cup bottom at the transfer hold.
+      lip_radius: 0.0425       # Real cup radius at the rim.
+      hold_tolerance: 0.02    # Right TCP distance from the transfer hold allowed at start.
+      # Basket
+      wall_height: 0.04       # Wall top above the measured basket pose
+      inner_length: 0.300     # Basket inside at the rim (ffw_grasp basket_inner_top).
+      inner_width: 0.220
+      inner_margin: 0.03      # Lip target kept this far inside the rim for any basket yaw.
+      # Sweep path
+      sweep_start_shift: -0.03 # Start lip target right of the basket center (+y = robot left)
+      sweep_end_shift: -0.11  # End lip target (- => robot right)
+      sweep_clearance: 0.025  # Lip above the wall top; pour_lower brings the tilted lip down to it.
+      approach_margin: 0.03   # Upright cup bottom above the wall top while moving over.
+      sweep_hold: 1.0         # Pause at the sweep end before the lift and return.
+      # Return
+      sweep_continuous_return: true # Tilted rise + one joint line home; on failure lift_mid/lift/return.
+      sweep_rise: 0.11        # Continuous return: rise height (0.10 came 6 mm nearer the basket).
+      sweep_rise_inward: 0.06 # Continuous return: horizontal move toward the start target.
+      sweep_rise_untilt: 0.4  # Continuous return: share of the untilt done during the rise.
+      sweep_rise_line_tolerance: 0.005 # Continuous return: rise TCP line tolerance.
+      sweep_lift: 0.10        # Least lift while standing the cup up (a direct return drags it through
+                              # the basket). Actual lift is max(this, end raise ~0.083).
     motion_sequences:
-      # From ai_worker origin/feature-demo:
-      # ffw_bringup/config/ffw_sg2_rev1_follower/ffw_sg2_follower_custom_positions.yaml
       initial_pose:
         steps: [open_left, open_right, observe_robot]
         open_left:
@@ -29,9 +82,33 @@ handover_demo:
                         lift_joint, head_joint1, head_joint2]
           target: [1.05, 0.0, 0.0, -2.27, 0.0, 0.35, 0.0,
                    1.05, 0.0, 0.0, -2.27, 0.0, 0.35, 0.0,
-                   -0.1, 0.69, 0.0]
+                   -0.100, 0.69, 0.0]
           tolerance: 0.01
           planning_tolerance: 0.001
-          velocity_scale: 0.35
-          acceleration_scale: 0.35
           timeout: 45.0
+      look_right:
+        steps: [turn_head]
+        turn_head:
+          type: joint_group
+          group: head
+          joint_names: [head_joint1, head_joint2]
+          target: [0.69, -0.26]
+          timeout: 15.0
+
+      look_left:
+        steps: [turn_head]
+        turn_head:
+          type: joint_group
+          group: head
+          joint_names: [head_joint1, head_joint2]
+          target: [0.69, 0.26]
+          timeout: 15.0
+
+      look_middle:
+        steps: [turn_head]
+        turn_head:
+          type: joint_group
+          group: head
+          joint_names: [head_joint1, head_joint2]
+          target: [0.69, 0.0]
+          timeout: 15.0

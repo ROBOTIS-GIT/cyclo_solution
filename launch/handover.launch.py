@@ -1,6 +1,7 @@
 """Demo only; hardware bringup remains in its existing container."""
 
 from pathlib import Path
+from typing import List
 import xml.etree.ElementTree as ET
 
 import yaml
@@ -11,7 +12,49 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
+from rclpy.utilities import remove_ros_args
+
+
+def pour_fixed_parameters(context):
+    path = Path(LaunchConfiguration("pour_fixed_config").perform(context))
+    try:
+        base = path.suffix == ".mcap"
+        data = None if base else yaml.safe_load(path.read_text(encoding="utf-8"))
+        if base or (isinstance(data, dict) and ("profile" in data or "trajectory" in data)):
+            from pour_mcap import read_base, read_motion, read_profile
+
+            fixed = read_base(path) if base else read_motion(*read_profile(path))
+            # Preserve quoted settings and timestamps as strings through launch_ros.
+            parameters = {}
+            for key, value in fixed.items():
+                if key in ("enabled", "speed_scale", "basket_tolerance", "load_error"):
+                    raise ValueError(f"Unexpected control in MCAP: {key}")
+                if isinstance(value, str):
+                    value = ParameterValue(value, value_type=str)
+                elif isinstance(value, list) and value and isinstance(value[0], str):
+                    value = ParameterValue(value, value_type=List[str])
+                parameters[f"pour_fixed.{key}"] = value
+            return parameters
+        if not isinstance(data, dict) or list(data) not in (["handover_demo"], ["/handover_demo"]):
+            raise ValueError("expected one handover_demo parameter block")
+        node = next(iter(data.values()))
+        if not isinstance(node, dict) or list(node) != ["ros__parameters"]:
+            raise ValueError("expected a ros__parameters mapping")
+        parameters = node["ros__parameters"]
+        controls = {"pour_fixed.enabled", "pour_fixed.speed_scale", "pour_fixed.basket_tolerance",
+                    "pour_fixed.load_error"}
+        if not isinstance(parameters, dict) or any(
+                not isinstance(name, str) or not name.startswith("pour_fixed.") or name in controls
+                for name in parameters):
+            raise ValueError("expected flat pour_fixed trajectory parameters")
+        # Check with the ROS argument parser before passing the original parameter file to the node.
+        remove_ros_args(["handover_demo_node", "--ros-args", "--params-file", str(path)])
+        return str(path)
+    except (ImportError, OSError, ValueError, RuntimeError, TypeError, KeyError, yaml.YAMLError) as error:
+        return {"pour_fixed.load_error": ParameterValue(
+            f"{path}: {' '.join(str(error).splitlines())}", value_type=str)}
 
 
 def demo_node(context):
@@ -45,6 +88,8 @@ def demo_node(context):
                 LaunchConfiguration("demo_config"),
                 LaunchConfiguration("approach_config"),
                 LaunchConfiguration("pick_config"),
+                LaunchConfiguration("speeds_config"),
+                pour_fixed_parameters(context),
                 {
                     "use_sim_time": LaunchConfiguration("use_sim_time"),
                     "robot_description": description,
@@ -81,8 +126,16 @@ def generate_launch_description():
                     [FindPackageShare("demo_1f"), "config", "pick.yaml"]
                 ),
             ),
+            DeclareLaunchArgument(
+                "speeds_config",
+                default_value=PathJoinSubstitution(
+                    [FindPackageShare("demo_1f"), "config", "speeds.yaml"]
+                ),
+            ),
             DeclareLaunchArgument("demo_config", default_value=PathJoinSubstitution(
                 [FindPackageShare("demo_1f"), "config", "demo.yaml"])),
+            DeclareLaunchArgument("pour_fixed_config", default_value=PathJoinSubstitution(
+                [FindPackageShare("demo_1f"), "config", "pour_fixed_shake.yaml"])),
             DeclareLaunchArgument("cup_topic", default_value="/perception/cup"),
             DeclareLaunchArgument("start_moveit", default_value="true"),
             DeclareLaunchArgument("use_sim_time", default_value="true"),

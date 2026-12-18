@@ -1,0 +1,8 @@
+# How much of the hand's fixed wrist depth roi is near (a held object fills it). No motion.
+builtin_interfaces/Time not_before  # an older latest frame is not measured
+---
+bool measured  # false: see message
+float32 near  # share of the valid roi pixels that are near
+float32 valid  # share of the roi pixels with depth
+builtin_interfaces/Time stamp  # of the depth frame
+string message

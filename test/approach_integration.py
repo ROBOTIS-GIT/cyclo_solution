@@ -15,7 +15,8 @@ from rclpy.action import ActionClient
 from tf2_ros import TransformBroadcaster
 
 
-def run_approach(node, tf_buffer, root, work, processes, start, wait, urdf_path, demo_config):
+def run_approach(node, tf_buffer, root, work, processes, start, wait, urdf_path,
+                 demo_config, speeds_config):
     assert os.environ.get("DEMO_ISOLATED_TEST") == "1"
     tcp = tf_buffer.lookup_transform("base_link", "end_effector_l_link", rclpy.time.Time())
     position = tcp.transform.translation
@@ -46,10 +47,11 @@ def run_approach(node, tf_buffer, root, work, processes, start, wait, urdf_path,
             "start_moveit:=true",
             "description_file:=" + str(urdf_path),
             "config:=" + str(demo_config),
+            "speeds_config:=" + str(speeds_config),
             "approach_config:=" + str(approach_config),
         ],
     )
-    publisher = node.create_publisher(CupObservation, "/perception/cup", 10)
+    publisher = node.create_publisher(CupObservation, "/perception/wrist_cup", 10)
     delayed_tf = TransformBroadcaster(node)
 
     roll_samples = []
@@ -83,7 +85,7 @@ def run_approach(node, tf_buffer, root, work, processes, start, wait, urdf_path,
         observation.observation_type = CupObservation.BODY
         observation.header.frame_id = "cup_test_head_camera"
         observation.header.stamp = (now - rclpy.duration.Duration(seconds=0.05)).to_msg()
-        observation.source, observation.cup_id = "head", "cup"
+        observation.source, observation.cup_id = "wrist_left_init", "cup"
         observation.valid, observation.inner_radius = True, radius
         observation.body_position.x = position.x
         observation.body_position.y = position.y

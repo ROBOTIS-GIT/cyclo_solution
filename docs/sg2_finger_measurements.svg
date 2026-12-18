@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="850" viewBox="0 0 1200 850">
+<title>IMG_5006 위쪽 핑거 측정 기준</title>
+<rect width="1200" height="850" fill="white"/>
+<g font-family="Noto Sans CJK KR" font-size="26" fill="#183046">
+<text x="48" y="55" font-size="32" font-weight="bold">측면  ·  IMG_5006 위쪽 핑거</text>
+<text x="1150" y="55" text-anchor="end" fill="#52697c">단위 mm  /  측정 위치 예시</text>
+<path d="M950 229L1150 350M850 315L942 459" stroke="#adb9c3" stroke-width="46" stroke-linecap="round"/>
+<path d="M780 179H866L956 204Q994 241 945 259L895 263L861 344H780Z" fill="#485969"/>
+<circle cx="950" cy="229" r="17" fill="#eef4fa" stroke="#172b41" stroke-width="4"/>
+<path d="M115 388Q146 301 432 194Q502 164 543 169L749 310V388Z" fill="#263949"/>
+<path d="M176 356l15 15M211 328l34 43M245 305l51 66M283 281l61 90M323 261l70 110M365 241l75 130M410 221l78 150M458 202l76 169M505 197l77 174M560 224l71 147M624 271l54 100M691 318l34 53" stroke="white" stroke-width="19" stroke-linecap="round"/>
+<path d="M542 168H775L802 193V360H733V312L542 224Z" fill="#425466" stroke="#1b2b3b" stroke-width="3"/>
+<g fill="#162536" stroke="#93a7b6" stroke-width="3"><circle cx="583" cy="205" r="20"/><circle cx="759" cy="320" r="20"/></g>
+<path d="M573 205h20M583 195v20M749 320h20M759 310v20" stroke="#adbecb" stroke-width="4"/>
+<path d="M115 383H739V400H115Z" fill="#098474"/>
+<text x="294" y="440" fill="#087165">패드가 물체에 닿는 면</text>
+<g stroke="#1260bc" fill="none" stroke-width="3"><path d="M115 391V116M850 315V116" stroke-dasharray="7 6"/><path d="M115 130H850"/></g>
+<path d="M115 130l21 -8v16zM850 130l-21 -8v16z" fill="#1260bc"/>
+<text x="482" y="112" text-anchor="middle" fill="#1260bc" font-weight="bold">A   끝에서 핀 중심까지</text>
+<circle cx="850" cy="315" r="24" fill="white" stroke="#d44710" stroke-width="6"/>
+<circle cx="850" cy="315" r="6" fill="#d44710"/>
+<path d="M850 315H1030M739 400H1030" fill="none" stroke="#d44710" stroke-dasharray="8 5" stroke-width="3"/>
+<path d="M1015 315V400" stroke="#d44710" stroke-width="4"/>
+<path d="M1015 315l-8 18h16zM1015 400l-8 -18h16z" fill="#d44710"/>
+<text x="1035" y="370" fill="#c23c08" font-size="32" font-weight="bold">B</text>
+<text x="1150" y="455" text-anchor="end" fill="#c23c08" font-weight="bold">B   핀 중심에서 접촉면까지 수직 거리</text>
+<path d="M48 490H1152" stroke="#cbd6dd" stroke-width="2"/>
+<text x="48" y="542" font-size="32" font-weight="bold">안쪽 접촉면을 정면에서 본 모습</text>
+<path d="M145 650L805 579V779L145 708Q115 704 115 679Q115 654 145 650Z" fill="#d5f2ec" stroke="#087165" stroke-width="4"/>
+<g stroke="#087165" fill="none" stroke-width="3">
+<path d="M115 679H805" stroke-dasharray="12 8"/>
+<path d="M145 650V708M805 579V779M115 722V816M805 784V816M115 805H805"/>
+</g>
+<path d="M145 650l-7 15h14zM145 708l-7 -15h14zM805 579l-8 19h16zM805 779l-8 -19h16zM115 805l19 -8v16zM805 805l-19 -8v16z" fill="#087165"/>
+<text x="165" y="672" fill="#085d52">10 mm</text><text x="680" y="650" fill="#085d52">25 mm</text>
+<text x="460" y="792" fill="#087165" text-anchor="middle" font-weight="bold">C   끝에서 폭이 처음 25 mm가 되는 곳까지</text>
+<text x="855" y="653">손끝은 왼쪽</text><text x="855" y="696">몸통은 오른쪽</text>
+<text x="855" y="752" fill="#52697c" font-size="23">폭 변화는 직선으로 가정</text>
+</g></svg>

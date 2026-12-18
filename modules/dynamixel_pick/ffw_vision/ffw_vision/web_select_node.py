@@ -2,6 +2,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import threading
+import time
 
 from ament_index_python.packages import get_package_share_directory
 import cv2
@@ -10,7 +11,9 @@ from ffw_vision.depth_stats import color_from_msg
 from ffw_vision.display_mapping import display_to_source
 from ffw_vision.frame_registry import FrameInfo, FrameRegistry
 from ffw_vision.input_check import NS_PER_SEC
+from ffw_vision.overlay import put_text_cw
 from ffw_vision_msgs.srv import SelectPixel
+import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.logging import get_logger
@@ -22,6 +25,7 @@ from std_msgs.msg import String
 
 SERVICE_TIMEOUT_SEC = 2.0
 SPIN_TIMEOUT_SEC = 0.1
+GUIDE_TIMEOUT_SEC = 3.0
 
 
 class WebSelectNode(Node):
@@ -36,6 +40,7 @@ class WebSelectNode(Node):
         self.declare_parameter('retention_sec', 120.0)
         self.declare_parameter('display_topic', '')  # same stamps as image_topic, e.g. debug_image
         self.declare_parameter('info_topic', '')  # std_msgs/String shown next to the image
+        self.declare_parameter('guide_topic', '')  # std_msgs/String JSON outline drawn on the image
         self.config = load_camera_config(self)
         self.jpeg_quality = self.get_parameter('jpeg_quality').value
         self.registry = FrameRegistry(int(self.get_parameter('retention_sec').value * NS_PER_SEC))
@@ -52,6 +57,10 @@ class WebSelectNode(Node):
         if self.get_parameter('info_topic').value:
             self.create_subscription(String, self.get_parameter('info_topic').value,
                                      self.on_info, 10)
+        self.guide = None  # (receive time, {polygon, color, label})
+        if self.get_parameter('guide_topic').value:
+            self.create_subscription(String, self.get_parameter('guide_topic').value,
+                                     self.on_guide, 1)
         address =(self.get_parameter('bind_address').value, self.get_parameter('port').value)
         self.server = ThreadingHTTPServer(address, make_handler(self))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -69,13 +78,28 @@ class WebSelectNode(Node):
         with self.lock:
             self.info_text = msg.data
 
+    def on_guide(self, msg):
+        try:
+            guide = json.loads(msg.data)
+        except ValueError:
+            return
+        with self.lock:
+            self.guide = (time.monotonic(), guide)
+
     def latest_jpeg(self):
         with self.lock:
-            latest = self.latest
+            latest, guide = self.latest, self.guide
         if latest is None:
             return None, None
+        image = latest[1]
+        if guide is not None and time.monotonic() - guide[0] < GUIDE_TIMEOUT_SEC:
+            image = image.copy()
+            points = np.round(guide[1]['polygon']).astype(np.int32).reshape(-1, 1, 2)
+            color = tuple(guide[1]['color'])
+            cv2.polylines(image, [points], True, color, 3)
+            put_text_cw(image, guide[1]['label'], (12, 10), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
         ok, data = cv2.imencode(
-            '.jpg', latest[1], [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+            '.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
         return (latest[0], data.tobytes()) if ok else (None, None)
 
     def select(self, request):

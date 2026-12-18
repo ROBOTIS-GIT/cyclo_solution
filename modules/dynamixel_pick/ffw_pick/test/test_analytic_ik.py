@@ -24,9 +24,10 @@ def joints(values):
 
 
 def random_values(rng):
+    # inside the IK limits (URDF limits minus joint_margin), where a solution can exist
     return {'lift_joint': rng.uniform(-0.5, 0.0),
             **{n: rng.uniform(lo + 0.003, hi - 0.003)
-               for n in ARM_JOINTS for lo, hi in [CHAIN.limits(n)]}}
+               for n, lo, hi in zip(ARM_JOINTS, ARM.lower, ARM.upper)}}
 
 
 def reaches(values, pose):

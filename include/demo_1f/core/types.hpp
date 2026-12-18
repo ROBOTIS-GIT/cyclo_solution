@@ -1,7 +1,9 @@
 #pragma once
 
 #include <chrono>
+#include <geometry_msgs/msg/point.hpp>
 #include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/vector3.hpp>
 #include <map>
 #include <optional>
 #include <string>
@@ -30,7 +32,11 @@ struct ExecutionResult {
   ExecutionState state{ExecutionState::Idle};
   std::string code;
   std::string detail;
-  std::string phase{};
+  std::string phase;
+  std::string last_completed_step;
+  bool retryable_before_motion{false};
+  bool motion_sent{false}; // The side or stored path was dispatched and motion is possible.
+  bool goal_response_pending{false}; // The side controller may still reject the sent goal.
 };
 
 struct MotionLimits {
@@ -47,6 +53,17 @@ struct ArmConfig {
   std::string trajectory_topic;
   std::string gripper_joint;
   std::vector<std::string> joints;
+};
+
+struct CartesianPointPath {
+  geometry_msgs::msg::Vector3 offset; // Point fixed in the TCP frame.
+  geometry_msgs::msg::Point start, end; // Expected line in the planning frame.
+  double tolerance;
+
+  bool operator==(const CartesianPointPath & other) const {
+    return offset == other.offset && start == other.start && end == other.end &&
+           tolerance == other.tolerance;
+  }
 };
 
 struct Step {
@@ -88,6 +105,29 @@ struct Step {
   std::vector<std::string> joint_names{};
   // Gripper only: wait for command duration without checking physical closure.
   bool gripper_wait_only{false};
+  // Gripper only: the other arm's gripper moves in the same profile (topic command); completion
+  // waits for it to stop, not to reach this target (it may stop on a held object).
+  std::vector<double> other_gripper_target{};
+  // Optional planner override (e.g. pilz_industrial_motion_planner + PTP for dual_joint).
+  std::string pipeline{}, planner{};
+  // joint only: after a planning failure with the arm unmoved, plan again with this planner up
+  // to fallback_attempts times (zero = no fallback). The step timeout covers every attempt.
+  std::string fallback_pipeline{}, fallback_planner{};
+  int fallback_attempts{0};
+  std::string hold_arm{}; // Optional dual_joint path corridor around this arm's nominal goal.
+  double hold_tolerance{0.001}; // Radians per joint; checked before and after smoothing.
+  bool joint_line{false}; // dual_joint(_gripper): straight joint segment from the planned start, no planner.
+  bool joint_line_replan{false}; // joint_line: on a smoothed-path collision, plan the bundle once with OMPL.
+  // Smoothed-path validation only: scene ACM allowances for these objects are ignored here.
+  std::vector<std::string> strict_objects{};
+  // Gripper only: false skips smoothed-path collision checks (limits and bounds still checked).
+  bool collision_check{true};
+  // Smoothing: keep only the planned segment's endpoints; enter it straight in joint space.
+  bool endpoints_only{false};
+  bool exit_along_line{false}; // endpoints_only step: leave its end knot along its own direction (no stop).
+  double tcp_line_tolerance{0}; // >0: smoothed TCP stays this close to the start-goal line.
+  double tcp_drop_tolerance{0}; // >0: smoothed TCP never this far below the lower segment end.
+  std::optional<CartesianPointPath> point_path; // Check a point attached to the TCP after smoothing.
 };
 
 struct MotionSequence {
@@ -111,8 +151,9 @@ struct Config {
   double tf_max_age{0.5};
   double settle_time{0.25};
   double cancel_timeout{3.0};
-  double velocity_scale{0.1};
-  double acceleration_scale{0.1};
+  // Loaded from speeds.yaml.
+  double velocity_scale{};
+  double acceleration_scale{};
   double planning_time{5.0};
   int ompl_planning_attempts{3}; // Shared time budget; compare joint-space path lengths.
   double pose_position_tolerance{0.005};
@@ -124,18 +165,37 @@ struct Config {
   double gripper_completion_window{
       0};                        // Zero inherits stop window; cancellation always uses stop window.
   double gripper_settle_time{0}; // Zero inherits general settle time.
+  double arm_settle_time{0}; // Normal arm completion only; zero inherits settle_time.
   double gripper_stop_position_tolerance{0.004};
   double gripper_goal_tolerance{0.004};
   double gripper_stop_max_gap{0.1};
   bool require_tcp_tf{true};
+  bool tf_spin_thread{false}; // True: TF received on tf2_ros's own thread, not the node executor.
   bool smooth_motion{false};
+  std::string handover_return_sequence;
+  std::string cup_back_return_sequence;
   double path_simplification_tolerance{0.002};
   double trajectory_sample_period{0.01};
   double continuous_start_tolerance{0.01};
+  double held_gripper_start_tolerance{0}; // Zero inherits continuous_start_tolerance.
+  bool cup_handover_continuous{false}; // Left->right cup handover: ready + insert as one path.
+  double cup_handover_insert_line_tolerance{0.006}; // Receiver TCP off the insert line (m).
+  double side_pair_step{0.05}; // rad: largest joint change between pair-checked path samples.
+  double collision_check_step{0}; // rad between collision-checked path samples; 0 = every sample.
   std::map<std::string, MotionLimits> motion_limits;
   std::map<std::string, ArmConfig> arms;
   std::map<std::string, MotionSequence> motion_sequences;
 };
+
+// The arm whose gripper a gripper step moves through other_gripper_target, if any.
+inline const std::string * other_gripper_side(const Config & config, const Step & step) {
+  if (step.type != "gripper" || step.other_gripper_target.empty()) return nullptr;
+  for (const auto & [side, arm] : config.arms) {
+    (void)arm;
+    if (side != step.arm) return &side;
+  }
+  return nullptr;
+}
 
 struct JointObservation {
   double position{0.0};
@@ -157,7 +217,6 @@ struct Snapshot {
   std::string direction;
   std::string phase{"IDLE"};
   std::string last_completed_step;
-  // Actual possession is UNKNOWN in the initial scripted, no-perception demo.
   ExecutionResult execution;
   std::string error_code;
   std::string detail;

@@ -12,8 +12,25 @@ VALID_COLOR = (0, 255, 0)
 AMBIGUOUS_COLOR = (0, 165, 255)
 POSE_TEXT = {'lying': 'L', 'standing': 'S', 'unknown': '?'}
 # hybrid direction: s = seg kept, o = seg peak near the OBB box, b = box angle (no seg partner)
-ANGLE_SOURCE_TEXT = {'hybrid:seg': 's', 'hybrid:obb-peak': 'o', 'hybrid:obb': 'b'}
+ANGLE_SOURCE_TEXT = {'hybrid:seg': 's', 'hybrid:obb-peak': 'o', 'hybrid:obb': 'b',
+                     'hybrid:seg+sil': 's*', 'hybrid:obb-peak+sil': 'o*'}  # * = silhouette swap
 FONT = cv2.FONT_HERSHEY_PLAIN
+
+
+def put_text_cw(image, text, org, font, scale, color, thickness=1, line_type=cv2.LINE_8):
+    """cv2.putText for the web panel, which shows this image rotated 90 deg CCW: the text reads
+    upright there, and org is the source pixel that becomes the bottom-left of its box (kept inside
+    the image)."""
+    (width, height), baseline = cv2.getTextSize(text, font, scale, thickness)
+    pad = thickness + 1  # strokes spill past getTextSize
+    rows, cols = image.shape[:2]
+    width, tall = min(width + 2 * pad, rows), min(height + baseline + 2 * pad, cols)
+    u = int(np.clip(org[0], 0, cols - tall))
+    v = int(np.clip(org[1], 0, rows - width))
+    region = image[v:v + width, u:u + tall]
+    upright = cv2.rotate(region, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    cv2.putText(upright, text, (pad, height + pad), font, scale, color, thickness, line_type)
+    region[:] = cv2.rotate(upright, cv2.ROTATE_90_CLOCKWISE)
 
 
 def draw_grid(image, step=GRID_PX):
@@ -69,11 +86,10 @@ def draw_blobs(image, blobs, roi=None, floor=float('nan')):
         tip = (blob.u + half * math.cos(blob.angle), blob.v + half * math.sin(blob.angle))
         cv2.line(out, (round(blob.u), round(blob.v)), (round(tip[0]), round(tip[1])), color, 1)
         height = f'{blob.height * 1000:.0f}' if math.isfinite(blob.height) else '-'
-        cv2.putText(out, f'{POSE_TEXT.get(blob.pose_label, "?")}{height}',
-                    (round(blob.u) + 4, round(blob.v) - 4), FONT, 0.9, color, 1)
+        put_text_cw(out, f'{POSE_TEXT.get(blob.pose_label, "?")}{height}',
+                    (round(blob.u) + 4, round(blob.v) + 4), FONT, 0.9, color, 1)
     floor_text = f'{floor:.3f}m' if math.isfinite(floor) else '-'
-    cv2.putText(out, f'n={len(blobs)} floor={floor_text}', (2, out.shape[0] - 4),
-                FONT, 0.9, TEXT_COLOR, 1)
+    put_text_cw(out, f'n={len(blobs)} floor={floor_text}', (2, 2), FONT, 0.9, TEXT_COLOR, 1)
     return out
 
 
@@ -81,15 +97,19 @@ def draw_seg_objects(image, objects, plane_found):
     """Top face (known size projected from the plane, see seg_detector.face_corners), its center
     and '#number score' (the number of the info panel row): green = usable, orange = ambiguous."""
     out = image.copy()
+    height, width = out.shape[:2]
     for i, obj in enumerate(objects, 1):
+        if not (0 <= obj.u < width and 0 <= obj.v < height):
+            continue  # center off the image or not finite: cv2 may reject it
         color = AMBIGUOUS_COLOR if obj.ambiguous else VALID_COLOR
         if obj.face_corners is not None:
             cv2.polylines(out, [obj.face_corners], True, color, 1, cv2.LINE_AA)
             corners = obj.face_corners.reshape(-1, 2)
-            at = (int(corners[:, 0].max()) + 3, int(corners[:, 1].min()) + 8)
+            # Right of the face, near its top, as seen in the rotated web view.
+            at = (int(corners[:, 0].max()) - 8, int(corners[:, 1].max()) + 3)
         else:
             draw_box(out, (obj.u, obj.v, obj.length, obj.width, obj.angle), color)
-            at = (round(obj.u) + 6, round(obj.v) - 6)
+            at = (round(obj.u) + 6, round(obj.v) + 6)
         cv2.circle(out, (round(obj.u), round(obj.v)), 2, color, -1)
-        cv2.putText(out, f'#{i} {obj.score:.2f}', at, FONT, 0.8, color, 1, cv2.LINE_AA)
+        put_text_cw(out, f'#{i} {obj.score:.2f}', at, FONT, 0.8, color, 1, cv2.LINE_AA)
     return out
