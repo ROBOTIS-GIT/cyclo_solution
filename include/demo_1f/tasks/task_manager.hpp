@@ -171,6 +171,23 @@ private:
   std::optional<GraspState> last_grasp_; // Result of the last finished check.
   void setup_demo_server();
   void tick_demo();
+  // tick_demo() steps; a bool helper returns true when it ended the tick (finish or hand-off).
+  struct StageOutcome {
+    bool done{false}, success{false}, retryable{false};
+    std::string code, detail;
+  };
+  void finish_deferred_demo();
+  bool finish_between_stages();
+  void stop_stage_for_side_failure();
+  void start_deferred_prepare();
+  bool wait_or_start_stage();
+  bool tick_running_stage();
+  bool poll_pick_stage(StageOutcome & outcome);
+  void poll_motion_stage(StageOutcome & outcome);
+  bool apply_stage_outcome(const StageOutcome & outcome);
+  void record_stage_success();
+  bool enter_next_stage();
+  void publish_demo_feedback();
   void start_demo_stage();
   void cancel_demo_motion();
   void finish_demo(bool success, const std::string & code, const std::string & detail,

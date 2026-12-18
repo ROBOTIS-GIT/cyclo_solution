@@ -18,6 +18,8 @@ public:
   static Request current(const TaskManager & manager) { return manager.pick_; }
   static std::uint64_t run(const TaskManager & manager) { return manager.demo_run_id_; }
   static std::string detail(const TaskManager & manager) { return manager.demo_detail_; }
+  static std::string stage(const TaskManager & manager) { return manager.demo_stage_; }
+  static void tick_demo(TaskManager & manager) { manager.tick_demo(); }
   static double side_seconds(const TaskManager & manager) { return manager.side_return_seconds_; }
   static double left_seconds(const TaskManager & manager) { return manager.left_return_seconds_; }
   static std::optional<GraspState> grasp(const TaskManager & manager) { return manager.last_grasp_; }
@@ -3804,6 +3806,21 @@ TEST_F(DemoFaultShutdownTest, UntrackedMainMotionIsStoppedAndHoldsTheShutdownUnt
   EXPECT_TRUE(manager->can_shutdown());
   EXPECT_TRUE(manager->demo_faulted());
   executor.on_tick = nullptr;
+}
+
+TEST_F(DemoBaselineTest, AStageSuccessStartsTheNextStageOnlyOnALaterTick) {
+  approach->stall = true;
+  auto goal = send(); ASSERT_TRUE(goal);
+  for (int i = 0; i < 200 && approach->runs == 0; ++i) pump();
+  ASSERT_EQ(approach->runs, 1);
+  approach->stall = false; // No pump below: each call is exactly one demo tick.
+  TaskManagerTestAccess::tick_demo(*manager);
+  EXPECT_EQ(TaskManagerTestAccess::stage(*manager), "REFINE_CUP");
+  EXPECT_EQ(refine->runs, 0);
+  TaskManagerTestAccess::tick_demo(*manager);
+  EXPECT_EQ(refine->runs, 1);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_TRUE(result.get().result->success) << result.get().result->message;
 }
 
 TEST_F(DemoBaselineTest, FaultCausesAreComparedWhole) {
