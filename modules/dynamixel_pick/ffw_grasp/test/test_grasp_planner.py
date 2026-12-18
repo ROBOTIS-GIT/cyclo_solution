@@ -9,7 +9,7 @@ from ffw_grasp.grasp_planner import (
     add_time, away_roll_sign, backup_rolls, band_obstacles, Basket, basket_core, boxes_outside, ceiling_stats,
     blocking_sources, closing_masks, depth_only_neighbors,
     finger_blocks, finger_space, fit_basket, force_dip, forced_tip_height, FREE, grip_depth, GraspParams,
-    in_boxes, is_standing, lying_width, matrix_to_quat, merge_planes, merge_targets, narrowed, near_any,
+    in_boxes, is_standing, LYING_BLOCKED, lying_width, matrix_to_quat, merge_planes, merge_targets, narrowed, near_any,
     neighbor_targets, object_box, OCCUPIED, opening_params, pick_object, pick_target,
     plan_grasp, preference,
     quat_to_matrix, rank_objects, rolled_blocks, scene_points, Target, tip_height_for, top_faces, UNKNOWN, UP,
@@ -865,6 +865,28 @@ class TestCenteredShortSide(unittest.TestCase):
             self.assertTrue(option.backup)
             self.assertEqual((option.tilt, option.roll), (0., 0.))
             np.testing.assert_allclose(option.tip[:2], [0.3, -0.2], atol=1e-6)
+
+    def test_long_faces_touching_rechecks_short_ends_upright(self):
+        # side-lying cells (top 46.5 x 28.5, 34 tall on the 5 mm floor) touching along
+        # their long faces: the 34 mm neighbor footprint blocks B, its measured width does not
+        scene = Scene(tilt_deg=0.)
+        cell = (0., 0., 0.0465, 0.0285, 0., 0.039)
+        other = (0., 0.0285, 0.0465, 0.0285, 0., 0.039)
+        scene.solid_box(*cell)
+        scene.solid_box(*other)
+
+        def plan(cfg):
+            return plan_grasp(scene.target(*cell), (scene.n, scene.plane_d), scene.depth, K,
+                              scene.d, scene.rays, scene.rotation, scene.translation,
+                              np.array([0., 1., 0.]), cfg, neighbors=[(2, scene.target(*other))])
+        old = plan(replace(self.params, lying_thin=0.))
+        self.assertIsNone(old.chosen)
+        grasp = plan(self.params)
+        a, b = grasp.candidates
+        self.assertEqual(a.reason, LYING_BLOCKED)
+        self.assertEqual((b.name, b.reason, b.vertical_retry), ('B', '', True))
+        self.assertEqual(grasp.chosen.name, 'B')
+        self.assertEqual((grasp.chosen.tilt, grasp.chosen.roll), (0., 0.))
 
     def test_real_overlap_still_vetoes_even_without_depth(self):
         for x in (-0.030, 0.030):

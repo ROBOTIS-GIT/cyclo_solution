@@ -90,7 +90,7 @@ class GraspParams:
     veil_step: int = 2  # px; collision ignores pixels in the middle of a depth jump: mixed
     veil_jump: float = 0.008  # m   depth at object edges, it lands in empty space
     known_short: float = 0.0  # largest the top face can be across its short side; 0 = off
-    lying_thin: float = 0.0  # other short dimension; enables centered vertical A retry
+    lying_thin: float = 0.0  # other short dimension; enables the centered upright A and B retry
     known_long: float = 0.0  # ... along its long side (measured tops are eroded, so smaller)
     max_tilt_deg: float = 0.0  # tilt about the closing axis, top toward lean_x/y; 0 = vertical
     tilt_step_deg: float = 10.0  # a blocked tilt is retried this much smaller, down to vertical
@@ -1423,20 +1423,31 @@ def plan_grasp(target, plane, depth, k, d, rays, rotation, translation, ee_y, pa
             pending.append((len(candidates) - 1, assessed, scan))
         start = add_time(timings, 'upright', start)
 
-    plan_axis('A', np.cross(normal, axis), grips[0])
-    # One bounded retry only for the short side of a clearly oriented lying cell.
+    # One bounded retry per axis for a clearly oriented lying cell whose sweep hit a detected
+    # cell: upright, real SG2 finger shape over measured neighbor widths.
     # Keep the original depth attribution boxes and contact center for every check.
-    if (candidates[0].reason == LYING_BLOCKED and target.pose_label == 'lying'
-            and not square and length >= params.square_ratio * width
-            and params.rh_p12_sweep and 0 < params.lying_thin < params.known_short
-            and params.finger_length > 0 and params.taper_height > 0
-            and params.finger_max >= params.finger_thick >= params.finger_tip
-            and params.max_open <= _FULL_GAP):
-        vertical_boxes = cell_footprints(neighbors, k, d, normal, plane_d, params, fit_width=True)
+    recheck = (target.pose_label == 'lying'
+               and not square and length >= params.square_ratio * width
+               and params.rh_p12_sweep and 0 < params.lying_thin < params.known_short
+               and params.finger_length > 0 and params.taper_height > 0
+               and params.finger_max >= params.finger_thick >= params.finger_tip
+               and params.max_open <= _FULL_GAP)
+    vertical_boxes = None
+
+    def recheck_blocked(name, close_axis, grip):
+        nonlocal vertical_boxes
+        if not recheck or candidates[-1].reason != LYING_BLOCKED:
+            return
+        if vertical_boxes is None:
+            vertical_boxes = cell_footprints(neighbors, k, d, normal, plane_d, params,
+                                             fit_width=True)
         candidates.pop()
-        plan_axis('A', np.cross(normal, axis), lying_width(target, length, width, params),
-                  vertical_boxes)
+        plan_axis(name, close_axis, grip, vertical_boxes)
+
+    plan_axis('A', np.cross(normal, axis), grips[0])
+    recheck_blocked('A', np.cross(normal, axis), lying_width(target, length, width, params))
     plan_axis('B', axis, grips[1])
+    recheck_blocked('B', axis, grips[1])
     usable = [c for c in candidates if not c.reason]
     if not usable and any(c.narrow for c in candidates):
         # Promote the widest free opening before considering a shallow grip or roll.
