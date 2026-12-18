@@ -298,6 +298,9 @@ protected:
   double initial_target = .1; // Right arm initial pose target (pump reports 0).
   int cup_recoveries = -1;    // approach.cup_moved_recoveries; -1 keeps the default (2).
   double cup_timeout = 0;     // approach.cup_recover_timeout; 0 keeps the default (5 s).
+  double retry_delay = .01;   // demo.retry_delay
+  double pick_timeout = 0;    // demo.pick_timeout; 0 keeps the default (180 s).
+  int cells_per_basket = 0;   // demo.cells_per_basket; 0 keeps the default (basket check).
   std::optional<geometry_msgs::msg::Point> cup_at; // Head BODY cup fed on every pump.
   bool manual_cancel = false, refuse_release = false;
   int early_picks = 0;      // Requests with hold_before_motion.
@@ -317,7 +320,7 @@ protected:
   virtual CupMotion & handover_back_module() { return *handover_back; }
 
   void SetUp() override {
-    std::vector<rclcpp::Parameter> overrides = {rclcpp::Parameter("demo.retry_delay", .01),
+    std::vector<rclcpp::Parameter> overrides = {rclcpp::Parameter("demo.retry_delay", retry_delay),
         rclcpp::Parameter("demo.grasp_check.recover", grasp_recover),
         rclcpp::Parameter("demo.prepare_pick_during_refine", prepare),
         rclcpp::Parameter("demo.independent_return", independent),
@@ -332,6 +335,8 @@ protected:
     if (max_rounds > 0) overrides.emplace_back("demo.max_cell_rounds", max_rounds);
     if (cup_recoveries >= 0) overrides.emplace_back("approach.cup_moved_recoveries", cup_recoveries);
     if (cup_timeout > 0) overrides.emplace_back("approach.cup_recover_timeout", cup_timeout);
+    if (pick_timeout > 0) overrides.emplace_back("demo.pick_timeout", pick_timeout);
+    if (cells_per_basket > 0) overrides.emplace_back("demo.cells_per_basket", cells_per_basket);
     if (blend) {
       overrides.emplace_back("demo.blend_cup_lift_into_handover", true);
       overrides.emplace_back("demo.head_poses.look_middle",
@@ -3578,6 +3583,209 @@ TEST_F(DemoTest, StandaloneRefineStartsTheLeftReturnWithoutWaitingAndBlocksLeftC
   side.stall_left = false;
   for (int i = 0; i < 50 && !manager->can_shutdown(); ++i) pump();
   EXPECT_TRUE(manager->can_shutdown());
+}
+} // namespace
+} // namespace demo_1f
+
+// Behaviors no earlier test pinned down; kept fixed before the TaskManager refactoring.
+namespace demo_1f {
+namespace {
+class DemoBaselineTest : public DemoTest {
+protected:
+  std_srvs::srv::Trigger::Response::SharedPtr trigger(const std::string & name) {
+    auto service = node->create_client<std_srvs::srv::Trigger>(name);
+    if (!service->wait_for_service(2s)) {
+      ADD_FAILURE() << name << " unavailable";
+      return nullptr;
+    }
+    auto future =
+        service->async_send_request(std::make_shared<std_srvs::srv::Trigger::Request>()).future.share();
+    wait(future);
+    return future.get();
+  }
+};
+
+TEST_F(DemoBaselineTest, ResetDemoDropsTheCheckpointOnlyWhenIdleAndMovesNothing) {
+  approach->failures = 3; // The run and both retries find no cup.
+  auto goal = send(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal); wait(result);
+  ASSERT_TRUE(result.get().result->can_resume);
+  EXPECT_EQ(result.get().result->error_code, "CUP_NOT_FOUND");
+  EXPECT_EQ(context->snapshot().task_state, "WAITING_FOR_OPERATOR");
+  const auto executed = executor.executed;
+  const auto starts = side.starts;
+  auto reset = trigger("/demo_task_test/reset_demo"); ASSERT_TRUE(reset);
+  EXPECT_TRUE(reset->success) << reset->message;
+  EXPECT_EQ(context->snapshot().task_state, "IDLE");
+  EXPECT_FALSE(send("resume"));
+  EXPECT_EQ(executor.executed, executed);
+  EXPECT_EQ(side.starts, starts);
+  EXPECT_EQ(approach->runs, 3);
+  executor.stall = true; // A running demo refuses the reset.
+  auto running = send(); ASSERT_TRUE(running);
+  for (int i = 0; i < 50 && executor.executed.size() == executed.size(); ++i) pump();
+  reset = trigger("/demo_task_test/reset_demo"); ASSERT_TRUE(reset);
+  EXPECT_FALSE(reset->success);
+  auto cancel = client->async_cancel_goal(running); wait(cancel);
+  auto cancelled = client->async_get_result(running); wait(cancelled);
+  EXPECT_EQ(cancelled.get().code, rclcpp_action::ResultCode::CANCELED);
+}
+
+TEST_F(DemoBaselineTest, UnknownCommandAndResumeWithoutCheckpointAreRejected) {
+  EXPECT_FALSE(send("bogus"));
+  EXPECT_FALSE(send(""));
+  EXPECT_FALSE(send("resume"));
+  EXPECT_TRUE(executor.executed.empty());
+  EXPECT_EQ(picks, 0);
+  auto goal = send(); ASSERT_TRUE(goal); // Rejections leave nothing behind.
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_TRUE(result.get().result->success);
+}
+
+TEST_F(DemoBaselineTest, StopAfterCycleIsRefusedWithoutALoopDemo) {
+  auto idle = trigger("/demo_task_test/stop_after_cycle"); ASSERT_TRUE(idle);
+  EXPECT_FALSE(idle->success);
+  executor.stall = true;
+  auto goal = send(); ASSERT_TRUE(goal);
+  for (int i = 0; i < 50 && executor.executed.empty(); ++i) pump();
+  auto running = trigger("/demo_task_test/stop_after_cycle"); ASSERT_TRUE(running);
+  EXPECT_FALSE(running->success);
+  auto cancel = client->async_cancel_goal(goal); wait(cancel);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_EQ(result.get().code, rclcpp_action::ResultCode::CANCELED);
+}
+
+TEST_F(DemoBaselineTest, SceneUnconfirmedStageFailureLatchesTheFault) {
+  approach->failures = 1;
+  approach->failure = "SCENE_UNCONFIRMED";
+  auto goal = send(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_FALSE(result.get().result->success);
+  EXPECT_EQ(result.get().result->error_code, "SCENE_UNCONFIRMED");
+  EXPECT_FALSE(result.get().result->can_resume);
+  EXPECT_EQ(result.get().result->last_completed_stage, "HANDOVER");
+  EXPECT_TRUE(manager->demo_faulted());
+  EXPECT_EQ(approach->runs, 1); // Never retried.
+  EXPECT_EQ(refine->runs, 0);
+  EXPECT_FALSE(send());
+  EXPECT_FALSE(send("initial"));
+}
+
+TEST_F(DemoBaselineTest, ShutdownDuringThePickCancelsItAndWaitsForTheDemoToEnd) {
+  stall_pick = true; // Unlike the cup modules, the pick request is cancelled only through the demo.
+  auto goal = send(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(stalled_pick());
+  manager->request_shutdown();
+  EXPECT_FALSE(manager->can_shutdown()); // The demo goal still has to end.
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_FALSE(result.get().result->success);
+  EXPECT_EQ(result.get().result->error_code, "CANCELLED");
+  EXPECT_FALSE(result.get().result->can_resume);
+  EXPECT_EQ(cancelled_pick_ids.size(), 1u);
+  EXPECT_EQ(approach->runs, 0);
+  EXPECT_FALSE(manager->demo_faulted());
+  EXPECT_TRUE(manager->can_shutdown());
+  EXPECT_FALSE(send("initial"));
+}
+
+// demo.cells_per_basket = 2: the cup section follows the second round without a basket check.
+class DemoCountedCellsTest : public DemoBaselineTest {
+protected:
+  void SetUp() override {
+    cells_per_basket = 2;
+    DemoTest::SetUp();
+  }
+};
+
+TEST_F(DemoCountedCellsTest, CupSectionFollowsTheCountedRoundsWithoutABasketCheck) {
+  cells = 5;
+  basket_seen = false; // A basket check would stop with BASKET_UNKNOWN.
+  auto goal = send(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_TRUE(result.get().result->success) << result.get().result->message;
+  EXPECT_EQ(picks, 2); // No third, empty-basket pick.
+  EXPECT_EQ(executor.executed, (std::vector<std::string>{
+      "initial_test", "handover_test", "handover_test", "initial_test"}));
+  EXPECT_EQ(refine->runs, 2);
+  EXPECT_EQ(pick_cup->runs, 1);
+  EXPECT_EQ(place->runs, 1);
+  EXPECT_EQ(result.get().result->last_completed_stage, "RETURN_INITIAL");
+}
+
+// demo.pick_timeout = 0.3 s.
+class DemoPickTimeoutTest : public DemoBaselineTest {
+protected:
+  void SetUp() override {
+    pick_timeout = .3;
+    DemoTest::SetUp();
+  }
+};
+
+TEST_F(DemoPickTimeoutTest, TimeoutCancelsTheStalledPickAndEndsWithoutResume) {
+  stall_pick = true;
+  auto goal = send("pick"); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_FALSE(result.get().result->success);
+  EXPECT_EQ(result.get().result->error_code, "CANCELLED");
+  EXPECT_FALSE(result.get().result->can_resume);
+  EXPECT_EQ(picks, 1);
+  EXPECT_EQ(cancelled_pick_ids.size(), 1u);
+  EXPECT_FALSE(manager->demo_faulted());
+  EXPECT_TRUE(manager->can_shutdown());
+}
+
+// demo.retry_delay = 0.6 s: long enough for a feedback message during the retry wait.
+class DemoFeedbackTest : public DemoBaselineTest {
+protected:
+  void SetUp() override {
+    retry_delay = .6;
+    DemoTest::SetUp();
+  }
+};
+
+TEST_F(DemoFeedbackTest, FeedbackNamesTheStageRoundRetryAndRecoveryWait) {
+  approach->failures = 1;
+  struct Seen {
+    std::string stage, phase, detail;
+    int retries;
+  };
+  std::vector<Seen> seen;
+  rclcpp_action::Client<Demo>::SendGoalOptions options;
+  options.feedback_callback = [&seen](auto, const std::shared_ptr<const Demo::Feedback> feedback) {
+    seen.push_back({feedback->stage, feedback->phase, feedback->detail,
+        static_cast<int>(feedback->retry_count)});
+  };
+  pump();
+  Demo::Goal request;
+  request.command = "start";
+  request.cup_id = "cup";
+  auto accepted = client->async_send_goal(request, options); wait(accepted);
+  auto goal = accepted.get(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal); wait(result);
+  ASSERT_TRUE(result.get().result->success);
+  ASSERT_FALSE(seen.empty());
+  const auto retry_wait = std::find_if(seen.begin(), seen.end(), [](const Seen & item) {
+    return item.phase == "RECOVERY_WAIT";
+  });
+  ASSERT_NE(retry_wait, seen.end());
+  EXPECT_EQ(retry_wait->stage, "APPROACH_CUP");
+  EXPECT_EQ(retry_wait->retries, 1);
+  EXPECT_EQ(retry_wait->detail.rfind("Round 1: Retry 1: ", 0), 0u) << retry_wait->detail;
+  const std::vector<std::string> order = {"INITIALIZE_ROBOT", "PICK_DYNAMIXEL", "HANDOVER",
+      "APPROACH_CUP", "REFINE_CUP", "PICK_DYNAMIXEL", "PICK_CUP", "HANDOVER_CUP", "POUR_CUP",
+      "HANDOVER_CUP_BACK", "PLACE_CUP", "RETURN_INITIAL"};
+  size_t next = 0;
+  for (const auto & item : seen) {
+    const bool cell = item.stage == "PICK_DYNAMIXEL" || item.stage == "HANDOVER" ||
+                      item.stage == "APPROACH_CUP" || item.stage == "REFINE_CUP";
+    EXPECT_EQ(item.detail.rfind("Round ", 0) == 0, cell) << item.stage << ": " << item.detail;
+    // The count stays until the retried stage succeeds.
+    if (item.stage != "APPROACH_CUP") {
+      EXPECT_EQ(item.retries, 0) << item.stage;
+    }
+    while (next < order.size() && order[next] != item.stage) ++next;
+    EXPECT_LT(next, order.size()) << "out of order: " << item.stage;
+  }
 }
 } // namespace
 } // namespace demo_1f
