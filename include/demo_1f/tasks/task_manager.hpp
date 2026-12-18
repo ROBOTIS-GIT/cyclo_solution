@@ -191,6 +191,11 @@ private:
   bool demo_cup_inserted_{false}; // PICK_CUP ran the handover path: HANDOVER_CUP starts at the grasp.
   void blend_cup_pick();          // PICK_CUP just started: hand it the handover's path.
   bool demo_faulted_{false}, demo_cancel_requested_{false};
+  // The first fault's code and detail; the latch is never cleared in this process.
+  std::string demo_fault_code_, demo_fault_detail_;
+  void latch_fault(const std::string & code, const std::string & detail);
+  // A latched fault stops a running demo like an operator cancel (once); nothing new starts.
+  void stop_demo_for_fault();
   std::string demo_stage_, demo_completed_stage_;
   std::string demo_cup_id_, demo_detail_;
   int demo_retries_{0}, demo_max_retries_{2};

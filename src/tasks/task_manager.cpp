@@ -64,7 +64,7 @@ std::string TaskManager::head_pose_for_task(const std::string & task) const {
 
 void TaskManager::command_head(const std::string & task) {
   const auto name = head_pose_for_task(task);
-  if (!head_ || name == head_last_sent_) return;
+  if (!head_ || demo_faulted_ || name == head_last_sent_) return; // Fault: no new head motion.
   if (head_->command(name)) head_last_sent_ = name;
   else head_last_sent_.clear(); // Not sent: the next task tries again.
 }
@@ -156,6 +156,11 @@ bool TaskManager::start_place_return(std::string & reason) {
 }
 
 bool TaskManager::start_side_return(std::string & reason, const std::string & sequence) {
+  if (demo_faulted_) {
+    reason = "Fault latched (" + demo_fault_code_ + "): no new arm return";
+    RCLCPP_WARN(node_.get_logger(), "%s", reason.c_str());
+    return false;
+  }
   if (!side_) {
     reason = "Side return port missing";
     return false;
@@ -215,7 +220,10 @@ void TaskManager::watch_side() {
         elapsed(side_started_at_));
     return;
   }
-  if (outcome.state == ExecutionState::StopUnconfirmed) demo_faulted_ = true;
+  if (outcome.state == ExecutionState::StopUnconfirmed) {
+    latch_fault("STOP_UNCONFIRMED",
+        side_->active_arm() + " arm return " + outcome.code + ": " + outcome.detail);
+  }
   if (side_cancel_requested_ && outcome.state == ExecutionState::Cancelled) return;
   const bool before_motion = outcome.retryable_before_motion;
   if (side_left_return_ && before_motion) {

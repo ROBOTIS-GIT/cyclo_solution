@@ -34,6 +34,25 @@ bool is_cup_stage(const std::string & stage) {
 }
 } // namespace
 
+void TaskManager::latch_fault(const std::string & code, const std::string & detail) {
+  if (!demo_faulted_) {
+    demo_fault_code_ = code;
+    demo_fault_detail_ = detail;
+    RCLCPP_ERROR(node_.get_logger(), "Fault latched: %s: %s", code.c_str(), detail.c_str());
+  }
+  demo_faulted_ = true;
+}
+
+void TaskManager::stop_demo_for_fault() {
+  if (!demo_goal_ || !demo_faulted_ || demo_cancel_requested_) return;
+  RCLCPP_ERROR(node_.get_logger(), "Demo stops at %s for the fault %s", demo_stage_.c_str(),
+      demo_fault_code_.c_str());
+  demo_cancel_requested_ = true;
+  left_return_deferred_ = false;
+  cancel_demo_motion();
+  cancel_side_return();
+}
+
 bool TaskManager::demo_busy() const {
   return demo_goal_ || pick_unsettled() || demo_faulted_;
 }
@@ -360,7 +379,7 @@ void TaskManager::maintain_pick_requests() {
 std::string TaskManager::send_pick_goal(bool hold, bool recover, bool skip_last) {
   if (pick_release_pending()) return "An earlier pick release has no processing confirmation";
   if (demo_faulted_ || pick_unsettled()) {
-    demo_faulted_ = true;
+    latch_fault("STOP_UNCONFIRMED", "An earlier pick request has no confirmed final stop");
     return "An earlier pick request has no confirmed final stop";
   }
   drop_grasp_check(); // A new pick: the old grasp no longer matters.
@@ -395,7 +414,7 @@ std::string TaskManager::send_pick_goal(bool hold, bool recover, bool skip_last)
   } catch (const std::exception & error) {
     request->pending = request->early = false;
     request->dispatch_unknown = true;
-    demo_faulted_ = true; // Dispatch outcome is unknown; do not send another motion.
+    latch_fault("STOP_UNCONFIRMED", std::string("Pick dispatch outcome unknown: ") + error.what());
     return error.what();
   }
   return {};
@@ -456,7 +475,10 @@ void TaskManager::on_pick_result(const PickRequest & request, const PickHandle::
     request->result = std::make_shared<PickAction::Result>(*result.result);
     if (result.code != rclcpp_action::ResultCode::SUCCEEDED) request->result->success = false;
   }
-  if (!request->result->stop_confirmed) demo_faulted_ = true;
+  if (!request->result->stop_confirmed) {
+    latch_fault("STOP_UNCONFIRMED", "Pick request ended without a confirmed stop: " +
+        request->result->message);
+  }
   if (request->handover_prepared && !request->result->success) motion_.discard_prepared();
 }
 
@@ -519,7 +541,7 @@ void TaskManager::on_pick_release_response(const PickRequest & request,
       request->release_error = "Pick release refused: " +
           (response ? response->message : std::string("no response"));
     }
-    if (!response) demo_faulted_ = true;
+    if (!response) latch_fault("PICK_RELEASE_FAILED", request->release_error);
     cancel_pick(request);
   }
 }
@@ -534,7 +556,7 @@ void TaskManager::poll_pick_release(const PickRequest & request) {
     // A local timeout does not cancel remote service processing or its future response.
     request->release_timed_out = true;
     request->release_error = "Pick release unanswered for 5 s";
-    demo_faulted_ = true;
+    latch_fault("PICK_RELEASE_FAILED", request->release_error);
     cancel_pick(request);
   }
 }
@@ -573,9 +595,17 @@ void TaskManager::finish_demo(bool success, const std::string & code,
   finish_demo_now(success, code, detail, resumable);
 }
 
-void TaskManager::finish_demo_now(bool success, const std::string & code,
-    const std::string & detail, bool resumable) {
+void TaskManager::finish_demo_now(bool success, const std::string & stage_code,
+    const std::string & stage_detail, bool resumable) {
   if (!demo_goal_) return;
+  std::string code = stage_code, detail = stage_detail;
+  if (demo_faulted_ && (success || (code != "STOP_UNCONFIRMED" && code != "SCENE_UNCONFIRMED" &&
+                                       code != "PICK_RELEASE_FAILED"))) {
+    // A latched fault is never reported as a success or an ordinary stop.
+    success = false;
+    code = demo_fault_code_;
+    detail = demo_fault_detail_ + (detail.empty() ? "" : "; " + detail);
+  }
   motion_.discard_prepared(); // Nothing follows the last stage.
   demo_finish_.reset();
   demo_resumable_ = resumable && !demo_faulted_ && !demo_cancel_requested_;
@@ -679,7 +709,7 @@ void TaskManager::start_next_cycle() {
 
 void TaskManager::fail_demo_stage(const std::string & code,
     const std::string & detail, bool retryable) {
-  if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") demo_faulted_ = true;
+  if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") latch_fault(code, detail);
   const bool operator_only = demo_operator_only(demo_stage_, code);
   retryable = (retryable || operator_only) && !demo_faulted_ && !demo_cancel_requested_ &&
               !cup_motion_blocked();
@@ -926,20 +956,23 @@ void TaskManager::tick_demo() {
     auto finish = *demo_finish_;
     if (pick_in_flight()) {
       if (Clock::now() < demo_finish_deadline_) return;
-      demo_faulted_ = true; // No final result after cancel: the backend stop is unknown.
+      // No final result after cancel: the backend stop is unknown.
+      latch_fault("STOP_UNCONFIRMED", "Prepared pick request did not end after cancel");
       finish_demo_now(false, "STOP_UNCONFIRMED",
           "Prepared pick request did not end after cancel; " + finish.detail, false);
       return;
     }
     if (pick_action_unsettled()) {
-      demo_faulted_ = true;
+      latch_fault("STOP_UNCONFIRMED", "Prepared pick request has no confirmed final stop");
       finish = {false, "STOP_UNCONFIRMED", finish.detail, false};
     }
     finish_demo_now(finish.success, finish.code, finish.detail, finish.resumable);
     return;
   }
+  stop_demo_for_fault(); // Faults latched by callbacks (pick, release) since the last tick.
   if (demo_cancel_requested_ && !demo_stage_active_) {
-    finish_demo(false, "CANCELLED", "Cancelled between stages; grippers unchanged");
+    finish_demo(false, "CANCELLED", demo_faulted_ ? "Stopped between stages; grippers unchanged" :
+        "Cancelled between stages; grippers unchanged");
     return;
   }
   if (side_failure_ && !demo_cancel_requested_ && !demo_stage_active_) {
@@ -994,7 +1027,7 @@ void TaskManager::tick_demo() {
     } else if (demo_stage_ == "PICK_DYNAMIXEL" && (!pick_ || !pick_->early) && pick_in_flight()) {
       // A cancelled prepared request is still ending; the backend takes one request at a time.
       if (elapsed(demo_stage_entered_) > 10.0) {
-        demo_faulted_ = true;
+        latch_fault("STOP_UNCONFIRMED", "Cancelled prepared pick request did not end");
         finish_demo_now(false, "STOP_UNCONFIRMED", "Cancelled prepared pick request did not end",
             false);
         return;
@@ -1017,7 +1050,7 @@ void TaskManager::tick_demo() {
         demo_cancel_requested_ = true;
         cancel_demo_motion();
         if (elapsed(pick_->stage_started_at) > demo_pick_timeout_ + 10.0) {
-          demo_faulted_ = true;
+          latch_fault("STOP_UNCONFIRMED", "Pick backend timed out without a final stop result");
           finish_demo(false, "STOP_UNCONFIRMED", "Pick backend timed out without a final stop result");
           return;
         }
@@ -1074,6 +1107,7 @@ void TaskManager::tick_demo() {
         retryable = demo_can_retry(demo_stage_, code);
       }
     }
+    if (done) stop_demo_for_fault(); // Latched during this stage tick (side or release watch).
     if (done && side_failure_ && !demo_cancel_requested_) {
       const auto failure = *side_failure_;
       side_failure_.reset();
@@ -1086,8 +1120,9 @@ void TaskManager::tick_demo() {
     }
     if (done) {
       if (demo_cancel_requested_) {
-        if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") demo_faulted_ = true;
-        finish_demo(false, demo_faulted_ ? "STOP_UNCONFIRMED" : "CANCELLED",
+        if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") latch_fault(code, detail);
+        // Other codes become the latched fault's code in finish_demo_now.
+        finish_demo(false, demo_faulted_ && code == demo_fault_code_ ? code : "CANCELLED",
             detail.empty() ? "Stopped; grippers unchanged" : detail);
         return;
       }

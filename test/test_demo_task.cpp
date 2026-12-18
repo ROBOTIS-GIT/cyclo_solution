@@ -557,6 +557,48 @@ protected:
     wait(accepted);
     return accepted.get();
   }
+  struct SeenFeedback {
+    std::string stage, phase, detail;
+    int retries;
+  };
+  std::vector<SeenFeedback> feedback_seen; // Every RunDemo feedback of send_watched() goals.
+  rclcpp_action::ClientGoalHandle<Demo>::SharedPtr send_watched(const std::string & command = "start") {
+    rclcpp_action::Client<Demo>::SendGoalOptions options;
+    options.feedback_callback = [this](auto, const std::shared_ptr<const Demo::Feedback> feedback) {
+      feedback_seen.push_back({feedback->stage, feedback->phase, feedback->detail,
+          static_cast<int>(feedback->retry_count)});
+    };
+    pump();
+    Demo::Goal goal;
+    goal.command = command;
+    goal.cup_id = "cup";
+    auto accepted = client->async_send_goal(goal, options);
+    wait(accepted);
+    return accepted.get();
+  }
+  // Pumps until the manager's detail is this wait; false after 5 s.
+  bool reach_detail(const std::string & detail) {
+    const auto end = std::chrono::steady_clock::now() + 5s;
+    while (TaskManagerTestAccess::detail(*manager) != detail &&
+           std::chrono::steady_clock::now() < end) pump();
+    return TaskManagerTestAccess::detail(*manager) == detail;
+  }
+  // Holds the current wait for span; counts the feedback naming it that arrived meanwhile.
+  // held() must stay true for the whole span (the wait did not end early).
+  int feedback_while(std::chrono::milliseconds span, const std::function<bool()> & held,
+      const std::function<bool(const SeenFeedback &)> & names_wait) {
+    const auto first = feedback_seen.size();
+    const auto end = std::chrono::steady_clock::now() + span;
+    while (std::chrono::steady_clock::now() < end) {
+      pump();
+      if (!held()) {
+        ADD_FAILURE() << "the wait ended early";
+        return -1;
+      }
+    }
+    return static_cast<int>(std::count_if(feedback_seen.begin() + first, feedback_seen.end(),
+        names_wait));
+  }
   // True once the stalled current pick has its goal response.
   bool stalled_pick() {
     for (int i = 0; i < 500; ++i) {
@@ -3734,48 +3776,34 @@ TEST_F(DemoPickTimeoutTest, TimeoutCancelsTheStalledPickAndEndsWithoutResume) {
   EXPECT_TRUE(manager->can_shutdown());
 }
 
-// demo.retry_delay = 0.6 s: long enough for a feedback message during the retry wait.
+// demo.retry_delay = 0.8 s: the retry wait spans several 0.2 s feedback periods.
 class DemoFeedbackTest : public DemoBaselineTest {
 protected:
   void SetUp() override {
-    retry_delay = .6;
+    retry_delay = .8;
     DemoTest::SetUp();
   }
 };
 
 TEST_F(DemoFeedbackTest, FeedbackNamesTheStageRoundRetryAndRecoveryWait) {
   approach->failures = 1;
-  struct Seen {
-    std::string stage, phase, detail;
-    int retries;
-  };
-  std::vector<Seen> seen;
-  rclcpp_action::Client<Demo>::SendGoalOptions options;
-  options.feedback_callback = [&seen](auto, const std::shared_ptr<const Demo::Feedback> feedback) {
-    seen.push_back({feedback->stage, feedback->phase, feedback->detail,
-        static_cast<int>(feedback->retry_count)});
-  };
-  pump();
-  Demo::Goal request;
-  request.command = "start";
-  request.cup_id = "cup";
-  auto accepted = client->async_send_goal(request, options); wait(accepted);
-  auto goal = accepted.get(); ASSERT_TRUE(goal);
-  auto result = client->async_get_result(goal); wait(result);
+  auto goal = send_watched(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal);
+  ASSERT_TRUE(reach_detail("Retry 1: test failure"));
+  // Feedback keeps coming while the retry wait lasts; APPROACH_CUP has not run again.
+  const int during = feedback_while(500ms, [this] { return approach->runs == 1; },
+      [](const SeenFeedback & item) {
+        return item.stage == "APPROACH_CUP" && item.phase == "RECOVERY_WAIT" && item.retries == 1 &&
+               item.detail == "Round 1: Retry 1: test failure";
+      });
+  EXPECT_GE(during, 2);
+  wait(result);
   ASSERT_TRUE(result.get().result->success);
-  ASSERT_FALSE(seen.empty());
-  const auto retry_wait = std::find_if(seen.begin(), seen.end(), [](const Seen & item) {
-    return item.phase == "RECOVERY_WAIT";
-  });
-  ASSERT_NE(retry_wait, seen.end());
-  EXPECT_EQ(retry_wait->stage, "APPROACH_CUP");
-  EXPECT_EQ(retry_wait->retries, 1);
-  EXPECT_EQ(retry_wait->detail.rfind("Round 1: Retry 1: ", 0), 0u) << retry_wait->detail;
   const std::vector<std::string> order = {"INITIALIZE_ROBOT", "PICK_DYNAMIXEL", "HANDOVER",
       "APPROACH_CUP", "REFINE_CUP", "PICK_DYNAMIXEL", "PICK_CUP", "HANDOVER_CUP", "POUR_CUP",
       "HANDOVER_CUP_BACK", "PLACE_CUP", "RETURN_INITIAL"};
   size_t next = 0;
-  for (const auto & item : seen) {
+  for (const auto & item : feedback_seen) {
     const bool cell = item.stage == "PICK_DYNAMIXEL" || item.stage == "HANDOVER" ||
                       item.stage == "APPROACH_CUP" || item.stage == "REFINE_CUP";
     EXPECT_EQ(item.detail.rfind("Round ", 0) == 0, cell) << item.stage << ": " << item.detail;
@@ -3786,6 +3814,253 @@ TEST_F(DemoFeedbackTest, FeedbackNamesTheStageRoundRetryAndRecoveryWait) {
     while (next < order.size() && order[next] != item.stage) ++next;
     EXPECT_LT(next, order.size()) << "out of order: " << item.stage;
   }
+}
+} // namespace
+} // namespace demo_1f
+
+// Phase 0.5: feedback during waits, and the fault latch stopping every new motion.
+namespace demo_1f {
+namespace {
+long initial_runs(const Executor & executor) {
+  return std::count(executor.executed.begin(), executor.executed.end(), "initial_test");
+}
+
+TEST_F(DemoBaselineTest, FeedbackContinuesWhileThePickWaitsForTheRightReturn) {
+  cells = 2;
+  side.stall = true; // Round 1's right return never arrives until released below.
+  auto goal = send_watched(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal);
+  ASSERT_TRUE(reach_detail("Waiting for the right arm return before PICK_DYNAMIXEL"));
+  const int during = feedback_while(700ms, [this] { return picks == 1; },
+      [](const SeenFeedback & item) {
+        return item.stage == "PICK_DYNAMIXEL" &&
+               item.detail == "Round 2: Waiting for the right arm return before PICK_DYNAMIXEL";
+      });
+  EXPECT_GE(during, 2);
+  side.stall = false;
+  wait(result);
+  EXPECT_TRUE(result.get().result->success);
+  EXPECT_EQ(picks, 3);
+}
+
+TEST_F(DemoDeferredReleaseTest, FeedbackContinuesWhileThePickWaitsForTheReleaseResponse) {
+  cells = 2;
+  refine->may_finish = [this] { return refine->runs > 1 || early_picks >= 1; };
+  auto goal = send_watched(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal);
+  ASSERT_TRUE(reach_detail("Waiting for previous pick release processing confirmation"));
+  ASSERT_TRUE(delayed_release_header && delayed_release_response);
+  const int during = feedback_while(700ms, [this] { return picks == 2; },
+      [](const SeenFeedback & item) {
+        return item.stage == "PICK_DYNAMIXEL" &&
+               item.detail == "Round 3: Waiting for previous pick release processing confirmation";
+      });
+  EXPECT_GE(during, 2);
+  EXPECT_FALSE(manager->demo_faulted()); // Still inside the 5 s release limit.
+  release_service->send_response(*delayed_release_header, *delayed_release_response);
+  wait(result);
+  EXPECT_TRUE(result.get().result->success) << result.get().result->message;
+  EXPECT_EQ(picks, 3);
+}
+
+TEST_F(DemoBaselineTest, ReturnInitialWaitsForATurningHeadAndReportsIt) {
+  place->may_finish = [this] {
+    head_velocity = .1; // The head is still turning when RETURN_INITIAL is due.
+    return true;
+  };
+  auto goal = send_watched(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal);
+  ASSERT_TRUE(reach_detail("Waiting for the head to stop before RETURN_INITIAL"));
+  const int cancels = head.cancels;
+  const int during = feedback_while(500ms, [this] { return initial_runs(executor) == 1; },
+      [](const SeenFeedback & item) {
+        return item.stage == "RETURN_INITIAL" &&
+               item.detail == "Waiting for the head to stop before RETURN_INITIAL";
+      });
+  EXPECT_GE(during, 2);
+  EXPECT_GE(cancels, 2); // INITIALIZE_ROBOT's cancel and the one that stops the turning head.
+  place->may_finish = nullptr;
+  head_velocity = 0;
+  wait(result);
+  EXPECT_TRUE(result.get().result->success);
+  EXPECT_EQ(initial_runs(executor), 2);
+}
+
+// A fault with a live prepared pick: the demo waits for that pick's stop, and an operator
+// cancel meanwhile ends it as cancelled without losing the fault.
+TEST_F(DemoPrepareTest, FaultWithAPreparedPickWaitsForItsStopAndACancelKeepsTheFault) {
+  cells = 2;
+  manual_cancel = true;
+  refine->failures = 1;
+  refine->failure = "SCENE_UNCONFIRMED";
+  auto goal = send(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal);
+  for (int i = 0; i < 1000 && !(held_pick && held_pick->is_canceling()); ++i) pump();
+  ASSERT_TRUE(held_pick && held_pick->is_canceling());
+  const auto request = TaskManagerTestAccess::current(*manager);
+  ASSERT_TRUE(request && request->handle);
+  EXPECT_TRUE(manager->demo_faulted());
+  for (int i = 0; i < 50; ++i) pump();
+  EXPECT_NE(result.wait_for(0s), std::future_status::ready); // Waits for the pick's final result.
+  auto cancel = client->async_cancel_goal(goal); wait(cancel);
+  finish_held_cancel();
+  wait(result);
+  EXPECT_EQ(result.get().code, rclcpp_action::ResultCode::CANCELED);
+  EXPECT_EQ(result.get().result->error_code, "SCENE_UNCONFIRMED");
+  EXPECT_FALSE(result.get().result->can_resume);
+  ASSERT_TRUE(request->result);
+  EXPECT_TRUE(request->result->stop_confirmed);
+  EXPECT_EQ(cancelled_pick_ids.size(), 1u);
+  EXPECT_EQ(picks, 2);
+  EXPECT_EQ(pick_cup->runs, 0);
+  EXPECT_EQ(handovers(executor), 1);
+  EXPECT_TRUE(manager->demo_faulted());
+  EXPECT_FALSE(send("start"));
+  EXPECT_FALSE(send("resume"));
+  EXPECT_TRUE(manager->can_shutdown());
+}
+
+// Prepared pick with a deferred release response and demo.cells_per_basket = 2: round 2's
+// release is processed but never answered while its last REFINE_CUP runs.
+class DemoLongReleaseFaultTest : public DemoDeferredReleaseTest {
+protected:
+  void SetUp() override {
+    cells_per_basket = 2;
+    DemoDeferredReleaseTest::SetUp();
+  }
+  // Round 2's REFINE_CUP is running and the release timeout has latched the fault.
+  TaskManagerTestAccess::Request reach_release_fault() {
+    const auto ready = std::chrono::steady_clock::now() + 4s;
+    while ((!delayed_release_response || refine->runs < 2) && std::chrono::steady_clock::now() < ready) {
+      pump();
+      if (delayed_release_response && on_release) on_release();
+    }
+    EXPECT_EQ(refine->runs, 2);
+    EXPECT_TRUE(delayed_release_response && delayed_release_response->success);
+    auto request = TaskManagerTestAccess::current(*manager);
+    EXPECT_TRUE(request && request->result && request->result->stop_confirmed);
+    const auto fault = std::chrono::steady_clock::now() + 6s;
+    while (!manager->demo_faulted() && std::chrono::steady_clock::now() < fault) pump();
+    EXPECT_TRUE(manager->demo_faulted());
+    EXPECT_TRUE(request && request->release_timed_out);
+    return request;
+  }
+  std::function<void()> on_release; // Runs once the release was processed (round 2's pick).
+  bool finish_refine = false;
+};
+
+TEST_F(DemoLongReleaseFaultTest, ReleaseTimeoutDuringTheLastRefineStartsNothingAndNeverSucceeds) {
+  cells = 2;
+  side.left_supported = true;
+  refine->may_finish = [this] { return refine->runs == 1 ? early_picks == 1 : finish_refine; };
+  auto goal = send(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal);
+  const auto request = reach_release_fault();
+  ASSERT_TRUE(request);
+  const auto left_starts = side.left_starts, side_starts = side.starts;
+  const auto executed = executor.executed;
+  const auto head_commands = head.commands;
+  const int pick_count = picks;
+  finish_refine = true; // Even a REFINE_CUP success reported now must not continue the demo.
+  wait(result);
+  EXPECT_FALSE(result.get().result->success);
+  EXPECT_EQ(result.get().result->error_code, "PICK_RELEASE_FAILED");
+  EXPECT_NE(result.get().result->message.find("Pick release unanswered for 5 s"), std::string::npos)
+      << result.get().result->message;
+  EXPECT_FALSE(result.get().result->can_resume);
+  EXPECT_EQ(result.get().result->last_completed_stage, "APPROACH_CUP");
+  EXPECT_EQ(side.left_starts, left_starts);
+  EXPECT_EQ(side.starts, side_starts);
+  EXPECT_EQ(pick_cup->runs, 0);
+  EXPECT_EQ(handover_cup->runs, 0);
+  EXPECT_EQ(picks, pick_count);
+  EXPECT_EQ(executor.executed, executed);
+  EXPECT_EQ(head.commands, head_commands);
+  EXPECT_FALSE(refine->running());
+  EXPECT_EQ(refine->result().state, "CANCELLED"); // The running stage got its stop request.
+  // The late response settles the request but keeps the fault and its cause.
+  release_service->send_response(*delayed_release_header, *delayed_release_response);
+  for (int i = 0; i < 500 && !request->release_response_received; ++i) pump();
+  ASSERT_TRUE(request->release_response_received);
+  EXPECT_TRUE(request->release_timed_out);
+  EXPECT_EQ(request->release_error, "Pick release unanswered for 5 s");
+  EXPECT_TRUE(manager->demo_faulted());
+  for (const std::string command : {"start", "resume", "initial", "pick", "loop"}) {
+    EXPECT_FALSE(send(command)) << command;
+  }
+  EXPECT_EQ(side.left_starts, left_starts);
+  EXPECT_TRUE(manager->can_shutdown());
+  manager->request_shutdown();
+  EXPECT_TRUE(manager->can_shutdown());
+}
+
+TEST_F(DemoLongReleaseFaultTest, ReleaseTimeoutCancelsTheRunningRightReturnAndStartsNoOther) {
+  cells = 2;
+  refine->may_finish = [this] { return refine->runs == 1 ? early_picks == 1 : finish_refine; };
+  on_release = [this] { side.stall = side.cancel_stalls = true; }; // Round 2's right return.
+  auto goal = send(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal);
+  ASSERT_TRUE(reach_release_fault());
+  wait(result);
+  EXPECT_FALSE(result.get().result->success);
+  EXPECT_EQ(result.get().result->error_code, "PICK_RELEASE_FAILED");
+  EXPECT_FALSE(result.get().result->can_resume);
+  EXPECT_GE(side.cancels, 1);
+  EXPECT_EQ(side.state.state, ExecutionState::Cancelling);
+  EXPECT_EQ(pick_cup->runs, 0);
+  for (int i = 0; i < 50; ++i) pump();
+  EXPECT_EQ(side.state.state, ExecutionState::Cancelling); // Still stopping: no new start meanwhile.
+  EXPECT_EQ(side.starts, 2);
+  EXPECT_FALSE(send("start"));
+  // Existing rule: a faulted manager may shut down without waiting (exit code 2, inspection).
+  EXPECT_TRUE(manager->can_shutdown());
+  side.state.state = ExecutionState::Cancelled; // The right arm stop is confirmed.
+  pump();
+  EXPECT_TRUE(manager->demo_faulted());
+  EXPECT_FALSE(send("resume"));
+  EXPECT_EQ(side.starts, 2);
+}
+
+// demo.pick_timeout = 0.3 s.
+class DemoLongPickTimeoutTest : public DemoBaselineTest {
+protected:
+  void SetUp() override {
+    pick_timeout = .3;
+    DemoTest::SetUp();
+  }
+};
+
+TEST_F(DemoLongPickTimeoutTest, NoFinalResultAfterTheTimeoutLatchesAFaultThatALateStopKeeps) {
+  stall_pick = manual_cancel = true; // The backend never ends the cancelled pick by itself.
+  auto goal = send("pick"); ASSERT_TRUE(goal);
+  ASSERT_TRUE(stalled_pick());
+  const auto request = TaskManagerTestAccess::current(*manager);
+  auto result = client->async_get_result(goal);
+  // demo.pick_timeout plus the fixed 10 s wait for the backend's final result.
+  const auto end = std::chrono::steady_clock::now() + 15s;
+  while (result.wait_for(0s) != std::future_status::ready && std::chrono::steady_clock::now() < end) {
+    pump();
+  }
+  ASSERT_EQ(result.wait_for(0s), std::future_status::ready);
+  EXPECT_EQ(result.get().result->error_code, "STOP_UNCONFIRMED");
+  EXPECT_FALSE(result.get().result->can_resume);
+  EXPECT_EQ(cancelled_pick_ids.size(), 1u);
+  EXPECT_TRUE(manager->demo_faulted());
+  EXPECT_FALSE(send("pick"));
+  EXPECT_FALSE(request->result);
+  auto stopped = std::make_shared<Pick::Result>();
+  stopped->stop_confirmed = true;
+  stopped->error_code = "CANCELLED";
+  pending_pick->canceled(stopped);
+  pending_pick.reset();
+  for (int i = 0; i < 500 && !request->result; ++i) pump();
+  ASSERT_TRUE(request->result);
+  EXPECT_TRUE(request->result->stop_confirmed);
+  EXPECT_TRUE(manager->demo_faulted());
+  for (const std::string command : {"start", "resume", "initial", "pick"}) {
+    EXPECT_FALSE(send(command)) << command;
+  }
+  EXPECT_TRUE(manager->can_shutdown());
 }
 } // namespace
 } // namespace demo_1f
