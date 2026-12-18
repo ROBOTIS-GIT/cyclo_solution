@@ -6,8 +6,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <limits>
 #include <locale>
@@ -15,7 +13,6 @@
 #include <sstream>
 #include <stdexcept>
 #include <utility>
-#include <unistd.h>
 
 namespace demo_1f {
 namespace {
@@ -478,34 +475,6 @@ std::map<std::string, std::string> settings_snapshot(
     settings.emplace(name, value.str());
   }
   return settings;
-}
-
-void write_parameter_file(const std::string & path, const std::string & node_name,
-    const PourFixedTrajectory & trajectory) {
-  const auto parameters = trajectory.to_parameters();
-  std::string temporary = path + ".tmp.XXXXXX";
-  const int fd = mkstemp(temporary.data());
-  if (fd < 0) throw std::runtime_error("Cannot open a temporary file for " + path);
-  close(fd);
-  try {
-    std::ofstream out;
-    out.exceptions(std::ios::failbit | std::ios::badbit);
-    out.imbue(std::locale::classic());
-    out.open(temporary);
-    write_yaml_string(out, node_name);
-    out << ":\n  ros__parameters:\n";
-    for (const auto & parameter : parameters) {
-      out << "    " << parameter.get_name() << ": ";
-      write_yaml_value(out, parameter, true);
-      out << '\n';
-    }
-    out.close();
-    std::filesystem::rename(temporary, path);
-  } catch (...) {
-    std::error_code ignored;
-    std::filesystem::remove(temporary, ignored);
-    throw;
-  }
 }
 
 JointTrajectory assemble_pour_fixed_path(const JointTrajectory & front, const JointTrajectory & back,

@@ -3,7 +3,6 @@
 #include "pour_mcap_writer.hpp"
 #include <gtest/gtest.h>
 #include <rosbag2_cpp/reader.hpp>
-#include <rclcpp/parameter_map.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -142,26 +141,6 @@ TEST(PourFixedTrajectory, ReturnViaRejectsInvalidInputs) {
   EXPECT_THROW(return_via_pose(invalid, pose, .5, 0, .5), std::invalid_argument);
   invalid.orientation.w = nan;
   EXPECT_THROW(return_via_pose(invalid, pose, .5, 0, .5), std::invalid_argument);
-}
-
-TEST(PourFixedTrajectory, ReadsGeneratedYamlWithRosParameterParser) {
-  struct TemporaryDirectory {
-    char path[64] = "/tmp/demo_1f_pour_fixed_XXXXXX";
-    bool created{mkdtemp(path) != nullptr};
-    ~TemporaryDirectory() {
-      std::error_code error;
-      if (created) std::filesystem::remove_all(path, error);
-    }
-  } directory;
-  ASSERT_TRUE(directory.created);
-  const auto path = (std::filesystem::path(directory.path) / "pour_fixed.yaml").string();
-  const auto fixed = example();
-  write_parameter_file(path, "handover_demo", fixed);
-  const auto parameters = rclcpp::parameter_map_from_yaml_file(path);
-  std::string reason;
-  const auto copy = PourFixedTrajectory::from_parameters(parameters.at("/handover_demo"), reason);
-  ASSERT_TRUE(copy) << reason;
-  expect_same(fixed, *copy);
 }
 
 TEST(PourFixedTrajectory, WritesBaseMcapAndPreservesItOnInvalidInput) {

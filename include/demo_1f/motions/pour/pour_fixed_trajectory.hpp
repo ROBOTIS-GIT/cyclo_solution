@@ -48,9 +48,6 @@ std::string settings_mismatch(const std::map<std::string, std::string> & stored,
 std::map<std::string, std::string> settings_snapshot(
     const std::vector<rclcpp::Parameter> & parameters);
 
-void write_parameter_file(const std::string & path, const std::string & node_name,
-    const PourFixedTrajectory & trajectory);
-
 trajectory_msgs::msg::JointTrajectory assemble_pour_fixed_path(
     const trajectory_msgs::msg::JointTrajectory & front,
     const trajectory_msgs::msg::JointTrajectory & back,
