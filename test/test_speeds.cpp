@@ -10,7 +10,7 @@
 
 namespace demo_1f {
 namespace {
-// Effective scales from the old motion YAMLs and C++ defaults, recorded before migration.
+// Baseline effective scales.
 const std::map<std::string, MotionScale> sequence_baseline = {
     {"left_to_right.face_each_other", {0.4, 0.4}},
     {"left_to_right.open_approach", {0.4, 0.4}},
@@ -34,7 +34,7 @@ const std::map<std::string, MotionScale> sequence_baseline = {
     {"cup_back_right_return.giver_home", {0.35, 0.35}},
     {"left_return.left_home_via", {0.35, 0.35}},
     {"left_return.left_home", {0.35, 0.35}},
-    {"left_recover_via.left_home_via", {0.35, 0.35}}, // Cup recovery (2026-12-08).
+    {"left_recover_via.left_home_via", {0.35, 0.35}}, // Cup recovery.
     {"place_left_return.left_lift_via", {0.35, 0.35}},
     {"place_left_return.left_home", {0.35, 0.35}},
     {"cup_left_to_right.cup_ready", {0.56, 0.56}},
@@ -127,7 +127,7 @@ TEST(DemoSpeeds, HalfOverrideHalvesEveryPreviousScale) {
 }
 
 TEST(DemoSpeeds, DeployedOverridePassesEveryMenuCap) {
-  check_demo_scales(1.8); // Menu validate() caps = pre-override caps x1.8 (2026-12-01).
+  check_demo_scales(1.8); // Menu validate() caps = pre-override caps x1.8.
 }
 
 TEST(DemoSpeeds, CapsTheProductAndInheritsAnOmittedSequenceAxis) {

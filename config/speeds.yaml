@@ -1,7 +1,7 @@
 handover_demo:
   ros__parameters:
     speeds:
-      override: 1.8 # All demo menus; multiply each scale, then cap at 1.0 (2026-12-01: 1.0 -> 1.4 -> 1.8, menu caps = pre-override caps x1.8). Entries are <= 1.0; unused names fail startup.
+      override: 1.8 # All demo menus; multiply each scale, then cap at 1.0
       default: {velocity: 0.15, acceleration: 0.15} # All demo menus; includes menu 1 open_left/open_right.
       sequences: # motion_sequences/<sequence>/<step>; omitted scales inherit default.
         initial_pose:
@@ -32,14 +32,14 @@ handover_demo:
           giver_home_via: {velocity: 0.49, acceleration: 0.49}
           giver_home: {velocity: 0.49, acceleration: 0.49}
         handover_left_retreat:
-          left_retreat: {velocity: 0.28, acceleration: 0.28} # 3/d/l; 0.56 x override 1.8 ran at full acceleration and shook the base (2026-12-03)
+          left_retreat: {velocity: 0.28, acceleration: 0.28} # 3/d/l; 0.56 x override 1.8 ran at full acceleration and shook the base
         left_return:
           left_home_via: {velocity: 0.35, acceleration: 0.35} # 5/d/l left_home_via.
           left_home: {velocity: 0.35, acceleration: 0.35} # 5/d/l left_home.
         left_recover_via:
           left_home_via: {velocity: 0.35, acceleration: 0.35} # d/l cup recovery: via before APPROACH_CUP.
         cup_left_to_right:
-          cup_ready: {velocity: 0.56, acceleration: 0.56} # 7/d/l cup_ready. 2026-11-24: speed 0.3 -> 0.4 as right ready moved from 200 mm to 80 mm behind insert.
+          cup_ready: {velocity: 0.56, acceleration: 0.56} # 7/d/l cup_ready.
         cup_left_to_right_continuous:
           cup_insert_joint: {velocity: 0.28, acceleration: 0.28} # 7/d/l cup_insert_joint.
         cup_left_to_right_grasp:
@@ -47,15 +47,15 @@ handover_demo:
           receiver_close: {velocity: 1.0, acceleration: 1.0} # 7/d/l receiver_close.
         cup_left_to_right_release:
           giver_release: {velocity: 1.0, acceleration: 1.0} # 7/d/l giver_release.
-          cup_retreat: {velocity: 0.21, acceleration: 0.14} # 7/d/l cup_retreat. 2026-11-26: x1.4 (was 0.15/0.1; 2026-11-24 0.06/0.015, 4.2 s)
+          cup_retreat: {velocity: 0.21, acceleration: 0.14} # 7/d/l cup_retreat.
         cup_right_to_left:
           receiver_open: {velocity: 1.0, acceleration: 1.0} # 9/d/l receiver_open.
         cup_right_to_left_grasp:
-          cup_insert: {velocity: 0.14, acceleration: 0.07} # 9/d/l cup_insert. 2026-11-26: x1.4 (was 0.1/0.05); into the held cup, kept gentler
+          cup_insert: {velocity: 0.14, acceleration: 0.07} # 9/d/l cup_insert. into the held cup, kept gentler
           receiver_close: {velocity: 1.0, acceleration: 1.0} # 9/d/l receiver_close.
         cup_right_to_left_release:
           giver_release: {velocity: 1.0, acceleration: 1.0} # 9/d/l giver_release.
-          cup_retreat: {velocity: 0.21, acceleration: 0.14} # 9/d/l cup_retreat. 2026-11-26: x1.4 (was 0.15/0.1; 2026-11-24 0.08/0.02, 4.7 s)
+          cup_retreat: {velocity: 0.21, acceleration: 0.14} # 9/d/l cup_retreat.
           giver_via: {velocity: 0.42, acceleration: 0.42} # 9/d/l giver_via.
           giver_home: {velocity: 0.42, acceleration: 0.42} # 9/d/l giver_home.
         cup_right_return:
@@ -73,11 +73,11 @@ handover_demo:
         refine_correction: {velocity: 0.2, acceleration: 0.12} # 5/d/l wrist correction.
         gripper: {velocity: 1.0, acceleration: 1.0} # 5/6/0/d/l release, pre-open and close.
         view_line: {velocity: 0.2, acceleration: 0.1} # 4/d/l cup view -> release LIN (approach.cup_view on).
-        view_travel: {velocity: 0.35, acceleration: 0.25} # 4/d/l PTP to the cup view holding the cell (travel 0.4/0.4 shook one out, 2026-12-10).
+        view_travel: {velocity: 0.35, acceleration: 0.25} # 4/d/l PTP to the cup view holding the cell (travel 0.4/0.4 shook one out).
       cup_pick:
-        ptp: {velocity: 0.35, acceleration: 0.7} # 6/d/l pregrasp and clear PTP (2026-11-26: 0.2 -> 0.28 -> 0.35; acceleration 0.4 -> 0.56 -> 0.7).
-        insert: {velocity: 0.14, acceleration: 0.07} # 6/d/l insert, clear descent and LIN lift fallback (was 0.1/0.05; acceleration originally velocity / 4).
-        lift: {velocity: 0.42, acceleration: 0.56} # 6/d/l joint-line lift (was 0.3/0.4; 0.1/0.05 took 4.3 s for 4 cm, 2026-11-26).
+        ptp: {velocity: 0.35, acceleration: 0.7} # 6/d/l pregrasp and clear PTP
+        insert: {velocity: 0.14, acceleration: 0.07} # 6/d/l insert, clear descent and LIN lift fallback
+        lift: {velocity: 0.42, acceleration: 0.56} # 6/d/l joint-line lift.
       pour:
         above: {velocity: 0.4, acceleration: 0.4} # 8/d/l pour_above PTP
         return: {velocity: 0.4, acceleration: 0.4} # 8/d/l pour_return joint PTP
@@ -86,4 +86,4 @@ handover_demo:
         tilt_lift_lin: {velocity: 0.5, acceleration: 0.25} # 8/d/l sweep pour_lift and pour_lift_mid LIN fallback
       place:
         carry: {velocity: 0.3, acceleration: 0.3} # 0/d/l PLACE_CARRY.
-        lower_retreat: {velocity: 0.14, acceleration: 0.035} # 0/d/l PLACE_LOWER and PLACE_RETREAT LIN; acceleration was one quarter of the insert velocity.
+        lower_retreat: {velocity: 0.14, acceleration: 0.035} # 0/d/l PLACE_LOWER and PLACE_RETREAT LIN

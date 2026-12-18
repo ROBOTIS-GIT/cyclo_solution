@@ -10,7 +10,7 @@ namespace demo_1f {
 namespace {
 constexpr double initial_pose_wait = 1.0; // s for the arrived arm to read still.
 constexpr double saved_cup_match = .005;  // m: one fresh frame this close to the saved cup is enough.
-constexpr double held_min = .28, held_max = .40; // rad: left fingers on the cup (12-02 l).
+constexpr double held_min = .28, held_max = .40; // rad: left fingers on the cup
 constexpr int max_regrasps = 3;                    // Then CUP_GRASP_EMPTY for the operator.
 } // namespace
 
@@ -731,7 +731,7 @@ void PickCupMotion::tick() {
         no_blend("failed before motion: " + r.detail);
         return;
       }
-      // Joint-line lift rejected before motion: the old Pilz LIN.
+      // Joint-line lift rejected before motion: Pilz LIN.
       if (phase_ == "PICK_LIFT" && lift_line_ && r.state == ExecutionState::Failed &&
           arm_unmoved()) {
         lift_by_line("; joint-line lift failed first: " + r.detail);

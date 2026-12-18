@@ -210,7 +210,7 @@ bool CupPourMotion::build_sweep(const std::string & arm, const geometry_msgs::ms
   high_tilt.endpoints_only = true;
   const auto lower = lin("pour_lower", arm, frame, plan->tilted, pour_.sweep_speed,
       pour_.sweep_acceleration);
-  // Safe: one LIN from the upright cup down to the start (slow, robot-tested 2026-11-30).
+  // Fallback: one LIN from the upright cup down to the start (slow).
   const auto lin_tilt = lin("pour_tilt", arm, frame, plan->tilted, turn, turn_acc);
   Step hold;
   hold.name = "pour_hold";

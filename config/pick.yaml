@@ -2,8 +2,7 @@ handover_demo:
   ros__parameters:
     pick:
       # Above inferred cup bottom; assumes upright 13.4 cm cup (design grasp Z 75 mm).
-      # 2026-11-27: 0.079 -> 0.075 (old LIN height) so the menu 7 hands clear; the continuous
-      # insert dip can now reach ~0.069 (0.065 hit the table).
+      # 0.075 so the menu 7 hands clear; the continuous insert dip reaches ~0.069 (0.065 hit the table).
       grasp_height: 0.075
       stand_off: 0.12
       tcp_forward_offset: -0.03 # Initial URDF-based pad center behind TCP; tune on hardware.
@@ -13,9 +12,9 @@ handover_demo:
       approach_pitch_deg: 15.0 # Fingers tilted down
       close_target: 0.8 # Fingers stop on the cup before this; grasp is not sensor-verified.
       close_duration: 1.0
-      lift_height: 0.04 # Demo blend: straight lift, then on into the cup handover; 2 cm exited slowly (2026-11-30).
+      lift_height: 0.04 # Demo blend: straight lift, then on into the cup handover; 2 cm exited slowly
       place_clearance: 0.005 # /place_cup releases this far above the recorded grasp height.
-      stop_at_pregrasp: false # true: old behavior, stop before contact.
+      stop_at_pregrasp: false # true: stop before contact.
       # From the initial pose only: initial -> pregrasp -> insert as one joint path, no stop.
       # Rejected before motion (TCP checks, collision) -> the separate PTP -> LIN steps.
       continuous_insert: true

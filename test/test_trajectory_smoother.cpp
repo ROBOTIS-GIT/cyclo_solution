@@ -484,7 +484,7 @@ TEST_F(SmootherTest, RejectsBoundsAndDiscontinuousPlanningStarts) {
 }
 
 TEST_F(SmootherTest, JoinsSubMilliradianPlanningGapsAtThePreviousEnd) {
-  // Pilz LIN re-solves its start by IK: ~73 urad gaps were seen on the robot (2026-12-01).
+  // Pilz LIN re-solves its start by IK: ~73 urad gaps were seen on the robot.
   auto path = smooth_segments({segment({{0, 0}, {0.4, 0.2}}), segment({{0.4 + 7e-5, 0.2}, {0.8, 0.3}})},
       {first, second}, config, model);
   const auto & points = path.trajectory.joint_trajectory.points;
@@ -499,7 +499,7 @@ TEST_F(SmootherTest, JoinsSubMilliradianPlanningGapsAtThePreviousEnd) {
 }
 
 TEST_F(SmootherTest, HoldsMeasuredValuesJustPastABoundAtTheBound) {
-  // A fully open gripper read one encoder tick below its lower bound (2026-12-01).
+  // A fully open gripper read one encoder tick below its lower bound.
   const double tick = 2 * M_PI / 4096;
   auto path = smooth_segments({segment({{-2 - tick, 0}, {-2 - tick, 0.2}}), segment({{-2 - tick, 0.2}, {-1.6, 0.3}})},
       {first, second}, config, model);
@@ -513,7 +513,7 @@ TEST_F(SmootherTest, HoldsMeasuredValuesJustPastABoundAtTheBound) {
 
 TEST_F(SmootherTest, HoldsARestingJointOutsideThePathJustPastABoundAtTheBound) {
   // The resting right arm read arm_r_joint2 1.2e-5 rad past its 0.0 bound and stalled a left
-  // open-gripper path (2026-12-10).
+  // open-gripper path.
   first.type = "gripper";
   moveit_msgs::msg::RobotTrajectory open;
   open.joint_trajectory.joint_names = {"j1"};

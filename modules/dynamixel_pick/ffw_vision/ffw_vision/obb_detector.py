@@ -81,7 +81,7 @@ def detect_obb(color_bgr, depth, k, d, boxes, params, rays=None, debug=None, sce
     """Objects from oriented top-face boxes + aligned depth. Returns (objects, plane or None).
 
     boxes: [(4x2 corners in source pixels, score)]. Same output as seg_detector.detect_seg.
-    debug: list that gets one dict per returned object (tools/angle_debug.py, hybrid_detector).
+    debug: list that gets one dict per returned object (hybrid_detector).
     scene: support_scene of this image when the caller has it already.
     """
     scene = scene or support_scene(color_bgr, depth, k, d, params, rays)

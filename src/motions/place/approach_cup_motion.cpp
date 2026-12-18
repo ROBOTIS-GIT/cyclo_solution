@@ -176,7 +176,6 @@ void ApproachCupMotion::poll_cup_view() {
   std::string reason;
   // One wrist_cup_init VALID_VIEW frame taken after the view pose was reached. It already
   // averages 3 stable fits; a second 3-sample track here needed 5 good frames in a row
-  // (2026-12-09: 2 of 4 views found nothing within 3 s).
   if (observer_.poll_frame(cup_id_, seen, reason, phase_started_, &error)) {
     use_cup_view(seen, error);
     return;
@@ -261,8 +260,7 @@ bool ApproachCupMotion::begin_view_line() {
 bool ApproachCupMotion::begin_approach() {
   if (view_ == CupView::Move) return begin_cup_view();
   if (view_ == CupView::Line) return begin_view_line(); // after the viewed cup's scene update
-  // The saved head cup target and obstacle were captured together in FIND_CUP.
-  // Later head-camera noise or occlusion must not change this approach.
+  // The cup target and obstacle were captured together in FIND_CUP; later frames do not change them.
   phase("MOVE_TO_OBSERVE");
   // Independent return: TaskManager already started the other arm; this moves one arm only.
   other_steps_ = config_.independent_return ? std::vector<Step>{} : other_arm_steps();
@@ -361,7 +359,7 @@ void ApproachCupMotion::tick() {
         result_.state != "CANCELLING" && arm_unmoved()) {
       fixed_ = false;
       if (cup_after_) {
-        // Cup recovery: the held cell is not in the scene; an OMPL detour pushed the cup (12-08).
+        // Cup recovery: the held cell is not in the scene; an OMPL detour pushed the cup
         RCLCPP_WARN(logger(), "MOVE_TO_OBSERVE: recovery fixed PTP failed before motion (%s: %s); "
             "no OMPL fallback", outcome.code.c_str(), outcome.detail.c_str());
         fail("RECOVERY_APPROACH_FAILED", "Cup recovery approach: fixed PTP from left_home_via "

@@ -105,7 +105,7 @@ class RimStateTest(unittest.TestCase):
         self.assertFalse(rim_found(counts(29, 0, 0)))
 
     def test_occluded_rim_is_unclear(self):
-        # 2026-12-07 robot frames: held cell in front of the rim, nearer dominates.
+        # Robot frames: held cell in front of the rim, nearer dominates.
         for match, farther in ((0, 0), (10, 5), (25, 10), (40, 30)):
             state = rim_state(counts(match, 490, farther))
             self.assertEqual(state, "UNCLEAR", (match, farther))

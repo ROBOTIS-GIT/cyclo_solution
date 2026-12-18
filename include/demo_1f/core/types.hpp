@@ -217,7 +217,6 @@ struct Snapshot {
   std::string direction;
   std::string phase{"IDLE"};
   std::string last_completed_step;
-  // Actual possession is UNKNOWN in the initial scripted, no-perception demo.
   ExecutionResult execution;
   std::string error_code;
   std::string detail;

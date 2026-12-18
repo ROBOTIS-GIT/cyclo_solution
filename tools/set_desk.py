@@ -6,8 +6,6 @@
   python3 tools/set_desk.py 72                    # desk only; then run the printed docker cp commands
   python3 tools/set_desk.py 74.5 --tape on        # desk and basket tape together
   python3 tools/set_desk.py --tape off            # tape only
-
-Usage and the value tables: docs/desk_switch.md.
 """
 import argparse
 import re

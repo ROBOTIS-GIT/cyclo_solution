@@ -4,7 +4,7 @@ import unittest
 from ffw_pick.pick_moveit import basket_boxes, box_gaps, path_gap, wall_gap, wall_order
 import numpy as np
 
-# dynamixel_top_grasp.yaml + robot_calibration.yaml values (2026-11-20, v2 35 mm basket)
+# dynamixel_top_grasp.yaml + robot_calibration.yaml values (v2 35 mm basket)
 TASK = {'basket_length': 0.32, 'basket_width': 0.24, 'basket_height': 0.035,
         'basket_wall': 0.010, 'floor_height': 0.005, 'basket_inner_top': [0.300, 0.220],
         'basket_inner_floor': [0.2523, 0.1723], 'basket_wall_height': 0.035,

@@ -296,7 +296,7 @@ def table_cup_rim(meters, keep, intrinsics, rotation, translation, table_z, cup_
     slice of a farther object (size unreliable) and is dropped, never used as the cup.
     merge_split: cup-sized regions whose points together span at most merge_span cup
     diameters on the table are one cup. Seen from above (the cup view), a depth shadow
-    along the rim splits the top from the outer side wall (2026-12-10 bag: 6.5 + 7.0 cm
+    along the rim splits the top from the outer side wall (seen: 6.5 + 7.0 cm
     pieces, 7.3 cm together). The side wall stays inside the cup's footprint, so one cup
     spans at most about its diameter from any view; two separate cups span more.
     """

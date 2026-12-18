@@ -500,7 +500,7 @@ class GraspPlannerNode(Node):
                       else f' ({order} of {seen} objects, {standing} standing)' if seen > 1
                       else '')
             return f'{result[1]}{others}; {len(grasp.options)} options'
-        # no object has a safe grasp (user 2026-12-09: then the one that dips least over its
+        # no object has a safe grasp (then the one that dips least over its
         # neighbor, min_grip_depth deep, instead of stopping); stable sort keeps the rank order
         for dip, n, targets, which in sorted(pushable, key=lambda e: e[0]):
             try:

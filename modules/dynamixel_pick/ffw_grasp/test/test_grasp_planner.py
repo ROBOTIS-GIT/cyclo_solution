@@ -406,7 +406,7 @@ class TestFingerSpace(unittest.TestCase):
                              math.radians(tilt_deg))
 
     def test_tilted_width_is_square_to_the_axis(self):
-        # 7 mm off the axis (of 7.5), 3 cm up a 40 deg finger: the old level width missed it
+        # 7 mm off the axis (of 7.5), 3 cm up a 40 deg finger
         self.assertEqual(self.count([(0.007, 0.002, 0.030)], 40.0), 1)
         self.assertEqual(self.count([(0.0085, 0.002, 0.030)], 40.0), 0)
 
@@ -684,7 +684,7 @@ class TestBasket(unittest.TestCase):
         self.assertGreater(abs(basket.axis @ scene.direction(90.0)), math.cos(math.radians(1)))
 
     def test_stray_rim_point_does_not_turn_the_box(self):
-        # one blue pixel at rim height far from the basket (real dumps 2026-11-23: 20 deg turn)
+        # one blue pixel at rim height far from the basket (real dumps: 20 deg turn)
         scene, color = basket_scene(0.0, 0.02, 20.0)
         self.assertFalse(color[10, 10].any())
         scene.depth[10, 10] = scene.hit(0.075)[10, 10]
@@ -1112,7 +1112,7 @@ class TestParallelLinkage(unittest.TestCase):
 
 
 class TestNeighbor(unittest.TestCase):
-    """A standing cell between two cells lying against its 28.5 mm sides (12-09 robot scene):
+    """A standing cell between two cells lying against its 28.5 mm sides:
     the closing drop must not take the fingertips under the neighbors' tops."""
 
     def scene(self, neighbor_height=None):
@@ -1130,7 +1130,7 @@ class TestNeighbor(unittest.TestCase):
                 - params.close_drop * math.cos(c.tilt))
 
     def test_free_standing_cell_is_unchanged(self):
-        # its own side faces (the closing sweep counted them, 12-09) are no neighbor
+        # its own side faces (the closing sweep counted them) are no neighbor
         scene, target = self.scene()
         on = scene.plan(target, params=NEIGHBOR)
         off = scene.plan(target, params=replace(NEIGHBOR, neighbor_margin=0.0))
@@ -1145,7 +1145,7 @@ class TestNeighbor(unittest.TestCase):
         scene, target = self.scene(0.0285)
         off = scene.plan(target, params=replace(NEIGHBOR, neighbor_margin=0.0))
         self.assertEqual((off.chosen.name, round(math.degrees(off.chosen.tilt))), ('A', 40))
-        self.assertLess(self.closed_corner(off.chosen), 0.0285)  # the 12-09 wedge
+        self.assertLess(self.closed_corner(off.chosen), 0.0285)
         g = scene.plan(target, params=NEIGHBOR)
         c = g.candidates[0]  # A, toward the neighbors (B is chosen: test_closes_away_...)
         self.assertEqual((c.name, round(math.degrees(c.tilt)), c.reason), ('A', 40, ''))
@@ -1194,7 +1194,7 @@ class TestNeighbor(unittest.TestCase):
         self.assertFalse(any(o.backup for o in g.options))
 
     def test_lone_standing_cell_closes_along_its_seen_bands(self):
-        # robot 12-09: its own far band is always hidden; assumed as high as a lying cell, every
+        # its own far band is always hidden; assumed as high as a lying cell, every
         # standing cell was refused. Assumed 28.5 mm (yaml 33.5 on the 5 mm floor) the hidden
         # side stays usable as a backup and the seen side is chosen at the normal height.
         scene, target = self.scene()
@@ -1241,7 +1241,7 @@ class TestNeighbor(unittest.TestCase):
 
     def test_unknown_side_wins_over_an_occupied_one(self):
         # lying cells seen on both A sides, B's far band hidden behind the target: B is chosen
-        # although A turns the wrist less (before 12-16 both counted as a neighbor: A won)
+        # although A turns the wrist less
         scene, target = self.scene(0.0285)
         g = scene.plan(target, params=self.occluded())
         a, b = g.candidates

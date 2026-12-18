@@ -126,7 +126,7 @@ TEST_F(StartStateBoundsTest, SnapsAtToleranceAndBothOtherBounds) {
 }
 
 TEST_F(StartStateBoundsTest, SnapsARestingMotorJustPastItsBound) {
-  positions(0.3, 1.2e-5); // arm_r_joint2 at the home pose (2026-12-10)
+  positions(0.3, 1.2e-5); // arm_r_joint2 at the home pose
   EXPECT_EQ(adapter.adapt(scene, request).val, moveit_msgs::msg::MoveItErrorCodes::SUCCESS);
   EXPECT_DOUBLE_EQ(requested_state().getVariablePosition("right"), 0.0);
 }

@@ -654,7 +654,7 @@ int run(const rclcpp::Node::SharedPtr & node, const Options & options) {
     return step;
   };
 
-  // Today: both retreat, stop, then the right arm returns.
+  // Reference: both retreat, stop, then the right arm returns.
   std::cout << "\nTODAY (two paths, stop between)\n";
   auto both = left.joints;
   both.insert(both.end(), right.joints.begin(), right.joints.end());

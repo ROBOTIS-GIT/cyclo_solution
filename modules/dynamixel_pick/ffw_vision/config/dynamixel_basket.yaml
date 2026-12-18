@@ -1,5 +1,4 @@
 # Task: DYNAMIXEL in the blue basket, right_wrist at observe_top_h35 with lift -0.05
-# Drafts from task_observe captures (2026-10-26); tune on the robot
 /**:
   ros__parameters:
     camera_id: right_wrist

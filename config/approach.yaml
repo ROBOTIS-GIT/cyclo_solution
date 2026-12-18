@@ -9,7 +9,7 @@ handover_demo:
       scene_radius: 0.0425
       scene_margin: 0.01
       max_position_error: 0.15
-      max_age: 900.0 # Keep the last confirmed head BODY location through temporary occlusion.
+      max_age: 900.0 # Keep the last confirmed cup location through temporary occlusion.
       observation_timeout: 4.0 # Wait for the background tracker only when no usable saved cup exists.
       # Goal-only body-frame hand tilt: forward=-TCP Z; up/camera=+TCP X. Yaw can be restricted to forward/inward.
       tcp_roll_limit_deg: 10.0
@@ -31,7 +31,7 @@ handover_demo:
       # cell, measure the cup again (one wrist_cup_init VALID_VIEW frame, xy only: the saved rim z
       # is kept), then LIN to the release pose above it. No new cup in cup_view_wait, or one beyond
       # cup_view_max_shift: CUP_VIEW_FAILED, and the demo measures again from the initial pose
-      # (cup_moved_recoveries, cup_recover_timeout; that approach skips the view). "off": the old
+      # (cup_moved_recoveries, cup_recover_timeout; that approach skips the view). "off": the
       # approach straight to the saved cup. Quote "on"/"off".
       cup_view: "on"
       cup_view_pitch_deg: 70.0 # Offline check: rim seen whole for a cup moved up to 10 cm

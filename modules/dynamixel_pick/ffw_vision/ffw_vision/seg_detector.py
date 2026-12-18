@@ -182,7 +182,7 @@ def edge_angle(gray, region, rays, n, plane_d, level, params, debug=None):
 
     Every horizontal box edge (top rim, side bottoms, straight markings) is parallel to a box
     axis; edge directions are mapped onto the plane at level and the strongest one wins.
-    debug: dict filled with the votes (tools/angle_debug.py).
+    debug: dict filled with the votes.
     """
     ys, xs = np.nonzero(region)
     if len(ys) == 0:
@@ -320,7 +320,7 @@ def detect_seg(color_bgr, depth, k, d, segments, params, rays=None, debug=None, 
     """Objects from model masks + aligned depth (m, NaN invalid). Returns (objects, plane or None).
 
     segments: [(bool mask, score)] in source pixels. Geometry is in the camera optical frame.
-    debug: list that gets one dict per returned object (tools/angle_debug.py, hybrid_detector).
+    debug: list that gets one dict per returned object (hybrid_detector).
     scene: support_scene of this image when the caller has it already.
     """
     scene = scene or support_scene(color_bgr, depth, k, d, params, rays)

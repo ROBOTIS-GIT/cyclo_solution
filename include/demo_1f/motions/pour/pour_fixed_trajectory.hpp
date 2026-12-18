@@ -38,7 +38,7 @@ void scale_time(trajectory_msgs::msg::JointTrajectory & trajectory, double scale
 void replace_constant_joints(trajectory_msgs::msg::JointTrajectory & trajectory,
     const std::map<std::string, double> & measured, const std::vector<std::string> & right_joints);
 
-// Settings that shape the stored sweep path: pour.* (not the round-trip-only values),
+// Settings that shape the stored sweep path: pour.*
 // speeds.pour.*, speeds.override, joint limits and the planning keys. Other stored names are ignored.
 bool pour_setting(const std::string & name);
 

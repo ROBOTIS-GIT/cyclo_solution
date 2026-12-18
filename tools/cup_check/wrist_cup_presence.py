@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline: where is the cup, judged from the left wrist depth near its saved spot? (v2)
+"""Offline: where is the cup, judged from the left wrist depth near its saved spot?
 
 Read-only bag analysis, publishes nothing. The saved cup (latest valid wrist_left_init) is a
 tapered cup model ray-cast into the wrist depth camera. Pixels: match (|meas-exp| <= tol),

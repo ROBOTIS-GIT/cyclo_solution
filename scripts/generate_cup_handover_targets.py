@@ -223,7 +223,7 @@ def main():
         lin = {"type": "linear", "frame": "base_link", "timeout": 30.0}
         insert = {**lin, "arm": "receiver", "target": pose_of(right_hold)}
         # Receiver contact is allowed only between the transfer and the grasp sequences.
-        # Both arms in one joint line; the lowered basket no longer needs a right via.
+        # Both arms in one joint line.
         sequences = {
             "cup_left_to_right": preparation_steps(left_joints, right_joints),
             "cup_left_to_right_grasp": {

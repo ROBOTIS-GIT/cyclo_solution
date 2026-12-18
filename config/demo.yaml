@@ -17,7 +17,7 @@ handover_demo:
       prepare_pick_during_refine: true   # Plan the next pick during REFINE_CUP.
       left_return_after_refine: true     # Left arm home (handover.yaml left_return).
       blend_cup_lift_into_handover: true # Needs cup_handover_continuous.
-      # pose (motion_sequences below): [STAGE | /action | STAGE/PHASE]; unlisted = look_middle.
+      # head pose (motion_sequences below): [STAGE | /action | STAGE/PHASE]; unlisted = look_middle.
       head_poses:
         look_right: [PICK_DYNAMIXEL, POUR_CUP, /pour_cup, PLACE_CUP/PLACE_RETREAT]
         look_left: [APPROACH_CUP, REFINE_CUP, PICK_CUP, PLACE_CUP,
@@ -86,7 +86,6 @@ handover_demo:
           tolerance: 0.01
           planning_tolerance: 0.001
           timeout: 45.0
-      # head joint
       look_right:
         steps: [turn_head]
         turn_head:

@@ -1,5 +1,5 @@
 # Task: one DYNAMIXEL in the blue basket, right_wrist at the initial pose
-# (right arm [1.05, 0, 0, -2.27, 0, 0.35, 0], lift -0.1); thresholds from wrist2/test recordings (2026-10-29)
+# (right arm [1.05, 0, 0, -2.27, 0, 0.35, 0], lift -0.1); thresholds from wrist2/test recordings
 # The model is model_file below (model_path:= overrides it for trials); basket colour is
 # blue_basket.yaml
 /**:
@@ -8,7 +8,7 @@
     target_label: dynamixel
     depth_scale: 0.001
     detector: yolo_seg
-    model_file: dynamixel_seg_n640.pt  # YOLO11n-seg 640, retrained 2026-11-25
+    model_file: dynamixel_seg_n640.pt  # YOLO11n-seg 640
     imgsz: 640  # same as training of model_file
     conf: 0.5  # true detections scored 0.58 or more on val
     dup_overlap: 0.5  # masks sharing this share of the smaller one are one object
@@ -33,8 +33,8 @@
     angle_method: edges  # edges = color edge directions, min_area_rect = top points
     edge_min_px: 30  # fewer strong edge pixels -> min_area_rect
     edge_min_share: 0.15  # weight within 5 deg of the peak; less -> min_area_rect
-    edge_skip_blue: true  # edges only from non-blue mask pixels +1 px; false = whole mask (before 2026-11-05)
-    face_long: 0.0465  # m, DYNAMIXEL box sides: the drawn top face (8765) only
+    edge_skip_blue: true  # edges only from non-blue mask pixels +1 px; false = whole mask
+    face_long: 0.0465  # m, DYNAMIXEL box sides: the drawn top face only
     face_mid: 0.034
     face_short: 0.0285
     min_depth: 0.07

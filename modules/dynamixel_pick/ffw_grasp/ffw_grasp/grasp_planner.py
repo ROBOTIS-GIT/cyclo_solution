@@ -11,7 +11,7 @@ import numpy as np
 UP = np.array([0.0, 0.0, 1.0])
 FREE, UNKNOWN, OCCUPIED, WALL = 0, 1, 2, 3
 STATES = ('FREE', 'UNKNOWN', 'OCCUPIED', 'WALL')
-# Keep the original state IDs in logs. A measured wall is distinct from a cell.
+# A measured wall is distinct from a cell.
 SPACE_ORDER = {FREE: 0, WALL: 1, UNKNOWN: 2, OCCUPIED: 3}
 LYING_BLOCKED = 'lying: detected cell overlaps finger sweep'
 LYING_SHALLOW = 'lying: insufficient grip over occluded band'
@@ -67,7 +67,7 @@ class GraspParams:
     rh_p12_sweep: bool = False  # lying cells: SG2 parallel linkage and shallow retry
     close_drop: float = 0.0  # fingertips move this far down their axis while closing
     grip_drop: float = -1.0  # ... for the closed grip depth (smaller = safer); < 0 = close_drop
-    # Neighbor tops under the closing fingers (2026-12-09: a standing target between lying cells;
+    # Neighbor tops under the closing fingers (a standing target between lying cells;
     # the closing drop wedged the fingertips under the neighbors' tops and pushed them out)
     neighbor_margin: float = 0.0  # m: closed lowest finger corner above a neighbor top; 0 = off
     min_grip_depth: float = 0.0  # m: raised over a neighbor, the closed tip stays this deep
@@ -286,9 +286,9 @@ def rank_objects(frames, radius, min_count, standing_first=False, standing_min_h
     to the objects of the frames before by center (nearest first, one per object and frame,
     within radius px), others start a new object. Order: seen in min_count frames or more
     first, then (standing_first) standing objects (is_standing; a standing one left in the
-    basket hits the cup while pouring, user 2026-12-09), then the higher key(targets, frame
+    basket hits the cup while pouring), then the higher key(targets, frame
     indices) (None = median score: the best of a single frame may change between two
-    objects; the node passes -base y for the rightmost first, user 2026-12-09), then more
+    objects; the node passes -base y for the rightmost first), then more
     frames.
     """
     objects = []  # [last center, [(frame index, target)]]
@@ -673,9 +673,7 @@ def finger_masks(points, heights, center, close_axis, normal, opening, tip_heigh
     only through checked space (the finger only grows upward).
     It thickens outward along y as it runs up z (finger_tip -> finger_thick over taper_height,
     at most finger_max) and widens along x (finger_width -> finger_width_root over
-    finger_length). Up to 2026-12-09 a tilted finger was a vertical one shifted toward lean by
-    tan(tilt) per height: measured level, its width was cos(tilt) too narrow and the low corner
-    of its tilted end face was left out (beside-neighbors were hit on the way down).
+    finger_length).
     """
     start = time.perf_counter()
     z = finger_axis(normal, close_axis, lean, tilt)
@@ -1117,7 +1115,7 @@ def plan_grasp(target, plane, depth, k, d, rays, rotation, translation, ee_y, pa
 
     force: for standing cells, a tilt refused only for a shallow grip closes over a neighbor
     anyway at forced_tip_height when its intrusion stays within neighbor_force_max (for the
-    case no object had a safe grasp; user 2026-12-09); used only when a candidate has no
+    case no object had a safe grasp); used only when a candidate has no
     other free tilt.
 
     neighbors: (rank, merged Target) for other stable cells from this observation.
@@ -1522,7 +1520,7 @@ def plan_grasp(target, plane, depth, k, d, rays, rotation, translation, ee_y, pa
                            np.column_stack((x_axis, y_axis, z_axis)),
                            position + z_axis * params.hover_height, base_roll,
                            backup or c.backup or bool(roll))
-    # Emit in risk order across openings. 05 keeps backup order, and reorders
+    # Emit in risk order across openings. ffw_pick keeps backup order and reorders
     # only the normal FREE group by TCP turn. Keep the six-field ROS layout.
     variants = [c for c in usable if c.free_tilts]
     for c in candidates:

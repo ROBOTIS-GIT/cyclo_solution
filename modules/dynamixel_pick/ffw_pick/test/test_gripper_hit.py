@@ -23,7 +23,7 @@ def wall_below(z):
 
 
 def old_hit(line, contacts):
-    """Before: the whole line solved, then its searched points checked in order."""
+    """Reference: the whole line solved, then its searched points checked in order."""
     line.solve()
     if line.why:
         return None

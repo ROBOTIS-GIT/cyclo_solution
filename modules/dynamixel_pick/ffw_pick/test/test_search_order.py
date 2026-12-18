@@ -54,7 +54,7 @@ class TestSearchTiers(unittest.TestCase):
                          [(0, True), (0, False), (1, False), (1, True)])
 
     def test_neighbor_state_order_survives_the_search(self):
-        # ffw_grasp's list (2026-12-16): FREE normal options, then backups narrow FREE, UNKNOWN,
+        # ffw_grasp's list: FREE normal options, then backups narrow FREE, UNKNOWN,
         # OCCUPIED, roll. search_approach: search_tiers, then wall_order inside each tier
         options = [{'rotation': yaw(30), 'backup': False, 'label': 'free far'},
                    {'rotation': yaw(5), 'backup': False, 'label': 'free near'},
@@ -71,7 +71,7 @@ class TestSearchTiers(unittest.TestCase):
         self.assertEqual([options[e[1]]['label'] for e in normal][::2], ['free near', 'free far'])
         self.assertEqual([options[e[1]]['label'] for e in backups][::2],
                          ['narrow free', 'unknown', 'occupied', 'roll', 'unknown wall'])
-        self.assertEqual(clear, 8)  # the wall one goes last whatever its state (user 12-16)
+        self.assertEqual(clear, 8)  # the wall one goes last whatever its state
 
 
 class TestRecovery(unittest.TestCase):

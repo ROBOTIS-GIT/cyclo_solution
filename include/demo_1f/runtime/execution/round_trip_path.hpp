@@ -11,7 +11,6 @@
 namespace demo_1f {
 // Checks a planned or stored path (pour_fixed replay, check_pour_plans): complete, finite
 // position/velocity/acceleration knots, times increasing from zero, both ends at rest.
-// Named after the removed pour round trip, which introduced it.
 inline void validate_round_trip_path(
     const moveit_msgs::msg::RobotTrajectory & forward,
     const std::vector<std::string> & controlled) {

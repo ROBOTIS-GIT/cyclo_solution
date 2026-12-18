@@ -18,11 +18,11 @@ joint_limits:
     has_velocity_limits: true
     max_velocity: 3.0
     has_acceleration_limits: true
-    max_acceleration: 4.0  # 2026-12-01: all arm joints 3.0 -> 4.0 (vendor ffw_moveit_config 5.0)
+    max_acceleration: 4.0  # vendor ffw_moveit_config 5.0
     has_deceleration_limits: true
     max_deceleration: -4.0
     has_jerk_limits: true
-    max_jerk: 20.0  # 2026-12-01: all arm joints 6.0 -> 12.0 -> 20.0 (Ruckig cap 3 -> 6 -> 10; smoothed joint lines stayed jerk-bound at 12)
+    max_jerk: 20.0
   arm_l_joint2:
     has_velocity_limits: true
     max_velocity: 3.0
@@ -81,11 +81,11 @@ joint_limits:
     has_velocity_limits: true
     max_velocity: 2.0
     has_acceleration_limits: true
-    max_acceleration: 8.0  # 2026-11-26: was 4.0 (2026-11-24: 2.0)
+    max_acceleration: 8.0
     has_deceleration_limits: true
     max_deceleration: -8.0
     has_jerk_limits: true
-    max_jerk: 80.0  # 2026-11-26: was 40.0 (~1.1 s for 0.8 rad, now ~0.86 s); 20.0 took 1.5 s
+    max_jerk: 80.0
   arm_r_joint1:
     has_velocity_limits: true
     max_velocity: 3.0

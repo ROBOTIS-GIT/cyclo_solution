@@ -100,7 +100,7 @@ class TableCupRimTest(unittest.TestCase):
 
 
 class SplitCupTest(unittest.TestCase):
-    """Cup view (2026-12-10): a depth shadow splits one cup into two cup-sized pieces."""
+    """Cup view: a depth shadow splits one cup into two cup-sized pieces."""
 
     def test_split_cup_is_ambiguous_without_merge(self):
         fit, detail, _ = locate([], gap=SPLIT)

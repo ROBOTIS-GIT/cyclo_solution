@@ -299,7 +299,7 @@ geometry_msgs::msg::Quaternion approach_fixed_orientation(
 
 geometry_msgs::msg::Pose cup_view_pose(const geometry_msgs::msg::Pose & body,
     const ApproachConfig & config, const std::string & arm) {
-  // 2026-12-09 offline check (tool not kept): from here the rim sits right of the held cell in
+  // offline check: from here the rim sits right of the held cell in
   // the wrist image, whole even when the cup moved 10 cm.
   const double yaw = (arm == "left" ? 1 : -1) * config.tcp_yaw_deg * M_PI / 180;
   geometry_msgs::msg::Pose pose;

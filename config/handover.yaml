@@ -15,8 +15,8 @@ handover_demo:
     tf_max_age: 1.0
     require_tcp_tf: true
     tf_spin_thread: true  # true: /tf on tf2_ros's own thread, not behind the spin_some loop
-    settle_time: 0.25  # stop/cancel confirmation, gripper goal time tolerance, wheels
-    arm_settle_time: 0.1  # normal arm step completion (2026-11-26: was settle_time 0.25)
+    settle_time: 0.25  # stop/cancel confirmation, gripper goal time tolerance
+    arm_settle_time: 0.1  # normal arm step completion
     stopped_velocity: 0.05  # the wrist read 0.031-0.032 rad/s after PICK_DYNAMIXEL and HANDOVER refused to start
     cancel_timeout: 5.0
     gripper_stop_mode: position_window
@@ -69,7 +69,7 @@ handover_demo:
           timeout: 45.0
         open_approach:
           type: dual_joint_gripper
-          joint_line: true # Straight joint path; OMPL once if its smoothed path collides.
+          joint_line: true
           joint_line_replan: true
           arm: receiver
           left_target:
@@ -110,7 +110,7 @@ handover_demo:
           timeout: 12.0
         retreat_together:
           type: dual_joint
-          joint_line: true # Straight joint path; OMPL once if its smoothed path collides.
+          joint_line: true
           joint_line_replan: true
           timeout: 45.0
           left_target:
@@ -138,7 +138,7 @@ handover_demo:
         - retreat_together
         face_each_other:
           type: dual_joint
-          joint_line: true # Straight joint path; OMPL once if its smoothed path collides.
+          joint_line: true
           joint_line_replan: true
           blend_with_next: true
           left_target:
@@ -160,7 +160,7 @@ handover_demo:
           timeout: 45.0
         open_approach:
           type: dual_joint_gripper
-          joint_line: true # Straight joint path; OMPL once if its smoothed path collides.
+          joint_line: true
           joint_line_replan: true
           arm: receiver
           left_target:
@@ -199,7 +199,7 @@ handover_demo:
           collision_check: false  # menu 3 only: finger contact not checked
           target:
           - 0.0  # full open: menu 7 inserts the right hand around the cup without reopening it
-          # 2026-12-15: left squeezes past receiver_close 0.8 (22 mm) while the right opens, one
+          # left squeezes past receiver_close 0.8 (22 mm) while the right opens, one
           # profile; 1.0 in receiver_close failed the gripper collision check (right still closed)
           other_gripper_target:
           - 1.0
@@ -207,7 +207,7 @@ handover_demo:
           timeout: 12.0
         retreat_together:
           type: dual_joint
-          joint_line: true # Straight joint path; OMPL once if its smoothed path collides.
+          joint_line: true
           joint_line_replan: true
           timeout: 45.0
           left_target:
@@ -336,8 +336,7 @@ handover_demo:
         - left_home_via
         - left_home
         # j4 folds to -2.7 to lift the hand off the cup; the other joints sit between every approach
-        # pose (cup up to 5 cm closer) and home, so only j4 reverses (compare_return_paths, 2026-11-23).
-        # Previous via: [1.57, 0, 0, -2.8, 0, 0, 0]
+        # pose (cup up to 5 cm closer) and home, so only j4 reverses (compare_return_paths).
         left_home_via:
           type: joint
           arm: left
@@ -365,7 +364,7 @@ handover_demo:
           - 0.35
           - 0.0
       # Cup recovery (CUP_MOVED): left arm from the initial pose to left_return's via before
-      # APPROACH_CUP, holding the cell; via -> above-cup PTP retraces left_return (2026-12-08).
+      # APPROACH_CUP, holding the cell; via -> above-cup PTP retraces left_return.
       left_recover_via:
         steps: [left_home_via]
         left_home_via:
@@ -376,7 +375,7 @@ handover_demo:
           target: [0.96, 0.49, -0.04, -2.7, 0.37, 0.45, -0.13]  # = left_return/left_home_via
       # Loop demo: left arm back to the initial pose after PLACE_CUP (menu 0), beside the next pick.
       # Via = TCP 50 mm above the menu 0 retreat pose (compare_return_paths --sequence left_return
-      # --from-current lift_50, 2026-11-30): 3.16 s, 58 mm from the cup; left_return's via: 4.61 s, 26 mm.
+      # --from-current lift_50): 3.16 s, 58 mm from the cup; left_return's via: 4.61 s, 26 mm.
       place_left_return:
         steps:
         - left_lift_via
@@ -409,7 +408,7 @@ handover_demo:
           - 0.0
       # Cup handover (left holds, right receives); see scripts/generate_cup_handover_targets.py.
       cup_left_to_right:
-        # One joint line for both arms, no right via (2026-11-23, basket lowered since the via was added).
+        # One joint line for both arms, no right via.
         steps:
         - cup_ready
         cup_ready:
@@ -535,7 +534,7 @@ handover_demo:
           timeout: 30.0
           target:
           - 0.384
-          - -0.058978  # 2026-11-27: was -0.053978; 5 mm deeper (menu 7 right grip pulls the cup toward -y)
+          - -0.058978  # 5 mm deeper: menu 7 right grip pulls the cup toward -y
           - 0.939235  # desk 72 cm, tools/set_desk.py
           - -0.430459
           - -0.430459

@@ -4,7 +4,7 @@
 #include <map>
 
 namespace demo_1f {
-// Head-camera BODY approach. Never opens the gripper.
+// Never opens the gripper
 class ApproachCupMotion final : public CupMotion {
 public:
   using CupMotion::CupMotion;

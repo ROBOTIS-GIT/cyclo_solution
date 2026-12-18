@@ -316,8 +316,8 @@ SmoothPath smooth_segments(const std::vector<moveit_msgs::msg::RobotTrajectory> 
         if (!std::isfinite(value)) {
           throw std::runtime_error("Nonfinite planned position");
         }
-        // A held measured value a few ticks past a bound (open gripper read -0.0015 rad,
-        // 2026-12-01) is held at the bound; larger excursions still fail the bound check.
+        // A held measured value a few ticks past a bound (open gripper read -0.0015 rad)
+        // is held at the bound; larger excursions still fail the bound check.
         const auto & [lower, upper] = position_bounds[values.size()];
         if (value < lower && value >= lower - kMeasuredBoundTolerance) value = lower;
         if (value > upper && value <= upper + kMeasuredBoundTolerance) value = upper;
@@ -334,7 +334,7 @@ SmoothPath smooth_segments(const std::vector<moveit_msgs::msg::RobotTrajectory> 
       const std::string gap = steps[segment - 1].name + " -> " + steps[segment].name + ": " +
           trajectory.joint_names[worst] + " off by " +
           std::to_string((planned_endpoint[worst] - reordered.front()[worst]) * 1e6) + " urad";
-      // Pilz re-solves a LIN start by IK (~73 urad seen on arm_l_joint4, 2026-12-01): join such
+      // Pilz re-solves a LIN start by IK (~73 urad seen on arm_l_joint4): join such
       // gaps at the previous end; larger ones are real discontinuities.
       if (distance(planned_endpoint, reordered.front()) > kSegmentJoinTolerance) {
         throw std::runtime_error("Discontinuous planning start between segments (" + gap + ")");

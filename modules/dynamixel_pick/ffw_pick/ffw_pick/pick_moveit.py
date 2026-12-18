@@ -17,7 +17,7 @@ passes both collision checks and per-joint motion limits:
 --put-back then goes straight down, releases, and returns up the finger axis to the start pose.
 --release-home instead opens the gripper up there and returns to HOME (initial pose 3);
 --cycles N repeats plan -> pick -> release -> HOME (0 = until the basket is empty, a cycle
-fails or Ctrl+C). Recovery (user 2026-11-04): a failed plan = ffw_grasp already tried the other
+fails or Ctrl+C). Recovery: a failed plan = ffw_grasp already tried the other
 objects; a camera/TF failure or a still settling object is planned again; NO SOLUTION = that
 object is skipped (ffw_grasp skip_last) and another one planned; empty fingers = start over
 (skips cleared); no object seen twice = basket empty (exit 0). A summary line closes the run.
@@ -65,7 +65,7 @@ BOUND_SLACK = 0.02  # rad: a grasp option is skipped once its least possible joi
 # this much above the best found (the search grid may undercut it by about that)
 GRIPPER_KEYS = 6  # searched line points solved at a time while looking for a gripper contact
 CHECK_BATCH = 8  # state validity requests in flight at once (first_bad); the service queue
-# keeps 10 (2026-11-18: 16 lost requests, each batch waited out its timeout)
+# keeps 10 (16 lost requests, each batch waited out its timeout)
 CHECK_WAIT = 2.0  # s for a batch; requests still unanswered are sent again one at a time
 WALL_SAMPLE = 0.01  # m between gripper positions checked against the basket walls (wall_gap)
 RAISE_STEPS = 12  # Newton steps of raise_joints
@@ -879,8 +879,8 @@ def _main(argv, hooks, resources):
 
     def finger_walls(allowed):
         """Finger-wall contacts allowed or not in move_group's collision matrix, written both
-        ways when they differ (move_group keeps what an earlier run set). Checked by default again
-        (user 2026-11-02, after fingers hit the basket). The whole matrix is sent back (a diff
+        ways when they differ (move_group keeps what an earlier run set). Checked by default.
+        The whole matrix is sent back (a diff
         replaces it)."""
         request = GetPlanningScene.Request()
         request.components.components = PlanningSceneComponents.ALLOWED_COLLISION_MATRIX

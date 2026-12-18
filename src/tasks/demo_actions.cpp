@@ -739,7 +739,7 @@ void TaskManager::start_cup_recovery(const std::string & detail) {
 }
 
 void TaskManager::start_cup_via() {
-  // From the initial pose a direct PTP may fail and its OMPL fallback hit the cup (2026-12-08):
+  // From the initial pose a direct PTP may fail and its OMPL fallback hit the cup:
   // left_home_via -> above the cup retraces the normal left_return path.
   const int number = demo_cup_recoveries_; // 0 after a resume
   const auto count = cup_recovery_count(number);

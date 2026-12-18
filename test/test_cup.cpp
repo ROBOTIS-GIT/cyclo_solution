@@ -117,13 +117,13 @@ TEST(ApproachGeometry, PreservesHeightAndCenterAssumptionWithoutExtraPadding) {
 TEST(ApproachGeometry, CupViewPoseBehindAndAboveTheRim) {
   ApproachConfig config = test_approach_config();
   config.cup_height = .135;
-  geometry_msgs::msg::Pose body; // 2026-12-09 saved rim (0.4215, 0.1888, 0.8572), z = cup middle
+  geometry_msgs::msg::Pose body; // Saved rim (0.4215, 0.1888, 0.8572), z = cup middle
   body.position.x = .4215;
   body.position.y = .1888;
   body.position.z = .8572 - .135 / 2;
   body.orientation.w = 1;
   const auto left = cup_view_pose(body, config, "left");
-  // 2026-12-09 offline IK check solved this TCP: (0.288, 0.322, 0.894)
+  // Offline IK check solved this TCP: (0.288, 0.322, 0.894)
   EXPECT_NEAR(left.position.x, .4215 - .188 * std::cos(-M_PI / 4), 1e-9);
   EXPECT_NEAR(left.position.y, .1888 - .188 * std::sin(-M_PI / 4), 1e-9);
   EXPECT_NEAR(left.position.z, .8572 + .037, 1e-9);
@@ -311,7 +311,7 @@ TEST(CupRimCheck, StopsWhenTooFewFoundAndEnoughAbsent) {
 }
 
 TEST(CupRimCheck, OccludedRimIsUnclear) {
-  // 2026-12-07: the held cell hides the rim; frames are neither FOUND nor ABSENT.
+  // The held cell hides the rim; frames are neither FOUND nor ABSENT.
   auto check = judge_frames(rim_frames(5, 10, 1, -5, 2));
   EXPECT_EQ(check.verdict, RimVerdict::Unclear);
   EXPECT_EQ(check.found, 5);
@@ -4429,7 +4429,7 @@ TEST(PourGeometry, SweepPutsTheLipOnTheStartAndEndTargets) {
     for (const auto & end : plan->ends) {
       EXPECT_LT((lip_at(*plan, end) - vec(plan->end_lip)).length(), 1e-3);
     }
-    // Upright start: the hand turned as the round trip turns it, start TCP below above by raise.
+    // Upright start: the hand turned, start TCP below above by raise.
     EXPECT_NEAR(plan->above.position.z - plan->lowered.position.z, plan->raise, 1e-9);
     EXPECT_NEAR(plan->lowered.position.x, plan->tilted.position.x, 1e-9);
     for (size_t i = 0; i < plan->ends.size(); ++i) {

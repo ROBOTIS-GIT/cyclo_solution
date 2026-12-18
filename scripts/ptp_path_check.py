@@ -6,7 +6,7 @@ and contacts along the joint-space straight line that Pilz PTP follows (held cup
 --via-search tries via states that move a subset of joints to the target first, then the
 rest, and prints a joint step for the first via whose two PTP lines are both clear.
 --from-step starts the arm at another step's target instead of the current state.
-B2 linear start supports cup_right_to_left_release/cup_retreat only, with --ik-seed FILE.
+Linear start supports cup_right_to_left_release/cup_retreat only, with --ik-seed FILE.
 FILE has source: provenance and joints: {joint_name: radians}; both arms and grippers required.
 The left seed must match menu 9 receive pose and the live cup must be attached to its TCP.
 Right handover IK then sampled LIN use continuous seeds; actual Pilz joints may differ.
@@ -15,13 +15,12 @@ Right handover IK then sampled LIN use continuous seeds; actual Pilz joints may 
   python3 ptp_path_check.py right_return giver_home_via --yaml handover.yaml \
     --from-sequence cup_right_to_left_release --from-step cup_retreat \
     --ik-seed /tmp/b2_seed.yaml --then right_return/giver_home --compare-release --samples 60
-See docs/b2_path_check.md for the legacy comparison, seed capture and limits.
 With --via-search a table follows: gripper clearance to the basket and table boxes per path,
 also with the basket boxes moved (computed only; the planning scene is never changed).
 Usage: python3 ptp_path_check.py SEQUENCE STEP [--yaml handover.yaml] [--samples 30] [--via-search]
        [--from-step STEP [--from-sequence NAME]]
 Dual targets are not supported as destinations; --from-step supports dual endpoints only.
-This tool does not reproduce B3 planning, blending or smoothing from the menu 6 state.
+This tool does not reproduce planning, blending or smoothing from the menu 6 state.
   e.g. python3 ptp_path_check.py cup_right_to_left_release giver_home
        python3 ptp_path_check.py right_to_left giver_home --from-step retreat_together --via-search
 """

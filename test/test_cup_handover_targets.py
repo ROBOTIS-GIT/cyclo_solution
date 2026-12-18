@@ -10,10 +10,10 @@ sys.path.insert(0, str(SOURCE / 'scripts'))
 from generate_cup_handover_targets import preparation_steps
 from ptp_path_check import step_start
 
-# 2026-12-04: left hold 4 mm to +x (scripts/shift_cup_receiver_height.py).
+# Left hold 4 mm to +x (scripts/shift_cup_receiver_height.py).
 LEFT = [-0.17049924, 0.36730731, -0.451033, -1.56564692, 0.16320991, 0.09889714, -1.16503274]
 RIGHT = [-0.15991552, -0.6942645, 0.33626403, -1.26587322, -0.74302606, -0.28713782, 1.51884724]
-# 2026-11-24 operational right ready: 80 mm behind the insert pose; speed 0.4 -> 0.56 (2026-11-26).
+# Operational right ready: 80 mm behind the insert pose.
 OPERATIONAL_RIGHT = [-0.16689005, -0.56646028, 0.46308456, -1.40465305, -0.59675961, -0.22609564,
                      1.27616791]
 
