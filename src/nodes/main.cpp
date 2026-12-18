@@ -137,6 +137,9 @@ int main(int argc, char ** argv) {
         trajectory_executor.result().state == demo_1f::ExecutionState::StopUnconfirmed) {
       RCLCPP_ERROR(
           node->get_logger(), "Shutdown with STOP_UNCONFIRMED; inspect robot before restarting");
+      if (task_manager.demo_faulted()) {
+        RCLCPP_ERROR(node->get_logger(), "Latched fault: %s", task_manager.fault_cause().c_str());
+      }
       exit_code = 2;
     }
     executor.remove_node(node);

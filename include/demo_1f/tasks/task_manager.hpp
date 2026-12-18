@@ -37,6 +37,7 @@ public:
   void request_shutdown();
   bool can_shutdown() const;
   bool demo_faulted() const { return demo_faulted_; }
+  std::string fault_cause() const { return demo_fault_code_ + ": " + demo_fault_detail_; }
 
 private:
   friend class TaskManagerTestAccess;

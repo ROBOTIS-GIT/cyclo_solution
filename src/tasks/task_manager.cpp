@@ -360,7 +360,9 @@ bool TaskManager::cup_motion_blocked() const {
 }
 
 bool TaskManager::can_shutdown() const {
-  if (demo_faulted_ && !demo_goal_) return true;
+  // A fault does not wait for pick or release requests (remote, unbounded), only for the arm
+  // return to stop: the executor's cancel_timeout ends that wait as StopUnconfirmed.
+  if (demo_faulted_ && !demo_goal_) return !side_active();
   return !demo_goal_ && !pick_unsettled() && !goal_start_pending_ && !active_goal_handle_ &&
          !motion_.running() && !side_active() &&
          (!initial_motion_ || !initial_motion_->running()) && !cup_goal_ &&

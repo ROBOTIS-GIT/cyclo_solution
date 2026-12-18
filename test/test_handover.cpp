@@ -1984,6 +1984,24 @@ TEST_F(SideFixture, ExecutorCancelStopsMainOnlyAndAnUnconfirmedSideStopLatches) 
   EXPECT_FALSE(executor->start(left_joint_step(.1)));
 }
 
+TEST_F(SideFixture, RepeatedSideCancelsDoNotRestartTheStopTimeout) {
+  begin();
+  auto_gripper = false;
+  auto_execute = false;
+  ASSERT_TRUE(start_side(side_steps(.2, .3)));
+  ASSERT_TRUE(side_sent());
+  velocities["right_joint0"] = .5; // The right arm never reports a stop.
+  const auto first = Clock::now();
+  executor->cancel_side();
+  ASSERT_EQ(side_state(), ExecutionState::Cancelling);
+  // A latched fault requests the stop again on every TaskManager tick.
+  ASSERT_TRUE(until([&] { return side_state() == ExecutionState::StopUnconfirmed; }, 2.0,
+      [&] { executor->cancel_side(); executor->tick(); }));
+  const double waited = elapsed(first);
+  EXPECT_GE(waited, config.cancel_timeout);
+  EXPECT_LT(waited, config.cancel_timeout + .5) << "the repeated cancels restarted the timeout";
+}
+
 TEST_F(SideFixture, MainStopUnconfirmedCancelsTheSide) {
   begin();
   auto_gripper = false;

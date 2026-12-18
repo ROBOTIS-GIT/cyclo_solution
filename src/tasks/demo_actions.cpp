@@ -35,10 +35,16 @@ bool is_cup_stage(const std::string & stage) {
 } // namespace
 
 void TaskManager::latch_fault(const std::string & code, const std::string & detail) {
+  const auto cause = code + ": " + detail;
   if (!demo_faulted_) {
     demo_fault_code_ = code;
     demo_fault_detail_ = detail;
-    RCLCPP_ERROR(node_.get_logger(), "Fault latched: %s: %s", code.c_str(), detail.c_str());
+    RCLCPP_ERROR(node_.get_logger(), "Fault latched: %s", cause.c_str());
+  } else if ((demo_fault_code_ + ": " + demo_fault_detail_).find(cause) == std::string::npos) {
+    // The first cause stays the reported code; a later one (an unconfirmed stop) is appended.
+    demo_fault_detail_ += "; then " + cause;
+    RCLCPP_ERROR(node_.get_logger(), "Further fault while %s is latched: %s",
+        demo_fault_code_.c_str(), cause.c_str());
   }
   demo_faulted_ = true;
 }

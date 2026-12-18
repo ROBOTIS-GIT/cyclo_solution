@@ -113,6 +113,7 @@ public:
   bool stall = false, refuse = false;
   bool stall_cup_back = false, cup_exit_passed = false, home = false;
   bool cancel_stalls = false; // Cancel leaves the stop unconfirmed until the test ends it.
+  bool ignore_cancel = false; // The stop request has not reached the arm yet: still Running.
   // Left return (start_sequence): unsupported unless enabled, as the port default.
   bool left_supported = false, stall_left = false, refuse_left = false;
   std::string refuse_only; // This left sequence alone is refused before motion.
@@ -177,7 +178,7 @@ public:
   }
   void cancel() override {
     ++cancels;
-    if (state.state == ExecutionState::Running) {
+    if (state.state == ExecutionState::Running && !ignore_cancel) {
       state = {cancel_stalls ? ExecutionState::Cancelling : ExecutionState::Cancelled,
           "CANCELLED", "test cancel"};
     }
@@ -3713,6 +3714,66 @@ TEST_F(DemoBaselineTest, SceneUnconfirmedStageFailureLatchesTheFault) {
   EXPECT_FALSE(send("initial"));
 }
 
+// Fault shutdown: a right return still Running or Cancelling holds it until its stop ends.
+class DemoFaultShutdownTest : public DemoBaselineTest {
+protected:
+  // APPROACH_CUP latches SCENE_UNCONFIRMED beside a right return whose stop has not started.
+  void fault_beside_the_running_return() {
+    approach->failures = 1;
+    approach->failure = "SCENE_UNCONFIRMED";
+    side.stall = side.ignore_cancel = true;
+    auto goal = send(); ASSERT_TRUE(goal);
+    auto result = client->async_get_result(goal); wait(result);
+    EXPECT_EQ(result.get().result->error_code, "SCENE_UNCONFIRMED");
+    ASSERT_TRUE(manager->demo_faulted());
+    ASSERT_EQ(side.state.state, ExecutionState::Running);
+    starts = side.starts;
+    manager->request_shutdown();
+    const int cancels = side.cancels;
+    for (int i = 0; i < 20; ++i) pump();
+    EXPECT_GT(side.cancels, cancels); // The latched fault keeps requesting the stop.
+    EXPECT_FALSE(manager->can_shutdown());
+    side.ignore_cancel = false;
+    side.cancel_stalls = true;
+    for (int i = 0; i < 50 && side.state.state == ExecutionState::Running; ++i) pump();
+    ASSERT_EQ(side.state.state, ExecutionState::Cancelling);
+    for (int i = 0; i < 20; ++i) pump();
+    EXPECT_FALSE(manager->can_shutdown());
+    EXPECT_EQ(side.starts, starts);
+  }
+  int starts = 0;
+};
+
+TEST_F(DemoFaultShutdownTest, ConfirmedStopAllowsTheShutdownAndKeepsTheFault) {
+  fault_beside_the_running_return();
+  side.state.state = ExecutionState::Cancelled;
+  for (int i = 0; i < 20; ++i) pump();
+  EXPECT_TRUE(manager->can_shutdown());
+  EXPECT_TRUE(manager->demo_faulted());
+  EXPECT_EQ(manager->fault_cause().rfind("SCENE_UNCONFIRMED: ", 0), 0u) << manager->fault_cause();
+  EXPECT_EQ(manager->fault_cause().find("; then "), std::string::npos) << manager->fault_cause();
+  EXPECT_FALSE(send("resume"));
+  EXPECT_EQ(side.starts, starts);
+}
+
+TEST_F(DemoFaultShutdownTest, UnconfirmedStopAllowsTheShutdownAndKeepsBothCauses) {
+  fault_beside_the_running_return();
+  // The executor's cancel_timeout ran out.
+  side.state.state = ExecutionState::StopUnconfirmed;
+  side.state.code = "STOP_UNCONFIRMED";
+  side.state.detail = "test stop not confirmed";
+  for (int i = 0; i < 50 && manager->fault_cause().find("; then ") == std::string::npos; ++i) pump();
+  EXPECT_TRUE(manager->can_shutdown());
+  EXPECT_TRUE(manager->demo_faulted());
+  const auto cause = manager->fault_cause();
+  EXPECT_EQ(cause.rfind("SCENE_UNCONFIRMED: ", 0), 0u) << cause; // The first cause stays first.
+  EXPECT_NE(cause.find("; then STOP_UNCONFIRMED: right arm return STOP_UNCONFIRMED: "
+      "test stop not confirmed"), std::string::npos) << cause;
+  for (int i = 0; i < 20; ++i) pump();
+  EXPECT_EQ(manager->fault_cause(), cause); // Recorded once.
+  EXPECT_EQ(side.starts, starts);
+}
+
 TEST_F(DemoBaselineTest, ShutdownDuringThePickCancelsItAndWaitsForTheDemoToEnd) {
   stall_pick = true; // Unlike the cup modules, the pick request is cancelled only through the demo.
   auto goal = send(); ASSERT_TRUE(goal);
@@ -3978,6 +4039,7 @@ TEST_F(DemoLongReleaseFaultTest, ReleaseTimeoutDuringTheLastRefineStartsNothingA
   EXPECT_EQ(head.commands, head_commands);
   EXPECT_FALSE(refine->running());
   EXPECT_EQ(refine->result().state, "CANCELLED"); // The running stage got its stop request.
+  EXPECT_TRUE(manager->can_shutdown()); // The unanswered release does not hold a faulted shutdown.
   // The late response settles the request but keeps the fault and its cause.
   release_service->send_response(*delayed_release_header, *delayed_release_response);
   for (int i = 0; i < 500 && !request->release_response_received; ++i) pump();
@@ -4012,10 +4074,10 @@ TEST_F(DemoLongReleaseFaultTest, ReleaseTimeoutCancelsTheRunningRightReturnAndSt
   EXPECT_EQ(side.state.state, ExecutionState::Cancelling); // Still stopping: no new start meanwhile.
   EXPECT_EQ(side.starts, 2);
   EXPECT_FALSE(send("start"));
-  // Existing rule: a faulted manager may shut down without waiting (exit code 2, inspection).
-  EXPECT_TRUE(manager->can_shutdown());
+  EXPECT_FALSE(manager->can_shutdown()); // A faulted shutdown still waits for the arm to stop.
   side.state.state = ExecutionState::Cancelled; // The right arm stop is confirmed.
   pump();
+  EXPECT_TRUE(manager->can_shutdown());
   EXPECT_TRUE(manager->demo_faulted());
   EXPECT_FALSE(send("resume"));
   EXPECT_EQ(side.starts, 2);
