@@ -4318,12 +4318,8 @@ TEST_F(DemoPickClientPrepareTest, ACancelledPreparedPickIsNotTakenOverByTheNextC
   auto cancel = client->async_cancel_goal(goal); wait(cancel);
   wait(result);
 }
-} // namespace
-} // namespace demo_1f
 
 // Phase 4c: the tick that ends a retry wait only ends it; the stage starts on the next tick.
-namespace demo_1f {
-namespace {
 class DemoProgressTest : public DemoFeedbackTest {};
 
 TEST_F(DemoProgressTest, TheTickThatEndsARetryWaitDoesNotStartTheStage) {
