@@ -70,14 +70,14 @@ void TaskManager::command_head(const std::string & task) {
 }
 
 void TaskManager::command_head_at_phase(const std::string & phase) {
-  const auto key = demo_stage_ + "/" + phase;
+  const auto key = to_string(demo_stage_) + "/" + phase;
   if (key == head_phase_key_) return;
   head_phase_key_ = key;
   if (head_poses_.count(key)) command_head(key);
 }
 
 bool TaskManager::head_settling() {
-  if (demo_stage_ != "INITIALIZE_ROBOT" && demo_stage_ != "RETURN_INITIAL") return false;
+  if (demo_stage_ != Stage::InitializeRobot && demo_stage_ != Stage::ReturnInitial) return false;
   std::string moving;
   for (const auto & [name, joint] : context_.snapshot().joints) {
     std::string reason;
@@ -95,10 +95,10 @@ bool TaskManager::head_settling() {
   if (!head_settle_started_) {
     head_settle_started_ = Clock::now();
     cancel_head();
-    RCLCPP_INFO(node_.get_logger(), "%s waits for the head to stop: %s", demo_stage_.c_str(),
+    RCLCPP_INFO(node_.get_logger(), "%s waits for the head to stop: %s", to_string(demo_stage_).c_str(),
         moving.c_str());
   }
-  demo_detail_ = "Waiting for the head to stop before " + demo_stage_;
+  demo_detail_ = "Waiting for the head to stop before " + to_string(demo_stage_);
   return true;
 }
 
@@ -107,11 +107,11 @@ void TaskManager::cancel_head() {
   head_last_sent_.clear();
 }
 
-bool TaskManager::waits_for_side(const std::string & stage) {
+bool TaskManager::waits_for_side(Stage stage) {
   // Stages that move the side arm or both arms start only after the side has arrived.
   // PICK_DYNAMIXEL moves only the right arm: it waits for a right side return (tick_demo).
-  return stage == "HANDOVER" || stage == "PICK_CUP" || stage == "HANDOVER_CUP" || stage == "POUR_CUP" || stage == "HANDOVER_CUP_BACK" ||
-         stage == "INITIALIZE_ROBOT" || stage == "RETURN_INITIAL";
+  return stage == Stage::Handover || stage == Stage::PickCup || stage == Stage::HandoverCup || stage == Stage::PourCup || stage == Stage::HandoverCupBack ||
+         stage == Stage::InitializeRobot || stage == Stage::ReturnInitial;
 }
 
 bool TaskManager::side_active() const {

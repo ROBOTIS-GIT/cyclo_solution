@@ -14,11 +14,17 @@ class TaskManagerTestAccess {
 public:
   using Request = TaskManager::PickRequest;
   static void remove_side(TaskManager & manager) { manager.side_ = nullptr; }
-  static bool waits_for_side(const std::string & stage) { return TaskManager::waits_for_side(stage); }
+  static bool waits_for_side(const std::string & name) {
+    for (const auto stage : kStages) {
+      if (to_string(stage) == name) return TaskManager::waits_for_side(stage);
+    }
+    ADD_FAILURE() << "No stage named " << name;
+    return false;
+  }
   static Request current(const TaskManager & manager) { return manager.pick(); }
   static std::uint64_t run(const TaskManager & manager) { return manager.demo_run_id_; }
   static std::string detail(const TaskManager & manager) { return manager.demo_detail_; }
-  static std::string stage(const TaskManager & manager) { return manager.demo_stage_; }
+  static std::string stage(const TaskManager & manager) { return to_string(manager.demo_stage_); }
   static void tick_demo(TaskManager & manager) { manager.tick_demo(); }
   static double side_seconds(const TaskManager & manager) { return manager.side_return_seconds_; }
   static double left_seconds(const TaskManager & manager) { return manager.left_return_seconds_; }

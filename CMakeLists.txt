@@ -103,7 +103,7 @@ add_library(
 )
 # TaskManager owns action routing, arbitration and status reporting.
 add_library(demo_tasks SHARED src/tasks/task_manager.cpp src/tasks/cup_actions.cpp src/tasks/demo_actions.cpp
-  src/tasks/grasp_check.cpp src/tasks/pick_client.cpp)
+  src/tasks/grasp_check.cpp src/tasks/pick_client.cpp src/tasks/demo_flow.cpp)
 foreach(target demo_runtime demo_motions demo_tasks)
   target_include_directories(
     ${target} PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -197,6 +197,9 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_arm_coordination test/test_arm_coordination.cpp TIMEOUT 30)
   target_include_directories(test_arm_coordination PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  # DemoFlow and Stage alone: no ROS node, no library.
+  ament_add_gtest(test_demo_flow test/test_demo_flow.cpp src/tasks/demo_flow.cpp TIMEOUT 30)
+  target_include_directories(test_demo_flow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   add_test(NAME test_cup_handover_targets
            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_cup_handover_targets.py")
   add_test(NAME test_pour_shake COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test/test_pour_shake.py")

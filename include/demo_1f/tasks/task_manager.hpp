@@ -6,6 +6,7 @@
 #include "demo_1f/core/head_command_port.hpp"
 #include "demo_1f/core/side_motion_port.hpp"
 #include "demo_1f/tasks/grasp_state.hpp"
+#include "demo_1f/tasks/demo_stage.hpp"
 #include "demo_1f/tasks/pick_client.hpp"
 #include <ffw_vision_msgs/action/pick_dynamixel.hpp>
 #include <ffw_vision_msgs/srv/check_grasp.hpp>
@@ -62,7 +63,7 @@ private:
     std::string code, detail;
     bool before_motion;
   };
-  static bool waits_for_side(const std::string & stage);
+  static bool waits_for_side(Stage stage);
   bool side_active() const; // Running or stopping.
   bool b2_return_ready(std::string & reason, const CupMotion * handover_back = nullptr) const;
   bool start_place_return(std::string & reason);
@@ -181,7 +182,7 @@ private:
   void latch_fault(const std::string & code, const std::string & detail);
   // A latched fault stops a running demo like an operator cancel (once); nothing new starts.
   void stop_demo_for_fault();
-  std::string demo_stage_, demo_completed_stage_;
+  Stage demo_stage_{Stage::None}, demo_completed_stage_{Stage::None};
   std::string demo_cup_id_, demo_detail_;
   int demo_retries_{0}, demo_max_retries_{2};
   double demo_retry_delay_{1.0}, demo_pick_timeout_{180.0};
@@ -219,7 +220,7 @@ private:
 
   // Cell rounds PICK_DYNAMIXEL -> HANDOVER -> APPROACH_CUP -> REFINE_CUP until the basket is empty.
   enum class BasketVerdict { Unknown, HasCell, EmptyConfirmed };
-  void enter_demo_stage(const std::string & stage);
+  void enter_demo_stage(Stage stage);
   void finish_cell_round();
   // Loop mode (command "loop"): after RETURN_INITIAL the next cycle starts at PICK_DYNAMIXEL.
   void log_cycle_done();
