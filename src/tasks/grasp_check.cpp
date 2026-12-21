@@ -112,7 +112,7 @@ void TaskManager::forget_empty_grasps() {
 
 void TaskManager::handle_empty_grasp() {
   motion_.discard_prepared(); // The handover does not follow.
-  if (demo_pick_only_) {
+  if (run_.pick_only) {
     finish_demo(false, "GRASP_EMPTY",
         "Nothing in the right hand after the pick; menu 1 opens it and returns", false);
     return;

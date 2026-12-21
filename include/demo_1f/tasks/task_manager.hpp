@@ -6,7 +6,7 @@
 #include "demo_1f/core/head_command_port.hpp"
 #include "demo_1f/core/side_motion_port.hpp"
 #include "demo_1f/tasks/grasp_state.hpp"
-#include "demo_1f/tasks/demo_stage.hpp"
+#include "demo_1f/tasks/demo_run.hpp"
 #include "demo_1f/tasks/pick_client.hpp"
 #include <ffw_vision_msgs/action/pick_dynamixel.hpp>
 #include <ffw_vision_msgs/srv/check_grasp.hpp>
@@ -170,8 +170,7 @@ private:
   std::shared_ptr<DemoHandle> demo_goal_;
   std::uint64_t demo_run_id_{0};
   bool demo_stage_active_{false};
-  bool demo_retry_wait_{false}, demo_resumable_{false}, demo_pick_only_{false};
-  bool demo_initial_only_{false};
+  bool demo_retry_wait_{false}, demo_resumable_{false};
   bool demo_blend_cup_{false};    // demo.blend_cup_lift_into_handover
   bool demo_cup_inserted_{false}; // PICK_CUP ran the handover path: HANDOVER_CUP starts at the grasp.
   void blend_cup_pick();          // PICK_CUP just started: hand it the handover's path.
@@ -182,7 +181,7 @@ private:
   void latch_fault(const std::string & code, const std::string & detail);
   // A latched fault stops a running demo like an operator cancel (once); nothing new starts.
   void stop_demo_for_fault();
-  Stage demo_stage_{Stage::None}, demo_completed_stage_{Stage::None};
+  DemoRun run_; // Stage, command mode, round and cycle counters, stage times.
   std::string demo_cup_id_, demo_detail_;
   int demo_retries_{0}, demo_max_retries_{2};
   double demo_retry_delay_{1.0}, demo_pick_timeout_{180.0};
@@ -219,33 +218,20 @@ private:
   TimePoint demo_finish_deadline_{};
 
   // Cell rounds PICK_DYNAMIXEL -> HANDOVER -> APPROACH_CUP -> REFINE_CUP until the basket is empty.
-  enum class BasketVerdict { Unknown, HasCell, EmptyConfirmed };
-  void enter_demo_stage(Stage stage);
   void finish_cell_round();
   // Loop mode (command "loop"): after RETURN_INITIAL the next cycle starts at PICK_DYNAMIXEL.
   void log_cycle_done();
   void start_next_cycle();
   void log_demo_summary();
-  bool loop_continues() const { return demo_loop_ && !demo_stop_after_cycle_; }
   // Loop PLACE_CUP -> PICK_DYNAMIXEL: the pick starts once place_left_return was sent;
   // a refusal before motion (or a stop request) goes to RETURN_INITIAL instead.
   void tick_place_return_gate();
   bool place_return_gate_{false};
-  bool demo_loop_{false}, demo_stop_after_cycle_{false};
-  int demo_cycles_{0}; // Completed cycles of this loop run.
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr stop_after_cycle_service_;
   void decide_empty_basket(const std::string & pick_message);
   int demo_max_cell_rounds_{10};
   int demo_cells_per_basket_{0}; // Cup section after this many rounds per cycle; 0: basket check.
   double demo_basket_empty_max_age_{5.0};
-  int demo_rounds_{0};       // Toward demo.max_cell_rounds; a resume after the limit restarts it.
-  int demo_total_rounds_{0}; // Since the last start command.
-  bool demo_round_limit_hit_{false};
-  BasketVerdict demo_basket_{BasketVerdict::Unknown};
-  std::map<std::string, double> demo_round_stage_seconds_;
-  double demo_cell_seconds_{0}, demo_cup_seconds_{0};
-  std::vector<std::pair<std::string, double>> demo_stage_seconds_; // Non-cell stages, in order.
-  TimePoint demo_started_{}, demo_stage_entered_{};
 
   using Action = demo_1f::action::Handover;
   using GoalHandle = rclcpp_action::ServerGoalHandle<Action>;

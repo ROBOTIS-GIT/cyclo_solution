@@ -46,7 +46,7 @@ void TaskManager::latch_fault(const std::string & code, const std::string & deta
 
 void TaskManager::stop_demo_for_fault() {
   if (!demo_goal_ || !demo_faulted_ || demo_cancel_requested_) return;
-  RCLCPP_ERROR(node_.get_logger(), "Demo stops at %s for the fault %s", to_string(demo_stage_).c_str(),
+  RCLCPP_ERROR(node_.get_logger(), "Demo stops at %s for the fault %s", to_string(run_.stage).c_str(),
       demo_fault_code_.c_str());
   demo_cancel_requested_ = true;
   left_return_deferred_ = false;
@@ -110,8 +110,8 @@ void TaskManager::setup_demo_server() {
         }
         demo_resumable_ = false;
         demo_cup_inserted_ = false;
-        demo_completed_stage_ = Stage::None;
-        demo_stage_ = Stage::None;
+        run_.completed = Stage::None;
+        run_.stage = Stage::None;
         cup_fresh_after_.reset();
         context_.set_task("IDLE", "", "", "Demo record reset by operator; no motion commanded");
         response->message = "Demo checkpoint reset; no motion commanded";
@@ -119,13 +119,13 @@ void TaskManager::setup_demo_server() {
   stop_after_cycle_service_ = node_.create_service<std_srvs::srv::Trigger>("~/stop_after_cycle",
       [this](std_srvs::srv::Trigger::Request::ConstSharedPtr,
           std_srvs::srv::Trigger::Response::SharedPtr response) {
-        response->success = demo_goal_ && demo_loop_;
+        response->success = demo_goal_ && run_.loop;
         if (!response->success) {
           response->message = "No loop demo running; nothing changed";
           return;
         }
-        demo_stop_after_cycle_ = true;
-        response->message = "Loop ends when cycle " + std::to_string(demo_cycles_ + 1) +
+        run_.stop_after_cycle = true;
+        response->message = "Loop ends when cycle " + std::to_string(run_.cycles + 1) +
             " is back at the initial pose";
         RCLCPP_INFO(node_.get_logger(), "%s", response->message.c_str());
       });
@@ -140,7 +140,7 @@ void TaskManager::setup_demo_server() {
       [this](const rclcpp_action::GoalUUID &, std::shared_ptr<const DemoAction::Goal> request) {
         std::string reason;
         const bool resume = request->command == "resume";
-        const bool initial_only = request->command == "initial" || (resume && demo_initial_only_);
+        const bool initial_only = request->command == "initial" || (resume && run_.initial_only);
         const bool valid = resume || request->command == "initial" ||
             request->command == "start" || request->command == "loop" ||
             request->command == "pick";
@@ -152,7 +152,7 @@ void TaskManager::setup_demo_server() {
                 (!initial_motion_ || !initial_motion_->is_ready_to_start(reason))) ||
             // A resumed cell round picks again after REFINE_CUP.
             (!initial_only &&
-                (!resume || demo_stage_ == Stage::InitializeRobot || is_cell_stage(demo_stage_)) &&
+                (!resume || run_.stage == Stage::InitializeRobot || is_cell_stage(run_.stage)) &&
                 !pick_client_->action_ready()) ||
             (!initial_only && request->command != "pick" &&
                 (!demo_cup_module("/approach_cup") || !demo_cup_module("/refine_cup") ||
@@ -194,35 +194,18 @@ void TaskManager::setup_demo_server() {
         RCLCPP_INFO(node_.get_logger(), "Demo command %s accepted",
             handle->get_goal()->command.c_str());
         if (handle->get_goal()->command != "resume") {
-          enter_demo_stage(
-              handle->get_goal()->command == "pick" ? Stage::PickDynamixel : Stage::InitializeRobot);
-          demo_completed_stage_ = Stage::None;
+          run_.start(handle->get_goal()->command, Clock::now());
           demo_cup_inserted_ = false;
           head_settle_started_.reset();
           demo_cup_id_ = handle->get_goal()->cup_id.empty() ? "cup" : handle->get_goal()->cup_id;
           if (auto * place = demo_cup_module("/place_cup")) place->begin_demo_run();
-          demo_pick_only_ = handle->get_goal()->command == "pick";
-          demo_initial_only_ = handle->get_goal()->command == "initial";
-          demo_loop_ = handle->get_goal()->command == "loop"; // Resume keeps it.
-          demo_stop_after_cycle_ = false;
-          demo_cycles_ = 0;
-          demo_rounds_ = demo_total_rounds_ = 0;
-          demo_round_limit_hit_ = false;
-          demo_basket_ = BasketVerdict::Unknown;
-          demo_round_stage_seconds_.clear();
-          demo_cell_seconds_ = demo_cup_seconds_ = 0;
-          demo_stage_seconds_.clear();
           left_return_seconds_ = -1; // A standalone menu 5 return is not this run's.
           cup_fresh_after_.reset();  // A resume keeps it: APPROACH_CUP still needs a new cup.
-          demo_started_ = Clock::now();
         } else {
-          demo_pick_only_ = false;
-          if (demo_round_limit_hit_) demo_rounds_ = 0; // New round batch after CELL_ROUND_LIMIT.
-          demo_round_limit_hit_ = false;
-          demo_stage_entered_ = Clock::now(); // Stage times exclude the operator pause.
+          run_.resume(Clock::now());
         }
         demo_resumable_ = false;
-        demo_detail_ = "Starting " + to_string(demo_stage_);
+        demo_detail_ = "Starting " + to_string(run_.stage);
         context_.set_task("RUNNING", "right_to_left");
       });
 }
@@ -230,8 +213,8 @@ void TaskManager::setup_demo_server() {
 void TaskManager::cancel_demo_motion() {
   pick_client_->cancel_all();
   motion_.discard_prepared();
-  if (demo_stage_ == Stage::Handover) motion_.cancel();
-  if ((demo_stage_ == Stage::InitializeRobot || demo_stage_ == Stage::ReturnInitial) && initial_motion_)
+  if (run_.stage == Stage::Handover) motion_.cancel();
+  if ((run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) && initial_motion_)
     initial_motion_->cancel();
   if (active_cup_motion_ && demo_goal_) active_cup_motion_->cancel();
   cancel_head();
@@ -245,26 +228,26 @@ void TaskManager::start_demo_stage() {
   if (side_waiting_) {
     side_waiting_ = false;
     RCLCPP_INFO(node_.get_logger(), "%s waited %.1f s for the %s arm return",
-        to_string(demo_stage_).c_str(), elapsed(side_wait_started_), side_wait_arm_.c_str());
+        to_string(run_.stage).c_str(), elapsed(side_wait_started_), side_wait_arm_.c_str());
   }
   std::string reason;
-  if (demo_stage_ == Stage::InitializeRobot || demo_stage_ == Stage::ReturnInitial) {
+  if (run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) {
     cancel_head(); // The initial sequence moves the head through MoveIt on the same controller.
     if (!initial_motion_ || !initial_motion_->start(reason)) {
       finish_demo(false, "NOT_READY", reason.empty() ? "Initial pose module missing" : reason, true);
     }
     return;
   }
-  command_head(to_string(demo_stage_)); // Runs beside the stage; its outcome is only logged.
+  command_head(to_string(run_.stage)); // Runs beside the stage; its outcome is only logged.
   // After a cup recovery the right arm is already home: no second right return.
-  if (demo_stage_ == Stage::ApproachCup && side_ && demo_independent_return_ &&
+  if (run_.stage == Stage::ApproachCup && side_ && demo_independent_return_ &&
       !motion_.side_return_started() && !cup_fresh_after_ && !start_side_return(reason)) {
     // Nothing moved: handled like the stage's other failures before motion.
     fail_demo_stage("SIDE_BEFORE_MOTION", reason,
-        demo_can_retry(to_string(demo_stage_), "SIDE_BEFORE_MOTION"));
+        demo_can_retry(to_string(run_.stage), "SIDE_BEFORE_MOTION"));
     return;
   }
-  if (demo_stage_ == Stage::PickDynamixel) {
+  if (run_.stage == Stage::PickDynamixel) {
     if (pick() && pick()->early) { // Requested during REFINE_CUP: take it over instead of a new request.
       pick()->early = false;
       pick()->owned = true;
@@ -286,7 +269,7 @@ void TaskManager::start_demo_stage() {
     if (!error.empty()) finish_demo(false, "STOP_UNCONFIRMED", error);
     return;
   }
-  if (demo_stage_ == Stage::Handover) {
+  if (run_.stage == Stage::Handover) {
     if (!start_handover("right_to_left", reason)) {
       finish_demo(false, "HANDOVER_NOT_READY", reason);
     }
@@ -298,12 +281,12 @@ void TaskManager::start_demo_stage() {
       {Stage::PickCup, {"/pick_cup", "left"}},
       {Stage::HandoverCup, {"/handover_cup", "left"}}, {Stage::PourCup, {"/pour_cup", "right"}},
       {Stage::HandoverCupBack, {"/handover_cup_back", "right"}}, {Stage::PlaceCup, {"/place_cup", "left"}}};
-  const auto stage = cup_stages.find(demo_stage_);
+  const auto stage = cup_stages.find(run_.stage);
   active_cup_motion_ = stage == cup_stages.end() ? nullptr : demo_cup_module(stage->second.first);
   const auto arm = stage == cup_stages.end() ? std::string() : stage->second.second;
   if (demo_independent_return_ &&
-      (demo_stage_ == Stage::HandoverCupBack || demo_stage_ == Stage::PlaceCup) &&
-      !b2_return_ready(reason, demo_stage_ == Stage::HandoverCupBack ? active_cup_motion_ : nullptr)) {
+      (run_.stage == Stage::HandoverCupBack || run_.stage == Stage::PlaceCup) &&
+      !b2_return_ready(reason, run_.stage == Stage::HandoverCupBack ? active_cup_motion_ : nullptr)) {
     finish_demo(false, "NOT_READY", reason, false);
     return;
   }
@@ -312,23 +295,23 @@ void TaskManager::start_demo_stage() {
     return;
   }
   // Recovery: the cup saved before the left arm went home is never used.
-  if (demo_stage_ == Stage::ApproachCup) active_cup_motion_->require_cup_after(cup_fresh_after_);
-  if (demo_stage_ == Stage::PickCup) {
+  if (run_.stage == Stage::ApproachCup) active_cup_motion_->require_cup_after(cup_fresh_after_);
+  if (run_.stage == Stage::PickCup) {
     demo_cup_inserted_ = false;
     if (demo_blend_cup_) blend_cup_pick();
   }
-  if (demo_stage_ == Stage::HandoverCup && demo_cup_inserted_) {
+  if (run_.stage == Stage::HandoverCup && demo_cup_inserted_) {
     RCLCPP_INFO(node_.get_logger(), "HANDOVER_CUP starts at the grasp: PICK_CUP already "
         "inserted the right hand");
     active_cup_motion_->begin_after_insert();
   }
-  if (demo_stage_ == Stage::PlaceCup && demo_independent_return_ &&
+  if (run_.stage == Stage::PlaceCup && demo_independent_return_ &&
       !start_place_return(reason)) {
     active_cup_motion_->cancel();
     fail_demo_stage("SIDE_BEFORE_MOTION", reason, false);
     return;
   }
-  if (demo_stage_ == Stage::RefineCup || (demo_stage_ == Stage::PlaceCup && loop_continues())) {
+  if (run_.stage == Stage::RefineCup || (run_.stage == Stage::PlaceCup && run_.loop_continues())) {
     // The early pick moves the side arm: it waits until the side return has arrived.
     demo_prepare_deferred_ = side_active();
     if (!demo_prepare_deferred_) prepare_pick();
@@ -382,8 +365,8 @@ void TaskManager::on_pick_feedback(const PickRequest & request,
   // The lift's planned end is where HANDOVER starts: prepare its first bundle meanwhile.
   const auto & names = feedback.end_joint_names;
   if (request == pick() && request->owned && !request->handover_prepared &&
-      request->id.run == demo_run_id_ && demo_goal_ && demo_stage_ == Stage::PickDynamixel &&
-      !demo_pick_only_ && !demo_initial_only_ && !demo_cancel_requested_ && !demo_faulted_ &&
+      request->id.run == demo_run_id_ && demo_goal_ && run_.stage == Stage::PickDynamixel &&
+      !run_.pick_only && !run_.initial_only && !demo_cancel_requested_ && !demo_faulted_ &&
       !request->cancel_wanted && feedback.phase == "LIFT" && !names.empty() &&
       names.size() == feedback.end_positions.size()) {
     request->handover_prepared = true;
@@ -398,12 +381,12 @@ void TaskManager::on_pick_result(const PickRequest & request) {
 }
 
 void TaskManager::prepare_pick() {
-  if (!demo_prepare_pick_ || demo_pick_only_ || demo_initial_only_) return;
+  if (!demo_prepare_pick_ || run_.pick_only || run_.initial_only) return;
   std::string reason;
-  if (demo_stage_ == Stage::RefineCup && demo_rounds_ + 1 >= demo_max_cell_rounds_) {
+  if (run_.stage == Stage::RefineCup && run_.rounds + 1 >= demo_max_cell_rounds_) {
     reason = "this round reaches demo.max_cell_rounds";
-  } else if (demo_stage_ == Stage::RefineCup && demo_cells_per_basket_ > 0 &&
-             demo_total_rounds_ + 1 >= demo_cells_per_basket_) {
+  } else if (run_.stage == Stage::RefineCup && demo_cells_per_basket_ > 0 &&
+             run_.total_rounds + 1 >= demo_cells_per_basket_) {
     reason = "this round reaches demo.cells_per_basket";
   } else if (pick_client_->unsettled()) {
     reason = "an earlier pick request is still ending";
@@ -461,7 +444,7 @@ void TaskManager::finish_demo_now(bool success, const std::string & stage_code,
   result->success = success;
   result->error_code = code;
   result->message = detail;
-  result->last_completed_stage = to_string(demo_completed_stage_);
+  result->last_completed_stage = to_string(run_.completed);
   result->holding_state = "UNVERIFIED";
   result->can_resume = demo_resumable_;
   context_.set_task(success ? "SUCCEEDED" : demo_resumable_ ? "WAITING_FOR_OPERATOR" : "FAILED",
@@ -470,7 +453,7 @@ void TaskManager::finish_demo_now(bool success, const std::string & stage_code,
   else if (success) demo_goal_->succeed(result);
   else demo_goal_->abort(result);
   RCLCPP_INFO(node_.get_logger(), "Demo %s: %s", success ? "SUCCEEDED" : "STOPPED", detail.c_str());
-  if (!demo_pick_only_ && !demo_initial_only_) log_demo_summary();
+  if (!run_.pick_only && !run_.initial_only) log_demo_summary();
   demo_goal_.reset();
   place_return_gate_ = false;
   active_cup_motion_ = nullptr;
@@ -483,10 +466,10 @@ void TaskManager::finish_demo_now(bool success, const std::string & stage_code,
 void TaskManager::log_demo_summary() {
   RCLCPP_INFO(node_.get_logger(),
       "Demo summary: rounds %d, cell section %.1f s, cup section %.1f s, total %.1f s",
-      demo_total_rounds_, demo_cell_seconds_, demo_cup_seconds_, elapsed(demo_started_));
-  if (demo_stage_seconds_.empty()) return;
+      run_.total_rounds, run_.cell_seconds, run_.cup_seconds, elapsed(run_.started));
+  if (run_.stage_seconds.empty()) return;
   std::string text; // Each from its stage entry (waits for the other arm included).
-  for (const auto & [stage, value] : demo_stage_seconds_) {
+  for (const auto & [stage, value] : run_.stage_seconds) {
     char part[64];
     std::snprintf(part, sizeof(part), "%s%s %.1f s", text.empty() ? "" : ", ", stage.c_str(),
         value);
@@ -496,9 +479,9 @@ void TaskManager::log_demo_summary() {
 }
 
 void TaskManager::log_cycle_done() {
-  ++demo_cycles_;
-  RCLCPP_INFO(node_.get_logger(), "Cycle %d done in %.1f s: %d cell round(s)", demo_cycles_,
-      elapsed(demo_started_), demo_total_rounds_);
+  ++run_.cycles;
+  RCLCPP_INFO(node_.get_logger(), "Cycle %d done in %.1f s: %d cell round(s)", run_.cycles,
+      elapsed(run_.started), run_.total_rounds);
 }
 
 void TaskManager::tick_place_return_gate() {
@@ -507,11 +490,11 @@ void TaskManager::tick_place_return_gate() {
     if (pick_client_->in_flight() && (!pick() || !pick()->owned)) pick_client_->cancel_all(); // Prepared, unused.
     RCLCPP_WARN(node_.get_logger(), "Loop: %s; RETURN_INITIAL instead of the next pick",
         why.c_str());
-    enter_demo_stage(Stage::ReturnInitial);
-    context_.set_phase(to_string(demo_stage_), to_string(demo_completed_stage_));
-    demo_detail_ = "Starting " + to_string(demo_stage_);
+    run_.enter(Stage::ReturnInitial, Clock::now());
+    context_.set_phase(to_string(run_.stage), to_string(run_.completed));
+    demo_detail_ = "Starting " + to_string(run_.stage);
   };
-  if (demo_stop_after_cycle_) {
+  if (run_.stop_after_cycle) {
     fallback("stop after this cycle requested");
     return;
   }
@@ -538,27 +521,19 @@ void TaskManager::tick_place_return_gate() {
   RCLCPP_INFO(node_.get_logger(), "Loop: place_left_return %s; next cycle starts at the pick",
       side.state == ExecutionState::Succeeded ? "done" : "sent");
   start_next_cycle(); // The next tick starts PICK_DYNAMIXEL beside the left return.
-  context_.set_phase(to_string(demo_stage_), to_string(demo_completed_stage_));
+  context_.set_phase(to_string(run_.stage), to_string(run_.completed));
 }
 
 void TaskManager::start_next_cycle() {
   log_cycle_done();
   log_demo_summary();
-  // Per-cycle records; the robot is already at the initial pose, so INITIALIZE_ROBOT is skipped.
-  demo_rounds_ = demo_total_rounds_ = 0;
-  demo_round_limit_hit_ = false;
-  demo_basket_ = BasketVerdict::Unknown;
-  demo_round_stage_seconds_.clear();
-  demo_cell_seconds_ = demo_cup_seconds_ = 0;
-  demo_stage_seconds_.clear();
-  demo_started_ = Clock::now();
-  enter_demo_stage(Stage::PickDynamixel);
+  run_.start_cycle(Clock::now());
 }
 
 void TaskManager::fail_demo_stage(const std::string & code,
     const std::string & detail, bool retryable) {
   if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") latch_fault(code, detail);
-  const bool operator_only = demo_operator_only(to_string(demo_stage_), code);
+  const bool operator_only = demo_operator_only(to_string(run_.stage), code);
   retryable = (retryable || operator_only) && !demo_faulted_ && !demo_cancel_requested_ &&
               !cup_motion_blocked();
   if (retryable && !operator_only && demo_retries_ < demo_max_retries_) {
@@ -571,7 +546,7 @@ void TaskManager::fail_demo_stage(const std::string & code,
     return;
   }
   if (retryable && side_ &&
-      demo_cup_recovery(to_string(demo_stage_), code, demo_cup_recoveries_, demo_cup_recovery_limit_)) {
+      demo_cup_recovery(to_string(run_.stage), code, demo_cup_recoveries_, demo_cup_recovery_limit_)) {
     start_cup_recovery(detail);
     return;
   }
@@ -605,7 +580,7 @@ void TaskManager::start_cup_recovery(const std::string & detail) {
               std::nullopt,
       std::nullopt, left_return_seconds_};
   demo_detail_ = "CUP_RECOVERY " + count + ": left arm to the initial pose holding the cell";
-  context_.set_phase("CUP_RECOVERY", to_string(demo_completed_stage_));
+  context_.set_phase("CUP_RECOVERY", to_string(run_.completed));
   // left_return has joint steps only: the gripper stays closed on the cell.
   left_return_sequence_ = "left_return";
   left_return_deferred_ = side_active(); // A running right return keeps the slot first.
@@ -625,7 +600,7 @@ void TaskManager::start_cup_via() {
       count.c_str());
   cup_recovery_ = CupRecovery{number, std::nullopt, std::nullopt, left_return_seconds_, true};
   demo_detail_ = "CUP_RECOVERY " + count + ": left arm to left_home_via holding the cell";
-  context_.set_phase("CUP_RECOVERY", to_string(demo_completed_stage_));
+  context_.set_phase("CUP_RECOVERY", to_string(run_.completed));
   // Joint steps only: the gripper stays closed on the cell.
   left_return_sequence_ = kCupRecoverVia;
   left_return_deferred_ = side_active(); // A running return keeps the slot first.
@@ -659,8 +634,8 @@ void TaskManager::tick_cup_recovery() {
     cup_recovery_.reset();
     RCLCPP_INFO(node_.get_logger(), "Cup recovery %s: left arm at left_home_via; starting "
         "APPROACH_CUP", count.c_str());
-    context_.set_phase(to_string(demo_stage_), to_string(demo_completed_stage_));
-    demo_detail_ = "Starting " + to_string(demo_stage_);
+    context_.set_phase(to_string(run_.stage), to_string(run_.completed));
+    demo_detail_ = "Starting " + to_string(run_.stage);
     return;
   }
   if (!recovery.arrived) {
@@ -696,12 +671,12 @@ void TaskManager::tick_cup_recovery() {
   if (!fresh && elapsed(arrived) <= demo_cup_recover_timeout_) return;
   const auto previous = recovery.previous;
   // Inside the round, under the stage that failed (REFINE_CUP, or APPROACH_CUP for a cup view).
-  demo_round_stage_seconds_[to_string(demo_stage_)] += elapsed(demo_stage_entered_);
+  run_.add_round_time(Clock::now());
   cup_fresh_after_ = arrived;
   cup_via_done_ = false; // APPROACH_CUP starts with the via move (start_cup_via).
   cup_recovery_.reset();
   demo_retries_ = 0;
-  enter_demo_stage(Stage::ApproachCup);
+  run_.enter(Stage::ApproachCup, Clock::now());
   if (!fresh) {
     char text[64];
     std::snprintf(text, sizeof(text), "%.1f", demo_cup_recover_timeout_);
@@ -722,25 +697,12 @@ void TaskManager::tick_cup_recovery() {
     RCLCPP_INFO(node_.get_logger(), "Cup recovery %s: new cup at (%.0f, %.0f) mm, no previous "
         "saved cup to compare", count.c_str(), p.x * 1000, p.y * 1000);
   }
-  context_.set_phase(to_string(demo_stage_), to_string(demo_completed_stage_));
-  demo_detail_ = "Starting " + to_string(demo_stage_);
-}
-
-void TaskManager::enter_demo_stage(Stage stage) {
-  demo_stage_ = stage;
-  demo_stage_entered_ = Clock::now();
+  context_.set_phase(to_string(run_.stage), to_string(run_.completed));
+  demo_detail_ = "Starting " + to_string(run_.stage);
 }
 
 void TaskManager::finish_cell_round() {
-  ++demo_rounds_;
-  ++demo_total_rounds_;
-  const auto seconds = [this](const char * stage) {
-    const auto it = demo_round_stage_seconds_.find(stage);
-    return it == demo_round_stage_seconds_.end() ? 0.0 : it->second;
-  };
-  double round_seconds = 0;
-  for (const auto & [stage, value] : demo_round_stage_seconds_) round_seconds += value;
-  demo_cell_seconds_ += round_seconds;
+  const auto round = run_.finish_round();
   char side_text[48] = "not used";
   if (side_return_seconds_ >= 0) {
     std::snprintf(side_text, sizeof(side_text), "%.1f s", side_return_seconds_);
@@ -756,14 +718,13 @@ void TaskManager::finish_cell_round() {
       "Round %d done in %.1f s: PICK_DYNAMIXEL %.1f s, HANDOVER %.1f s, "
       "left APPROACH_CUP %.1f s, REFINE_CUP %.1f s, %s arm return %s, "
       "previous left arm return %s",
-      demo_total_rounds_, round_seconds, seconds("PICK_DYNAMIXEL"), seconds("HANDOVER"),
-      seconds("APPROACH_CUP"), seconds("REFINE_CUP"), side_ ? side_->arm().c_str() : "side",
+      round.number, round.seconds, round.pick, round.handover, round.approach, round.refine,
+      side_ ? side_->arm().c_str() : "side",
       side_text, left_text);
   side_return_seconds_ = left_return_seconds_ = -1;
-  demo_round_stage_seconds_.clear();
   demo_cup_recoveries_ = 0; // Each round gets the full recovery count.
   cup_fresh_after_.reset();
-  enter_demo_stage(Stage::PickDynamixel);
+  run_.enter(Stage::PickDynamixel, Clock::now());
 }
 
 void TaskManager::decide_empty_basket(const std::string & pick_message) {
@@ -774,12 +735,12 @@ void TaskManager::decide_empty_basket(const std::string & pick_message) {
     age = (context_.now() - rclcpp::Time(basket->header.stamp)).seconds();
   }
   const bool fresh = age && *age <= demo_basket_empty_max_age_;
-  demo_basket_ = fresh ? BasketVerdict::EmptyConfirmed : BasketVerdict::Unknown;
+  run_.basket = fresh ? BasketVerdict::EmptyConfirmed : BasketVerdict::Unknown;
   char age_text[32] = "none";
   if (age) std::snprintf(age_text, sizeof(age_text), "%.1f s", *age);
   RCLCPP_INFO(node_.get_logger(),
       "Basket check: %s, rounds completed %d, basket age %s, pick: %s",
-      fresh ? "EMPTY_CONFIRMED" : "UNKNOWN", demo_total_rounds_, age_text, pick_message.c_str());
+      fresh ? "EMPTY_CONFIRMED" : "UNKNOWN", run_.total_rounds, age_text, pick_message.c_str());
   if (!fresh) {
     fail_demo_stage("BASKET_UNKNOWN",
         std::string("Pick found no object but the basket view is ") +
@@ -788,14 +749,13 @@ void TaskManager::decide_empty_basket(const std::string & pick_message) {
         true);
     return;
   }
-  demo_cell_seconds_ += elapsed(demo_stage_entered_);
-  demo_round_stage_seconds_.clear();
+  run_.drop_round(Clock::now());
   demo_stage_active_ = false;
   forget_empty_grasps();
   demo_retries_ = 0;
-  enter_demo_stage(Stage::PickCup);
-  context_.set_phase(to_string(demo_stage_), to_string(demo_completed_stage_));
-  demo_detail_ = "Basket empty confirmed; starting " + to_string(demo_stage_);
+  run_.enter(Stage::PickCup, Clock::now());
+  context_.set_phase(to_string(run_.stage), to_string(run_.completed));
+  demo_detail_ = "Basket empty confirmed; starting " + to_string(run_.stage);
 }
 
 // One demo tick, in this order: a deferred finish, the fault and cancel stops, the side return
@@ -858,19 +818,19 @@ bool TaskManager::finish_between_stages() {
 
 void TaskManager::stop_stage_for_side_failure() {
   const bool handover_fallback = side_failure_ && side_failure_->before_motion &&
-      ((demo_stage_ == Stage::Handover && motion_.side_return_started()) ||
-          (demo_stage_ == Stage::HandoverCupBack && active_cup_motion_ &&
+      ((run_.stage == Stage::Handover && motion_.side_return_started()) ||
+          (run_.stage == Stage::HandoverCupBack && active_cup_motion_ &&
               active_cup_motion_->side_return_started()));
   if (side_failure_ && !handover_fallback && !demo_cancel_requested_ && !side_stage_stop_sent_) {
     side_stage_stop_sent_ = true; // The stage stops; its end reports the side failure.
     if (active_cup_motion_) active_cup_motion_->cancel();
-    if (demo_stage_ == Stage::PickDynamixel) pick_client_->cancel_all(); // Runs beside the left return.
+    if (run_.stage == Stage::PickDynamixel) pick_client_->cancel_all(); // Runs beside the left return.
   }
 }
 
 void TaskManager::start_deferred_prepare() {
   if (demo_prepare_deferred_ && demo_stage_active_ && !side_active() &&
-      (demo_stage_ == Stage::RefineCup || (demo_stage_ == Stage::PlaceCup && loop_continues()))) {
+      (run_.stage == Stage::RefineCup || (run_.stage == Stage::PlaceCup && run_.loop_continues()))) {
     demo_prepare_deferred_ = false;
     if (side_->result().state == ExecutionState::Succeeded) prepare_pick();
   }
@@ -879,35 +839,35 @@ void TaskManager::start_deferred_prepare() {
 bool TaskManager::wait_or_start_stage() {
   // The cell pick runs beside the left return, never beside a right one.
   const bool pick_waits =
-      side_ && demo_stage_ == Stage::PickDynamixel && side_->active_arm() != "left";
-  const bool place_waits_for_stop = side_ && demo_stage_ == Stage::PlaceCup &&
+      side_ && run_.stage == Stage::PickDynamixel && side_->active_arm() != "left";
+  const bool place_waits_for_stop = side_ && run_.stage == Stage::PlaceCup &&
       active_side_sequence_ == "cup_back_right_return" &&
       side_->result().state == ExecutionState::Cancelling;
-  if ((waits_for_side(demo_stage_) || pick_waits || place_waits_for_stop) && side_active()) {
+  if ((waits_for_side(run_.stage) || pick_waits || place_waits_for_stop) && side_active()) {
     if (!side_waiting_) {
       side_waiting_ = true;
       side_wait_started_ = Clock::now();
       side_wait_arm_ = side_->active_arm(); // The next return may start before the log.
-      RCLCPP_INFO(node_.get_logger(), "%s waits for the %s arm return", to_string(demo_stage_).c_str(),
+      RCLCPP_INFO(node_.get_logger(), "%s waits for the %s arm return", to_string(run_.stage).c_str(),
           side_->active_arm().c_str());
     }
-    demo_detail_ = "Waiting for the " + side_->active_arm() + " arm return before " + to_string(demo_stage_);
-  } else if (demo_stage_ == Stage::PickDynamixel && (!pick() || !pick()->early) &&
+    demo_detail_ = "Waiting for the " + side_->active_arm() + " arm return before " + to_string(run_.stage);
+  } else if (run_.stage == Stage::PickDynamixel && (!pick() || !pick()->early) &&
       pick_client_->release_pending()) {
     if (demo_faulted_) {
       finish_demo(false, "PICK_RELEASE_FAILED", "Previous pick release processing is unconfirmed");
       return true;
     }
     demo_detail_ = "Waiting for previous pick release processing confirmation";
-  } else if (demo_stage_ == Stage::PickDynamixel && (!pick() || !pick()->early) && pick_client_->in_flight()) {
+  } else if (run_.stage == Stage::PickDynamixel && (!pick() || !pick()->early) && pick_client_->in_flight()) {
     // A cancelled prepared request is still ending; the backend takes one request at a time.
-    if (elapsed(demo_stage_entered_) > 10.0) {
+    if (elapsed(run_.stage_entered) > 10.0) {
       latch_fault("STOP_UNCONFIRMED", "Cancelled prepared pick request did not end");
       finish_demo_now(false, "STOP_UNCONFIRMED", "Cancelled prepared pick request did not end",
           false);
       return true;
     }
-  } else if (demo_stage_ == Stage::ApproachCup && cup_fresh_after_ && !cup_via_done_ && side_) {
+  } else if (run_.stage == Stage::ApproachCup && cup_fresh_after_ && !cup_via_done_ && side_) {
     start_cup_via(); // Recovery approach (or its resume): left_home_via first.
   } else if (head_settling()) {
     // The initial sequence moves the head itself; it starts once a turning head has stopped.
@@ -919,7 +879,7 @@ bool TaskManager::wait_or_start_stage() {
 
 bool TaskManager::tick_running_stage() {
   StageOutcome outcome;
-  if (demo_stage_ == Stage::PickDynamixel) {
+  if (run_.stage == Stage::PickDynamixel) {
     if (poll_pick_stage(outcome)) return true;
   } else {
     poll_motion_stage(outcome);
@@ -975,10 +935,10 @@ bool TaskManager::poll_pick_stage(StageOutcome & outcome) {
 
 void TaskManager::poll_motion_stage(StageOutcome & outcome) {
   const MotionResult * result = nullptr;
-  if ((demo_stage_ == Stage::InitializeRobot || demo_stage_ == Stage::ReturnInitial) && initial_motion_) {
+  if ((run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) && initial_motion_) {
     initial_motion_->tick();
     if (!initial_motion_->running()) result = &initial_motion_->result();
-  } else if (demo_stage_ == Stage::Handover) {
+  } else if (run_.stage == Stage::Handover) {
     motion_.tick();
     watch_side();
     if (!motion_.running()) result = &motion_.result();
@@ -995,7 +955,7 @@ void TaskManager::poll_motion_stage(StageOutcome & outcome) {
   outcome.success = result->sequence_completed;
   outcome.code = result->code;
   outcome.detail = result->detail;
-  outcome.retryable = demo_can_retry(to_string(demo_stage_), outcome.code);
+  outcome.retryable = demo_can_retry(to_string(run_.stage), outcome.code);
 }
 
 bool TaskManager::apply_stage_outcome(const StageOutcome & outcome) {
@@ -1004,8 +964,8 @@ bool TaskManager::apply_stage_outcome(const StageOutcome & outcome) {
   if (side_failure_ && !demo_cancel_requested_) {
     const auto failure = *side_failure_;
     side_failure_.reset();
-    if (failure.before_motion && demo_stage_ == Stage::ApproachCup) {
-      fail_demo_stage(failure.code, failure.detail, demo_can_retry(to_string(demo_stage_), failure.code));
+    if (failure.before_motion && run_.stage == Stage::ApproachCup) {
+      fail_demo_stage(failure.code, failure.detail, demo_can_retry(to_string(run_.stage), failure.code));
     } else {
       finish_demo(false, failure.code, failure.detail, false);
     }
@@ -1018,7 +978,7 @@ bool TaskManager::apply_stage_outcome(const StageOutcome & outcome) {
         detail.empty() ? "Stopped; grippers unchanged" : detail);
     return true;
   }
-  if (!outcome.success && demo_stage_ == Stage::PickDynamixel && !demo_pick_only_ &&
+  if (!outcome.success && run_.stage == Stage::PickDynamixel && !run_.pick_only &&
       code == "BASKET_EMPTY" && pick()->result && !pick()->result->motion_started &&
       pick()->result->stop_confirmed) {
     decide_empty_basket(detail); // Not a failure or retry when the basket view is fresh.
@@ -1033,30 +993,25 @@ bool TaskManager::apply_stage_outcome(const StageOutcome & outcome) {
 }
 
 void TaskManager::record_stage_success() {
-  const double stage_seconds = elapsed(demo_stage_entered_);
-  // Summed: a cup recovery runs APPROACH_CUP and REFINE_CUP again in the same round.
-  if (is_cell_stage(demo_stage_)) demo_round_stage_seconds_[to_string(demo_stage_)] += stage_seconds;
-  if (is_cup_stage(demo_stage_)) demo_cup_seconds_ += stage_seconds;
-  if (!is_cell_stage(demo_stage_)) demo_stage_seconds_.emplace_back(to_string(demo_stage_), stage_seconds);
-  demo_completed_stage_ = demo_stage_;
+  run_.record_success(Clock::now());
   demo_stage_active_ = false;
   demo_retries_ = 0;
-  if (demo_stage_ == Stage::PickCup || demo_stage_ == Stage::HandoverCup) {
-    demo_cup_inserted_ = demo_stage_ == Stage::PickCup && active_cup_motion_ &&
+  if (run_.stage == Stage::PickCup || run_.stage == Stage::HandoverCup) {
+    demo_cup_inserted_ = run_.stage == Stage::PickCup && active_cup_motion_ &&
                          active_cup_motion_->continued_into_handover();
   }
   active_cup_motion_ = nullptr;
-  if (demo_stage_ == Stage::InitializeRobot || demo_stage_ == Stage::ReturnInitial) {
+  if (run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) {
     head_last_sent_ = "look_middle"; // The initial sequence leaves the head there.
   }
 }
 
 // After a successful stage: where the demo goes next. The next stage starts on a later tick.
 bool TaskManager::enter_next_stage() {
-  const Stage done = demo_stage_;
+  const Stage done = run_.stage;
   // The stage's own steps come first: they set the round counters and the gate DemoFlow reads.
   if (done == Stage::PickDynamixel) {
-    demo_basket_ = BasketVerdict::HasCell;
+    run_.basket = BasketVerdict::HasCell;
     forget_empty_grasps();
   } else if (done == Stage::RefineCup) {
     finish_cell_round(); // Next round picks again; the cup section waits for an empty basket.
@@ -1066,34 +1021,26 @@ bool TaskManager::enter_next_stage() {
       left_return_deferred_ = side_active();
       if (!left_return_deferred_) start_left_return(left_return_sequence_);
     }
-  } else if (done == Stage::PlaceCup && loop_continues() && side_) {
+  } else if (done == Stage::PlaceCup && run_.loop_continues() && side_) {
     // Next cycle without RETURN_INITIAL: the left arm returns beside the next pick.
     left_return_sequence_ = "place_left_return";
     left_return_deferred_ = side_active(); // The right return still running.
     place_return_gate_ = left_return_deferred_ || start_left_return(left_return_sequence_);
   }
-  DemoConditions conditions;
-  conditions.initial_only = demo_initial_only_;
-  conditions.pick_only = demo_pick_only_;
-  conditions.loop = demo_loop_;
-  conditions.stop_after_cycle = demo_stop_after_cycle_;
-  conditions.rounds = demo_rounds_;
-  conditions.total_rounds = demo_total_rounds_;
-  conditions.cells_per_basket = demo_cells_per_basket_;
-  conditions.max_cell_rounds = demo_max_cell_rounds_;
-  conditions.place_return_gate = place_return_gate_;
+  const auto conditions =
+      run_.conditions(demo_cells_per_basket_, demo_max_cell_rounds_, place_return_gate_);
   const auto step = next_demo_step(done, conditions);
   using Kind = DemoStep::Kind;
   if (step.kind == Kind::NextCycle) {
     start_next_cycle();
-  } else if (step.stage != demo_stage_) { // finish_cell_round already entered PICK_DYNAMIXEL.
+  } else if (step.stage != run_.stage) { // finish_cell_round already entered PICK_DYNAMIXEL.
     if (step.stage == Stage::PickCup) forget_empty_grasps();
     if (step.stage == Stage::ReturnInitial && pick_client_->in_flight() &&
         (!pick() || !pick()->owned)) pick_client_->cancel_all(); // Prepared, unused.
-    enter_demo_stage(step.stage);
+    run_.enter(step.stage, Clock::now());
     if (step.stage == Stage::PickCup) {
       RCLCPP_INFO(node_.get_logger(), "Basket check skipped: %d of %d cell rounds done",
-          demo_total_rounds_, demo_cells_per_basket_);
+          run_.total_rounds, demo_cells_per_basket_);
     }
   }
   switch (step.kind) {
@@ -1104,19 +1051,19 @@ bool TaskManager::enter_next_stage() {
       finish_demo(true, "", "Pick complete; resume continues with handover", true);
       return true;
     case Kind::RoundLimit:
-      demo_round_limit_hit_ = true;
+      run_.round_limit_hit = true;
       finish_demo(false, "CELL_ROUND_LIMIT",
-          std::to_string(demo_rounds_) + " cell rounds reached demo.max_cell_rounds; "
+          std::to_string(run_.rounds) + " cell rounds reached demo.max_cell_rounds; "
           "resume picks again with a new round count", true);
       return true;
     case Kind::Completed: {
-      std::string text = std::to_string(demo_total_rounds_) +
+      std::string text = std::to_string(run_.total_rounds) +
           " cell round(s) until the basket was empty, then cup pick, pour, cup handover back "
           "and place completed; both arms at the initial pose; transfers, pour and placement "
           "are not sensor-verified";
-      if (demo_loop_) {
+      if (run_.loop) {
         log_cycle_done();
-        text = "Loop stopped as requested after " + std::to_string(demo_cycles_) +
+        text = "Loop stopped as requested after " + std::to_string(run_.cycles) +
             " cycle(s); last cycle: " + text;
       }
       finish_demo(true, "", text);
@@ -1126,21 +1073,19 @@ bool TaskManager::enter_next_stage() {
     case Kind::NextCycle:
       break;
   }
-  context_.set_phase(to_string(demo_stage_), to_string(demo_completed_stage_));
-  demo_detail_ = "Starting " + to_string(demo_stage_);
+  context_.set_phase(to_string(run_.stage), to_string(run_.completed));
+  demo_detail_ = "Starting " + to_string(run_.stage);
   return false;
 }
 
 void TaskManager::publish_demo_feedback() {
   if (!demo_goal_ || elapsed(last_publish_) < .2) return;
   auto feedback = std::make_shared<DemoAction::Feedback>();
-  feedback->stage = to_string(demo_stage_);
+  feedback->stage = to_string(run_.stage);
   feedback->phase = demo_retry_wait_ ? "RECOVERY_WAIT" : cup_recovery_ ? "CUP_RECOVERY" :
-      demo_stage_ == Stage::PickDynamixel ? (pick() ? pick()->phase : std::string()) :
+      run_.stage == Stage::PickDynamixel ? (pick() ? pick()->phase : std::string()) :
       context_.snapshot().phase;
-  const bool in_round = !demo_pick_only_ && !demo_initial_only_ && is_cell_stage(demo_stage_);
-  feedback->detail = in_round
-      ? "Round " + std::to_string(demo_total_rounds_ + 1) + ": " + demo_detail_ : demo_detail_;
+  feedback->detail = run_.feedback_detail(demo_detail_);
   feedback->retry_count = demo_retries_;
   feedback->holding_state = "UNVERIFIED";
   demo_goal_->publish_feedback(feedback);

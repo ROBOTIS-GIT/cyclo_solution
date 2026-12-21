@@ -70,14 +70,14 @@ void TaskManager::command_head(const std::string & task) {
 }
 
 void TaskManager::command_head_at_phase(const std::string & phase) {
-  const auto key = to_string(demo_stage_) + "/" + phase;
+  const auto key = to_string(run_.stage) + "/" + phase;
   if (key == head_phase_key_) return;
   head_phase_key_ = key;
   if (head_poses_.count(key)) command_head(key);
 }
 
 bool TaskManager::head_settling() {
-  if (demo_stage_ != Stage::InitializeRobot && demo_stage_ != Stage::ReturnInitial) return false;
+  if (run_.stage != Stage::InitializeRobot && run_.stage != Stage::ReturnInitial) return false;
   std::string moving;
   for (const auto & [name, joint] : context_.snapshot().joints) {
     std::string reason;
@@ -95,10 +95,10 @@ bool TaskManager::head_settling() {
   if (!head_settle_started_) {
     head_settle_started_ = Clock::now();
     cancel_head();
-    RCLCPP_INFO(node_.get_logger(), "%s waits for the head to stop: %s", to_string(demo_stage_).c_str(),
+    RCLCPP_INFO(node_.get_logger(), "%s waits for the head to stop: %s", to_string(run_.stage).c_str(),
         moving.c_str());
   }
-  demo_detail_ = "Waiting for the head to stop before " + to_string(demo_stage_);
+  demo_detail_ = "Waiting for the head to stop before " + to_string(run_.stage);
   return true;
 }
 
