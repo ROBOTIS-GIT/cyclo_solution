@@ -8,6 +8,12 @@
 // Phase 5a: HeadDirector alone, without TaskManager.
 namespace demo_1f {
 namespace {
+class Environment : public ::testing::Environment {
+  void SetUp() override { int argc = 0; rclcpp::init(argc, nullptr); }
+  void TearDown() override { rclcpp::shutdown(); }
+};
+auto * environment = ::testing::AddGlobalTestEnvironment(new Environment);
+
 class Port : public HeadCommandPort {
 public:
   std::vector<std::string> commands; // Every send attempt, in order.
@@ -22,9 +28,6 @@ public:
 
 class HeadDirectorTest : public ::testing::Test {
 protected:
-  static void SetUpTestSuite() { rclcpp::init(0, nullptr); }
-  static void TearDownTestSuite() { rclcpp::shutdown(); }
-
   std::unique_ptr<HeadDirector> make(std::vector<rclcpp::Parameter> poses = {
       rclcpp::Parameter("demo.head_poses.look_right",
           std::vector<std::string>{"PICK_DYNAMIXEL", "POUR_CUP/POUR_TILT"}),
