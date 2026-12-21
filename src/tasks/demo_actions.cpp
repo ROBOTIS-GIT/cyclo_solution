@@ -190,7 +190,7 @@ std::string TaskManager::send_pick_goal(bool hold, bool recover, bool skip_last)
     latch_fault("STOP_UNCONFIRMED", "An earlier pick request has no confirmed final stop");
     return "An earlier pick request has no confirmed final stop";
   }
-  drop_grasp_check(); // A new pick: the old grasp no longer matters.
+  grasp_->drop(); // A new pick: the old grasp no longer matters.
   const auto request = std::make_shared<DemoPickRequest>(
       PickClient::RequestId{demo_run_id_, next_request_identity()});
   request->owned = !hold;
@@ -772,12 +772,12 @@ bool TaskManager::poll_pick_stage(StageOutcome & outcome) {
   if (outcome.success && !demo_cancel_requested_ && !side_failure_) {
     if (!pick()->grasp_checked) {
       pick()->grasp_checked = true;
-      start_grasp_check();
+      grasp_->start();
     }
     if (grasp_pending()) {
       outcome.done = false;
       demo_detail_ = "Checking the grasp";
-    } else if (grasp_recover_ && last_grasp_ == GraspState::Empty) {
+    } else if (grasp_->recover() && grasp_->last() == GraspState::Empty) {
       handle_empty_grasp();
       return true;
     }

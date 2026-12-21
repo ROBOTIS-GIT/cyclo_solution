@@ -28,7 +28,7 @@ public:
   static void tick_demo(TaskManager & manager) { manager.tick_demo(); }
   static double side_seconds(const TaskManager & manager) { return manager.side_return_seconds_; }
   static double left_seconds(const TaskManager & manager) { return manager.left_return_seconds_; }
-  static std::optional<GraspState> grasp(const TaskManager & manager) { return manager.last_grasp_; }
+  static std::optional<GraspState> grasp(const TaskManager & manager) { return manager.grasp_->last(); }
   static bool side_failed(const TaskManager & manager) { return manager.side_failure_.has_value(); }
   // Cup recovery: the left arm has arrived and a new cup estimate is awaited.
   static bool cup_waiting(const TaskManager & manager) {
@@ -4317,6 +4317,39 @@ TEST_F(DemoPickClientPrepareTest, ACancelledPreparedPickIsNotTakenOverByTheNextC
   EXPECT_EQ(result.wait_for(0s), std::future_status::timeout);
   auto cancel = client->async_cancel_goal(goal); wait(cancel);
   wait(result);
+}
+
+// Phase 5b: an empty grasp after a released prepared pick sends its recovery pick only once the
+// release has its answer (the backend would refuse a new request before that).
+class DemoPickClientEmptyGraspTest : public DemoGraspRecoverTest {
+protected:
+  void SetUp() override {
+    prepare = true;
+    initial_target = 0; // The right arm reports the initial pose.
+    defer_release_response = true;
+    DemoGraspRecoverTest::SetUp();
+    refine->may_finish = [this] { return early_picks >= refine->runs; };
+  }
+};
+
+TEST_F(DemoPickClientEmptyGraspTest, ARecoveryPickWaitsForTheOpenReleaseAnswer) {
+  cells = 2;
+  answer({1.0, 0.0, 1.0}); // Round 1 holds; round 2's prepared pick is empty; its recovery holds.
+  auto goal = send(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal);
+  for (int i = 0; i < 2000 && TaskManagerTestAccess::grasp(*manager) != GraspState::Empty; ++i) {
+    pump();
+  }
+  ASSERT_EQ(TaskManagerTestAccess::grasp(*manager), GraspState::Empty);
+  ASSERT_TRUE(delayed_release_header && delayed_release_response);
+  for (int i = 0; i < 100; ++i) pump();
+  EXPECT_EQ(std::count(goals.begin(), goals.end(), "recover"), 0);
+  EXPECT_EQ(TaskManagerTestAccess::detail(*manager), "Checking the grasp");
+  EXPECT_EQ(result.wait_for(0s), std::future_status::timeout);
+  release_service->send_response(*delayed_release_header, *delayed_release_response);
+  wait(result);
+  EXPECT_TRUE(result.get().result->success) << result.get().result->message;
+  EXPECT_EQ(std::count(goals.begin(), goals.end(), "recover"), 1);
 }
 
 // Phase 4c: the tick that ends a retry wait only ends it; the stage starts on the next tick.

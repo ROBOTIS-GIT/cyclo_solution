@@ -5,12 +5,11 @@
 #include "demo_1f/core/executor_port.hpp"
 #include "demo_1f/core/head_command_port.hpp"
 #include "demo_1f/core/side_motion_port.hpp"
-#include "demo_1f/tasks/grasp_state.hpp"
+#include "demo_1f/tasks/grasp_checker.hpp"
 #include "demo_1f/tasks/demo_run.hpp"
 #include "demo_1f/tasks/head_director.hpp"
 #include "demo_1f/tasks/pick_client.hpp"
 #include <ffw_vision_msgs/action/pick_dynamixel.hpp>
-#include <ffw_vision_msgs/srv/check_grasp.hpp>
 #include "demo_1f/motions/common/cup_motion.hpp"
 #include "demo_1f/motions/handover/handover_motion.hpp"
 #include "demo_1f/motions/initial/initial_pose_motion.hpp"
@@ -114,33 +113,14 @@ private:
   bool pick_wanted(const PickClient::RequestPtr & request) const;
   void on_pick_feedback(const PickRequest & request, const PickAction::Feedback & feedback);
   void on_pick_result(const PickRequest & request);
-  // Right-hand grasp after a pick; never blocks. PICK_DYNAMIXEL waits for it if grasp_recover_.
-  using CheckGrasp = ffw_vision_msgs::srv::CheckGrasp;
-  struct GraspCheck {
-    rclcpp::Time not_before; // The pick result: the hand has closed and lifted.
-    TimePoint started{}, sent{};
-    bool waiting{false};
-    int requests{0};
-    std::int64_t request_id{0};
-    rclcpp::Client<CheckGrasp>::SharedFuture future;
-    std::string reason{"not asked yet"}; // Why the depth is not measured.
-  };
-  void setup_grasp_check();
-  void start_grasp_check();
-  void tick_grasp_check();
-  void drop_grasp_check();
+  // Right-hand grasp after a pick; never blocks. PICK_DYNAMIXEL waits for it if it may recover.
+  std::unique_ptr<GraspChecker> grasp_; // Created where the grasp check parameters were read.
+  // grasp_check.cpp: what the demo does with the check (the empty-grasp recovery).
   bool grasp_pending() const; // PICK_DYNAMIXEL must wait before it may end.
   void handle_empty_grasp();  // Recover and pick again, or end a single pick (menu 2).
   void forget_empty_grasps();
-  bool grasp_recover_{false};      // demo.grasp_check.recover; false: the check is only logged.
-  int grasp_max_retries_{2};       // Recoveries before the cell is skipped.
   int demo_empty_grasps_{0};       // Consecutive EMPTY picks since the last skip.
   bool demo_skips_active_{false};  // Skipped cells stay left out of the next picks.
-  rclcpp::Client<CheckGrasp>::SharedPtr grasp_client_;
-  GraspLimits grasp_limits_;
-  double grasp_min_valid_{0.5}, grasp_timeout_{1.0};
-  std::optional<GraspCheck> grasp_check_;
-  std::optional<GraspState> last_grasp_; // Result of the last finished check.
   // demo_server.cpp: parameters, services and the /run_demo action callbacks.
   void setup_demo_server();
   rclcpp_action::GoalResponse accept_demo_goal(const DemoAction::Goal & request);
