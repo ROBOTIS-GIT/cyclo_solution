@@ -63,7 +63,7 @@ void TaskManager::stop_demo_for_fault() {
 }
 
 bool TaskManager::demo_busy() const {
-  return demo_goal_ || pick_unsettled() || demo_faulted_;
+  return demo_goal_ || pick_client_->unsettled() || demo_faulted_;
 }
 
 CupMotion * TaskManager::demo_cup_module(const std::string & action) {
@@ -137,8 +137,13 @@ void TaskManager::setup_demo_server() {
             " is back at the initial pose";
         RCLCPP_INFO(node_.get_logger(), "%s", response->message.c_str());
       });
-  pick_client_ = rclcpp_action::create_client<PickAction>(&node_, "/dynamixel_pick/execute");
-  pick_release_client_ = node_.create_client<std_srvs::srv::Trigger>("/dynamixel_pick/release");
+  pick_client_ = std::make_unique<PickClient>(node_, PickClient::Hooks{
+      [this](const PickRequest & request) { return pick_wanted(request); },
+      [this](const PickRequest & request, const PickAction::Feedback & feedback) {
+        on_pick_feedback(request, feedback);
+      },
+      [this](const PickRequest & request) { on_pick_result(request); },
+      [this](const std::string & code, const std::string & detail) { latch_fault(code, detail); }});
   demo_server_ = rclcpp_action::create_server<DemoAction>(&node_, "/run_demo",
       [this](const rclcpp_action::GoalUUID &, std::shared_ptr<const DemoAction::Goal> request) {
         std::string reason;
@@ -156,7 +161,7 @@ void TaskManager::setup_demo_server() {
             // A resumed cell round picks again after REFINE_CUP.
             (!initial_only &&
                 (!resume || demo_stage_ == "INITIALIZE_ROBOT" || is_cell_stage(demo_stage_)) &&
-                !pick_client_->action_server_is_ready()) ||
+                !pick_client_->action_ready()) ||
             (!initial_only && request->command != "pick" &&
                 (!demo_cup_module("/approach_cup") || !demo_cup_module("/refine_cup") ||
                     !demo_cup_module("/pick_cup") || !demo_cup_module("/handover_cup") ||
@@ -182,7 +187,7 @@ void TaskManager::setup_demo_server() {
         goal_start_pending_ = false;
         demo_goal_ = handle;
         demo_run_id_ = next_request_identity();
-        pick_.reset();
+        pick_client_->forget_current(); // A new run has no current request yet.
         side_failure_.reset(); // An earlier run's side outcome is not this run's.
         side_waiting_ = demo_prepare_deferred_ = place_return_gate_ = false;
         demo_cancel_requested_ = shutdown_requested_;
@@ -231,7 +236,7 @@ void TaskManager::setup_demo_server() {
 }
 
 void TaskManager::cancel_demo_motion() {
-  cancel_pick();
+  pick_client_->cancel_all();
   motion_.discard_prepared();
   if (demo_stage_ == "HANDOVER") motion_.cancel();
   if ((demo_stage_ == "INITIALIZE_ROBOT" || demo_stage_ == "RETURN_INITIAL") && initial_motion_)
@@ -268,20 +273,20 @@ void TaskManager::start_demo_stage() {
     return;
   }
   if (demo_stage_ == "PICK_DYNAMIXEL") {
-    if (pick_ && pick_->early) { // Requested during REFINE_CUP: take it over instead of a new request.
-      pick_->early = false;
-      pick_->owned = true;
-      pick_->stage_started_at = demo_stage_started_;
-      pick_->held_at_entry = pick_->holding;
-      if (pick_->result) {
+    if (pick() && pick()->early) { // Requested during REFINE_CUP: take it over instead of a new request.
+      pick()->early = false;
+      pick()->owned = true;
+      pick()->stage_started_at = demo_stage_started_;
+      pick()->held_at_entry = pick()->holding;
+      if (pick()->result) {
         RCLCPP_INFO(node_.get_logger(),
             "Prepared pick: sent %.1f s before PICK_DYNAMIXEL and already finished (%s)",
-            elapsed(pick_->sent_at),
-            pick_->result->error_code.empty() ? "no code" : pick_->result->error_code.c_str());
+            elapsed(pick()->sent_at),
+            pick()->result->error_code.empty() ? "no code" : pick()->result->error_code.c_str());
         return; // tick_demo handles the result as if it arrived now.
       }
-      pick_->release_wanted = true;
-      demo_detail_ = pick_->holding ? "Prepared pick holding; releasing" :
+      pick()->release_wanted = true;
+      demo_detail_ = pick()->holding ? "Prepared pick holding; releasing" :
                                      "Prepared pick still planning";
       return;
     }
@@ -349,57 +354,19 @@ void TaskManager::blend_cup_pick() {
       have_steps ? "the pick module does not support it" : why.c_str());
 }
 
-bool TaskManager::pick_in_flight() const {
-  return std::any_of(pick_requests_.begin(), pick_requests_.end(), [](const auto & request) {
-    return request->pending || request->handle;
-  });
-}
-
-bool TaskManager::pick_action_unsettled() const {
-  return pick_in_flight() || std::any_of(pick_requests_.begin(), pick_requests_.end(),
-      [](const auto & request) {
-        return request->dispatch_unknown || !request->result || !request->result->stop_confirmed;
-      });
-}
-
-bool TaskManager::pick_release_pending() const {
-  return std::any_of(pick_requests_.begin(), pick_requests_.end(), [](const auto & request) {
-    return request->release_sent && !request->release_response_received;
-  });
-}
-
-bool TaskManager::pick_unsettled() const {
-  return pick_action_unsettled() || pick_release_pending();
-}
-
-void TaskManager::maintain_pick_requests() {
-  for (const auto & request : pick_requests_) {
-    poll_pick_release(request);
-  }
-  pick_requests_.erase(std::remove_if(pick_requests_.begin(), pick_requests_.end(),
-      [this](const auto & request) {
-        return request != pick_ && !request->pending && !request->handle &&
-            !request->dispatch_unknown && request->result && request->result->stop_confirmed &&
-            (!request->release_sent || request->release_response_received) &&
-            !request->release_future.valid();
-      }), pick_requests_.end());
-}
-
 std::string TaskManager::send_pick_goal(bool hold, bool recover, bool skip_last) {
-  if (pick_release_pending()) return "An earlier pick release has no processing confirmation";
-  if (demo_faulted_ || pick_unsettled()) {
+  if (pick_client_->release_pending()) return "An earlier pick release has no processing confirmation";
+  if (demo_faulted_ || pick_client_->unsettled()) {
     latch_fault("STOP_UNCONFIRMED", "An earlier pick request has no confirmed final stop");
     return "An earlier pick request has no confirmed final stop";
   }
   drop_grasp_check(); // A new pick: the old grasp no longer matters.
-  const auto request = std::make_shared<PickRequestContext>(
-      PickRequestId{demo_run_id_, next_request_identity()});
+  const auto request = std::make_shared<PickClient::Request>(
+      PickClient::RequestId{demo_run_id_, next_request_identity()});
   request->owned = !hold;
   request->early = request->hold_requested = hold;
   request->sent_at = Clock::now();
   request->stage_started_at = demo_stage_started_;
-  pick_ = request;
-  pick_requests_.push_back(request);
   PickAction::Goal goal;
   goal.execute = true;
   goal.move_to_observe = false; // Full demo initializes first; pick-only uses the operator's current pose.
@@ -407,106 +374,35 @@ std::string TaskManager::send_pick_goal(bool hold, bool recover, bool skip_last)
   goal.recover = recover;
   goal.skip_last = skip_last;
   goal.keep_skips = demo_skips_active_;
-  rclcpp_action::Client<PickAction>::SendGoalOptions options;
-  options.goal_response_callback = [this, request](PickHandle::SharedPtr handle) {
-    on_pick_goal_response(request, handle);
-  };
-  options.feedback_callback = [this, request](PickHandle::SharedPtr,
-      const std::shared_ptr<const PickAction::Feedback> feedback) {
-    on_pick_feedback(request, feedback);
-  };
-  options.result_callback = [this, request](const PickHandle::WrappedResult & result) {
-    on_pick_result(request, result);
-  };
-  try {
-    pick_client_->async_send_goal(goal, options);
-  } catch (const std::exception & error) {
-    request->pending = request->early = false;
-    request->dispatch_unknown = true;
-    latch_fault("STOP_UNCONFIRMED", std::string("Pick dispatch outcome unknown: ") + error.what());
-    return error.what();
-  }
-  return {};
+  return pick_client_->send(request, goal);
 }
 
-void TaskManager::on_pick_goal_response(const PickRequest & request, PickHandle::SharedPtr handle) {
-  if (request->goal_response_received) return;
-  request->goal_response_received = true;
-  request->pending = false;
-  if (request->result_received) return;
-  request->handle = handle;
-  if (!handle) {
-    request->dispatch_unknown = false;
-    request->result_received = true;
-    request->result = std::make_shared<PickAction::Result>();
-    request->result->stop_confirmed = true;
-    request->result->error_code = "PICK_REJECTED";
-    request->result->message = "Pick backend rejected request";
-  } else if (request != pick_ || request->id.run != demo_run_id_ || !demo_goal_ ||
-      demo_cancel_requested_ || demo_faulted_ || request->cancel_wanted) {
-    cancel_pick(request);
-  }
+bool TaskManager::pick_wanted(const PickRequest & request) const {
+  return request->id.run == demo_run_id_ && demo_goal_ && !demo_cancel_requested_ &&
+         !demo_faulted_;
 }
 
+// Inside the feedback callback, so the handover planning starts with the lift itself.
 void TaskManager::on_pick_feedback(const PickRequest & request,
-    PickAction::Feedback::ConstSharedPtr feedback) {
-  if (request->result_received || !feedback) return;
-  request->feedback = feedback;
-  request->holding = request->holding || feedback->phase == "PICK_HOLD";
-  request->phase = feedback->phase;
-  if (request == pick_ && request->id.run == demo_run_id_ && demo_goal_ &&
-      !request->early && !request->cancel_wanted) demo_detail_ = feedback->detail;
+    const PickAction::Feedback & feedback) {
+  if (request == pick() && request->id.run == demo_run_id_ && demo_goal_ &&
+      !request->early && !request->cancel_wanted) demo_detail_ = feedback.detail;
   // The lift's planned end is where HANDOVER starts: prepare its first bundle meanwhile.
-  const auto & names = feedback->end_joint_names;
-  if (request == pick_ && request->owned && !request->handover_prepared &&
+  const auto & names = feedback.end_joint_names;
+  if (request == pick() && request->owned && !request->handover_prepared &&
       request->id.run == demo_run_id_ && demo_goal_ && demo_stage_ == "PICK_DYNAMIXEL" &&
       !demo_pick_only_ && !demo_initial_only_ && !demo_cancel_requested_ && !demo_faulted_ &&
-      !request->cancel_wanted && feedback->phase == "LIFT" && !names.empty() &&
-      names.size() == feedback->end_positions.size()) {
+      !request->cancel_wanted && feedback.phase == "LIFT" && !names.empty() &&
+      names.size() == feedback.end_positions.size()) {
     request->handover_prepared = true;
     std::map<std::string, double> start;
-    for (size_t i = 0; i < names.size(); ++i) start[names[i]] = feedback->end_positions[i];
+    for (size_t i = 0; i < names.size(); ++i) start[names[i]] = feedback.end_positions[i];
     motion_.prepare("right_to_left", start);
   }
 }
 
-void TaskManager::on_pick_result(const PickRequest & request, const PickHandle::WrappedResult & result) {
-  if (request->result_received) return;
-  request->result_received = true;
-  request->handle.reset();
-  request->pending = request->dispatch_unknown = request->holding = false;
-  request->result_code = result.code;
-  if (!result.result) {
-    request->result = std::make_shared<PickAction::Result>();
-    request->result->error_code = "STOP_UNCONFIRMED";
-    request->result->message = "Pick backend returned no result";
-  } else {
-    request->result = std::make_shared<PickAction::Result>(*result.result);
-    if (result.code != rclcpp_action::ResultCode::SUCCEEDED) request->result->success = false;
-  }
-  if (!request->result->stop_confirmed) {
-    latch_fault("STOP_UNCONFIRMED", "Pick request ended without a confirmed stop: " +
-        request->result->message);
-  }
+void TaskManager::on_pick_result(const PickRequest & request) {
   if (request->handover_prepared && !request->result->success) motion_.discard_prepared();
-}
-
-void TaskManager::cancel_pick(const PickRequest & request) {
-  if (!request->cancel_wanted) request->cancel_requested_at = Clock::now();
-  request->cancel_wanted = true; // Acceptance after cancellation still cancels this request's handle.
-  request->early = request->release_wanted = false;
-  if (request->handle && !request->cancel_sent) {
-    request->cancel_sent = true;
-    pick_client_->async_cancel_goal(request->handle);
-  }
-}
-
-void TaskManager::cancel_pick() {
-  for (const auto & request : pick_requests_) {
-    if (request == pick_ || request->pending || request->handle || request->dispatch_unknown ||
-        (request->release_sent && !request->release_response_received))
-      cancel_pick(request);
-  }
 }
 
 void TaskManager::prepare_pick() {
@@ -517,11 +413,11 @@ void TaskManager::prepare_pick() {
   } else if (demo_stage_ == "REFINE_CUP" && demo_cells_per_basket_ > 0 &&
              demo_total_rounds_ + 1 >= demo_cells_per_basket_) {
     reason = "this round reaches demo.cells_per_basket";
-  } else if (pick_unsettled()) {
+  } else if (pick_client_->unsettled()) {
     reason = "an earlier pick request is still ending";
   } else if (demo_cancel_requested_ || demo_faulted_) {
     reason = "demo stopping";
-  } else if (!pick_client_->action_server_is_ready() || !pick_release_client_->service_is_ready()) {
+  } else if (!pick_client_->action_ready() || !pick_client_->release_ready()) {
     reason = "pick backend or /dynamixel_pick/release unavailable";
   } else if (!initial_motion_) {
     reason = "initial pose module missing";
@@ -540,61 +436,12 @@ void TaskManager::prepare_pick() {
   }
 }
 
-void TaskManager::on_pick_release_response(const PickRequest & request,
-    std_srvs::srv::Trigger::Response::SharedPtr response) {
-  if (request->release_response_received) return;
-  request->release_response_received = static_cast<bool>(response);
-  request->release_response = response;
-  if (!response || !response->success) {
-    if (!request->release_timed_out) {
-      request->release_error = "Pick release refused: " +
-          (response ? response->message : std::string("no response"));
-    }
-    if (!response) latch_fault("PICK_RELEASE_FAILED", request->release_error);
-    cancel_pick(request);
-  }
-}
-
-void TaskManager::poll_pick_release(const PickRequest & request) {
-  if (!request->release_future.valid()) return;
-  if (request->release_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-    const auto response = request->release_future.get();
-    request->release_future = {};
-    on_pick_release_response(request, response);
-  } else if (!request->release_timed_out && elapsed(request->release_sent_at) > 5.0) {
-    // A local timeout does not cancel remote service processing or its future response.
-    request->release_timed_out = true;
-    request->release_error = "Pick release unanswered for 5 s";
-    latch_fault("PICK_RELEASE_FAILED", request->release_error);
-    cancel_pick(request);
-  }
-}
-
-void TaskManager::tick_pick_release() {
-  const auto request = pick_;
-  if (!request) return;
-  if (request->release_future.valid()) {
-    poll_pick_release(request);
-    return;
-  }
-  if (!request->release_wanted || !request->holding || !request->handle ||
-      request->cancel_wanted) return;
-  request->release_wanted = false;
-  request->release_sent = true;
-  request->release_sent_at = Clock::now();
-  RCLCPP_INFO(node_.get_logger(),
-      "Prepared pick: released %.1f s after sending; %s when PICK_DYNAMIXEL began",
-      elapsed(request->sent_at), request->held_at_entry ? "already holding" : "still planning");
-  request->release_future = pick_release_client_->async_send_request(
-      std::make_shared<std_srvs::srv::Trigger::Request>()).future.share();
-}
-
 void TaskManager::finish_demo(bool success, const std::string & code,
     const std::string & detail, bool resumable) {
   if (!demo_goal_) return;
-  if (pick_in_flight() && (!pick_ || !pick_->owned)) {
+  if (pick_client_->in_flight() && (!pick() || !pick()->owned)) {
     // A prepared pick request is live: cancel it and finish once its final result is in.
-    cancel_pick();
+    pick_client_->cancel_all();
     if (!demo_finish_) {
       demo_finish_ = DemoFinish{success, code, detail, resumable};
       demo_finish_deadline_ = after(10.0);
@@ -665,7 +512,7 @@ void TaskManager::log_cycle_done() {
 void TaskManager::tick_place_return_gate() {
   const auto fallback = [this](const std::string & why) {
     place_return_gate_ = false;
-    if (pick_in_flight() && (!pick_ || !pick_->owned)) cancel_pick(); // Prepared, unused.
+    if (pick_client_->in_flight() && (!pick() || !pick()->owned)) pick_client_->cancel_all(); // Prepared, unused.
     RCLCPP_WARN(node_.get_logger(), "Loop: %s; RETURN_INITIAL instead of the next pick",
         why.c_str());
     enter_demo_stage("RETURN_INITIAL");
@@ -723,7 +570,7 @@ void TaskManager::fail_demo_stage(const std::string & code,
   retryable = (retryable || operator_only) && !demo_faulted_ && !demo_cancel_requested_ &&
               !cup_motion_blocked();
   if (retryable && !operator_only && demo_retries_ < demo_max_retries_) {
-    if (pick_in_flight() && (!pick_ || !pick_->owned)) cancel_pick(); // REFINE_CUP retry.
+    if (pick_client_->in_flight() && (!pick() || !pick()->owned)) pick_client_->cancel_all(); // REFINE_CUP retry.
     ++demo_retries_;
     demo_stage_active_ = false;
     demo_retry_wait_ = true;
@@ -755,7 +602,7 @@ void TaskManager::start_cup_recovery(const std::string & detail) {
   const auto count = cup_recovery_count(number);
   RCLCPP_WARN(node_.get_logger(), "Cup recovery %s: %s; left arm to the initial pose holding the cell",
       count.c_str(), detail.c_str());
-  if (pick_in_flight() && (!pick_ || !pick_->owned)) cancel_pick(); // As the REFINE_CUP retry.
+  if (pick_client_->in_flight() && (!pick() || !pick()->owned)) pick_client_->cancel_all(); // As the REFINE_CUP retry.
   demo_prepare_deferred_ = false;
   demo_stage_active_ = false;
   active_cup_motion_ = nullptr;
@@ -987,7 +834,7 @@ void TaskManager::tick_demo() {
 
 void TaskManager::finish_deferred_demo() {
   auto finish = *demo_finish_;
-  if (pick_in_flight()) {
+  if (pick_client_->in_flight()) {
     if (Clock::now() < demo_finish_deadline_) return;
     // No final result after cancel: the backend stop is unknown.
     latch_fault("STOP_UNCONFIRMED", "Prepared pick request did not end after cancel");
@@ -995,7 +842,7 @@ void TaskManager::finish_deferred_demo() {
         "Prepared pick request did not end after cancel; " + finish.detail, false);
     return;
   }
-  if (pick_action_unsettled()) {
+  if (pick_client_->action_unsettled()) {
     latch_fault("STOP_UNCONFIRMED", "Prepared pick request has no confirmed final stop");
     finish = {false, "STOP_UNCONFIRMED", finish.detail, false};
   }
@@ -1025,7 +872,7 @@ void TaskManager::stop_stage_for_side_failure() {
   if (side_failure_ && !handover_fallback && !demo_cancel_requested_ && !side_stage_stop_sent_) {
     side_stage_stop_sent_ = true; // The stage stops; its end reports the side failure.
     if (active_cup_motion_) active_cup_motion_->cancel();
-    if (demo_stage_ == "PICK_DYNAMIXEL") cancel_pick(); // Runs beside the left return.
+    if (demo_stage_ == "PICK_DYNAMIXEL") pick_client_->cancel_all(); // Runs beside the left return.
   }
 }
 
@@ -1053,14 +900,14 @@ bool TaskManager::wait_or_start_stage() {
           side_->active_arm().c_str());
     }
     demo_detail_ = "Waiting for the " + side_->active_arm() + " arm return before " + demo_stage_;
-  } else if (demo_stage_ == "PICK_DYNAMIXEL" && (!pick_ || !pick_->early) &&
-      pick_release_pending()) {
+  } else if (demo_stage_ == "PICK_DYNAMIXEL" && (!pick() || !pick()->early) &&
+      pick_client_->release_pending()) {
     if (demo_faulted_) {
       finish_demo(false, "PICK_RELEASE_FAILED", "Previous pick release processing is unconfirmed");
       return true;
     }
     demo_detail_ = "Waiting for previous pick release processing confirmation";
-  } else if (demo_stage_ == "PICK_DYNAMIXEL" && (!pick_ || !pick_->early) && pick_in_flight()) {
+  } else if (demo_stage_ == "PICK_DYNAMIXEL" && (!pick() || !pick()->early) && pick_client_->in_flight()) {
     // A cancelled prepared request is still ending; the backend takes one request at a time.
     if (elapsed(demo_stage_entered_) > 10.0) {
       latch_fault("STOP_UNCONFIRMED", "Cancelled prepared pick request did not end");
@@ -1092,35 +939,35 @@ bool TaskManager::tick_running_stage() {
 
 bool TaskManager::poll_pick_stage(StageOutcome & outcome) {
   if (demo_cancel_requested_) cancel_demo_motion();
-  if (!pick_->result && elapsed(pick_->stage_started_at) > demo_pick_timeout_) {
+  if (!pick()->result && elapsed(pick()->stage_started_at) > demo_pick_timeout_) {
     demo_cancel_requested_ = true;
     cancel_demo_motion();
   }
   // Timeout, operator, shutdown or fault: a cancelled pick gets 10 s for its final result.
-  if (!pick_->result && pick_->cancel_wanted && elapsed(pick_->cancel_requested_at) > 10.0) {
-    const std::string reason = elapsed(pick_->stage_started_at) > demo_pick_timeout_ ?
+  if (!pick()->result && pick()->cancel_wanted && elapsed(pick()->cancel_requested_at) > 10.0) {
+    const std::string reason = elapsed(pick()->stage_started_at) > demo_pick_timeout_ ?
         "Pick backend timed out without a final stop result" :
         "Pick backend sent no final stop result within 10 s of the cancel";
     latch_fault("STOP_UNCONFIRMED", reason);
     finish_demo(false, "STOP_UNCONFIRMED", reason);
     return true;
   }
-  if (!pick_->result) tick_pick_release();
-  if (!pick_->result) return false;
+  if (!pick()->result) pick_client_->tick_release();
+  if (!pick()->result) return false;
   outcome.done = true;
-  outcome.success = pick_->result->success && pick_->result->stop_confirmed;
-  outcome.code = pick_->result->error_code;
-  outcome.detail = pick_->result->message;
-  outcome.retryable = pick_->result->retryable && !pick_->result->motion_started;
-  if (!pick_->release_error.empty()) {
+  outcome.success = pick()->result->success && pick()->result->stop_confirmed;
+  outcome.code = pick()->result->error_code;
+  outcome.detail = pick()->result->message;
+  outcome.retryable = pick()->result->retryable && !pick()->result->motion_started;
+  if (!pick()->release_error.empty()) {
     outcome.success = outcome.retryable = false;
     outcome.code = "PICK_RELEASE_FAILED";
-    outcome.detail = pick_->release_error + "; " + outcome.detail;
+    outcome.detail = pick()->release_error + "; " + outcome.detail;
   }
-  if (!pick_->result->stop_confirmed) outcome.code = "STOP_UNCONFIRMED";
+  if (!pick()->result->stop_confirmed) outcome.code = "STOP_UNCONFIRMED";
   if (outcome.success && !demo_cancel_requested_ && !side_failure_) {
-    if (!pick_->grasp_checked) {
-      pick_->grasp_checked = true;
+    if (!pick()->grasp_checked) {
+      pick()->grasp_checked = true;
       start_grasp_check();
     }
     if (grasp_pending()) {
@@ -1180,8 +1027,8 @@ bool TaskManager::apply_stage_outcome(const StageOutcome & outcome) {
     return true;
   }
   if (!outcome.success && demo_stage_ == "PICK_DYNAMIXEL" && !demo_pick_only_ &&
-      code == "BASKET_EMPTY" && pick_->result && !pick_->result->motion_started &&
-      pick_->result->stop_confirmed) {
+      code == "BASKET_EMPTY" && pick()->result && !pick()->result->motion_started &&
+      pick()->result->stop_confirmed) {
     decide_empty_basket(detail); // Not a failure or retry when the basket view is fresh.
     return false;
   }
@@ -1265,7 +1112,7 @@ bool TaskManager::enter_next_stage() {
     if (place_return_gate_) {
       enter_demo_stage("PICK_DYNAMIXEL");
     } else {
-      if (pick_in_flight() && (!pick_ || !pick_->owned)) cancel_pick(); // Prepared, unused.
+      if (pick_client_->in_flight() && (!pick() || !pick()->owned)) pick_client_->cancel_all(); // Prepared, unused.
       enter_demo_stage("RETURN_INITIAL");
     }
   }
@@ -1295,7 +1142,7 @@ void TaskManager::publish_demo_feedback() {
   auto feedback = std::make_shared<DemoAction::Feedback>();
   feedback->stage = demo_stage_;
   feedback->phase = demo_retry_wait_ ? "RECOVERY_WAIT" : cup_recovery_ ? "CUP_RECOVERY" :
-      demo_stage_ == "PICK_DYNAMIXEL" ? (pick_ ? pick_->phase : std::string()) :
+      demo_stage_ == "PICK_DYNAMIXEL" ? (pick() ? pick()->phase : std::string()) :
       context_.snapshot().phase;
   const bool in_round = !demo_pick_only_ && !demo_initial_only_ && is_cell_stage(demo_stage_);
   feedback->detail = in_round

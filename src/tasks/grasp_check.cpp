@@ -101,7 +101,7 @@ void TaskManager::tick_grasp_check() {
 bool TaskManager::grasp_pending() const {
   if (!grasp_recover_) return false;
   // The recovery is a new pick request: an open release response would refuse it.
-  return grasp_check_ || (last_grasp_ == GraspState::Empty && pick_release_pending() &&
+  return grasp_check_ || (last_grasp_ == GraspState::Empty && pick_client_->release_pending() &&
       !demo_faulted_);
 }
 
@@ -129,7 +129,7 @@ void TaskManager::handle_empty_grasp() {
     finish_demo(false, "STOP_UNCONFIRMED", error);
     return;
   }
-  pick_->stage_started_at = Clock::now(); // demo.pick_timeout counts per request.
+  pick()->stage_started_at = Clock::now(); // demo.pick_timeout counts per request.
   demo_detail_ = skip ? "Empty grasp: skipping this cell" : "Empty grasp: recovering";
 }
 } // namespace demo_1f

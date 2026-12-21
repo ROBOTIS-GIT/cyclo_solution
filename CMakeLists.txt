@@ -103,7 +103,7 @@ add_library(
 )
 # TaskManager owns action routing, arbitration and status reporting.
 add_library(demo_tasks SHARED src/tasks/task_manager.cpp src/tasks/cup_actions.cpp src/tasks/demo_actions.cpp
-  src/tasks/grasp_check.cpp)
+  src/tasks/grasp_check.cpp src/tasks/pick_client.cpp)
 foreach(target demo_runtime demo_motions demo_tasks)
   target_include_directories(
     ${target} PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -210,9 +210,13 @@ if(BUILD_TESTING)
   target_link_libraries(test_demo_task demo_tasks)
   # Cases that wait out the real 5 s release or 10 s stop timeouts run as their own ctest.
   set(demo_task_long_tests "DemoLong*:DemoPrepareTest.LateStopAfterPreparedCancelTimeoutCleansOnlyItsRetainedRequest:DemoDeferredReleaseTest.ResultBeforeReleaseTimeoutStillLatchesFaultAndRetainsLateResponse:DemoDeferredProcessingTest.TimeoutCancelsPickButDoesNotCancelRemoteReleaseProcessing")
-  set_tests_properties(test_demo_task PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=151;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST;GTEST_FILTER=-${demo_task_long_tests}")
+  # PickClient callback cases (refactoring Phase 2) keep the default target's time as it was.
+  set(demo_task_pick_tests "DemoPickClient*")
+  set_tests_properties(test_demo_task PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=151;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST;GTEST_FILTER=-${demo_task_long_tests}:${demo_task_pick_tests}")
   ament_add_gtest_test(test_demo_task TEST_NAME test_demo_task_long TIMEOUT 120)
   set_tests_properties(test_demo_task_long PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=153;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST;GTEST_FILTER=${demo_task_long_tests}")
+  ament_add_gtest_test(test_demo_task TEST_NAME test_demo_task_pick TIMEOUT 60)
+  set_tests_properties(test_demo_task_pick PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=154;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST;GTEST_FILTER=${demo_task_pick_tests}")
   ament_add_gtest(test_cup test/test_cup.cpp test/test_cup_tf.cpp test/test_tcp_roll.cpp TIMEOUT 60)
   target_link_libraries(test_cup demo_tasks)
   ament_target_dependencies(test_cup pluginlib)

@@ -382,7 +382,7 @@ bool TaskManager::can_shutdown() const {
   // A fault does not wait for pick or release requests (remote, unbounded), only for the arms to
   // stop: the executor's cancel_timeout ends each wait as StopUnconfirmed.
   if (demo_faulted_ && !demo_goal_) return !side_active() && !main_motion_active();
-  return !demo_goal_ && !pick_unsettled() && !goal_start_pending_ && !active_goal_handle_ &&
+  return !demo_goal_ && !pick_client_->unsettled() && !goal_start_pending_ && !active_goal_handle_ &&
          !motion_.running() && !side_active() &&
          (!initial_motion_ || !initial_motion_->running()) && !cup_goal_ &&
          std::none_of(cup_motions_.begin(), cup_motions_.end(), [](const auto & module) {
@@ -391,7 +391,7 @@ bool TaskManager::can_shutdown() const {
 }
 
 void TaskManager::tick() {
-  maintain_pick_requests();
+  pick_client_->maintain();
   tick_grasp_check();
   if (side_) side_->tick(); // Progresses even when no module runs.
   watch_side();

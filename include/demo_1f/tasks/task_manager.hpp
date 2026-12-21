@@ -6,6 +6,7 @@
 #include "demo_1f/core/head_command_port.hpp"
 #include "demo_1f/core/side_motion_port.hpp"
 #include "demo_1f/tasks/grasp_state.hpp"
+#include "demo_1f/tasks/pick_client.hpp"
 #include <ffw_vision_msgs/action/pick_dynamixel.hpp>
 #include <ffw_vision_msgs/srv/check_grasp.hpp>
 #include "demo_1f/motions/common/cup_motion.hpp"
@@ -44,8 +45,7 @@ private:
   friend class TaskManagerTestAccess;
   using DemoAction = demo_1f::action::RunDemo;
   using DemoHandle = rclcpp_action::ServerGoalHandle<DemoAction>;
-  using PickAction = ffw_vision_msgs::action::PickDynamixel;
-  using PickHandle = rclcpp_action::ClientGoalHandle<PickAction>;
+  using PickAction = PickClient::Action;
   void load_head_poses(); // demo.head_poses.<pose>: [tasks]; unlisted tasks look middle.
   std::string head_pose_for_task(const std::string & task) const;
   std::map<std::string, std::string> head_poses_; // task -> pose
@@ -100,48 +100,12 @@ private:
   std::string left_return_sequence_{"left_return"}; // The deferred left return.
   double left_return_seconds_{-1};   // Last left return, reported in the next round summary.
   std::optional<SideFailure> side_failure_;
-  struct PickRequestId {
-    std::uint64_t run;
-    std::uint64_t request;
-    bool operator==(const PickRequestId & other) const {
-      return run == other.run && request == other.request;
-    }
-  };
-  struct PickRequestContext {
-    explicit PickRequestContext(PickRequestId value) : id(value) {}
-    const PickRequestId id;
-    bool pending{true}, goal_response_received{false}, result_received{false};
-    bool dispatch_unknown{false};
-    PickHandle::SharedPtr handle;
-    PickAction::Feedback::ConstSharedPtr feedback;
-    PickAction::Result::SharedPtr result;
-    rclcpp_action::ResultCode result_code{rclcpp_action::ResultCode::UNKNOWN};
-    bool cancel_wanted{false}, cancel_sent{false};
-    bool owned{false}; // PICK_DYNAMIXEL has taken over this request.
-    bool early{false}; // REFINE_CUP requested this pick before stage takeover.
-    bool hold_requested{false}, holding{false}, held_at_entry{false};
-    bool release_wanted{false}, release_sent{false}, release_response_received{false};
-    bool release_timed_out{false};
-    bool grasp_checked{false}; // The grasp check of this pick was started.
-    bool handover_prepared{false}; // LIFT feedback asked for the handover's first bundle.
-    std::string phase{"PICK_STARTING"}, release_error;
-    std_srvs::srv::Trigger::Response::SharedPtr release_response;
-    rclcpp::Client<std_srvs::srv::Trigger>::SharedFuture release_future;
-    TimePoint sent_at{}, stage_started_at{}, cancel_requested_at{}, release_sent_at{};
-  };
-  using PickRequest = std::shared_ptr<PickRequestContext>;
-  bool pick_in_flight() const;
-  bool pick_action_unsettled() const;
-  bool pick_release_pending() const;
-  bool pick_unsettled() const;
-  void maintain_pick_requests();
-  void cancel_pick(const PickRequest & request);
-  void on_pick_goal_response(const PickRequest & request, PickHandle::SharedPtr handle);
-  void on_pick_feedback(const PickRequest & request, PickAction::Feedback::ConstSharedPtr feedback);
-  void on_pick_result(const PickRequest & request, const PickHandle::WrappedResult & result);
-  void on_pick_release_response(const PickRequest & request,
-      std_srvs::srv::Trigger::Response::SharedPtr response);
-  void poll_pick_release(const PickRequest & request);
+  using PickRequest = PickClient::RequestPtr;
+  std::unique_ptr<PickClient> pick_client_; // Created with the demo server.
+  const PickRequest & pick() const { return pick_client_->current(); }
+  bool pick_wanted(const PickRequest & request) const;
+  void on_pick_feedback(const PickRequest & request, const PickAction::Feedback & feedback);
+  void on_pick_result(const PickRequest & request);
   // Right-hand grasp after a pick; never blocks. PICK_DYNAMIXEL waits for it if grasp_recover_.
   using CheckGrasp = ffw_vision_msgs::srv::CheckGrasp;
   struct GraspCheck {
@@ -197,17 +161,12 @@ private:
   void finish_demo_now(bool success, const std::string & code, const std::string & detail,
       bool resumable);
   std::string send_pick_goal(bool hold, bool recover = false, bool skip_last = false); // '' when sent, else why (demo faulted).
-  void cancel_pick();
   void prepare_pick();
-  void tick_pick_release();
   void fail_demo_stage(const std::string & code, const std::string & detail, bool retryable);
   CupMotion * demo_cup_module(const std::string & action);
   bool demo_busy() const;
   rclcpp_action::Server<DemoAction>::SharedPtr demo_server_;
-  rclcpp_action::Client<PickAction>::SharedPtr pick_client_;
   std::shared_ptr<DemoHandle> demo_goal_;
-  PickRequest pick_;
-  std::vector<PickRequest> pick_requests_;
   std::uint64_t demo_run_id_{0};
   bool demo_stage_active_{false};
   bool demo_retry_wait_{false}, demo_resumable_{false}, demo_pick_only_{false};
@@ -250,7 +209,6 @@ private:
 
   // PICK_DYNAMIXEL requested at REFINE_CUP start; held before motion until released.
   bool demo_prepare_pick_{false};
-  rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr pick_release_client_;
   struct DemoFinish {
     bool success;
     std::string code, detail;

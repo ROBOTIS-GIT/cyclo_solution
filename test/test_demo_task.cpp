@@ -15,7 +15,7 @@ public:
   using Request = TaskManager::PickRequest;
   static void remove_side(TaskManager & manager) { manager.side_ = nullptr; }
   static bool waits_for_side(const std::string & stage) { return TaskManager::waits_for_side(stage); }
-  static Request current(const TaskManager & manager) { return manager.pick_; }
+  static Request current(const TaskManager & manager) { return manager.pick(); }
   static std::uint64_t run(const TaskManager & manager) { return manager.demo_run_id_; }
   static std::string detail(const TaskManager & manager) { return manager.demo_detail_; }
   static std::string stage(const TaskManager & manager) { return manager.demo_stage_; }
@@ -28,20 +28,25 @@ public:
   static bool cup_waiting(const TaskManager & manager) {
     return manager.cup_recovery_ && manager.cup_recovery_->arrived.has_value();
   }
+  // The same entry points the pick action and release callbacks call.
   static void feedback(TaskManager & manager, const Request & request,
       ffw_vision_msgs::action::PickDynamixel::Feedback::ConstSharedPtr feedback) {
-    manager.on_pick_feedback(request, feedback);
+    manager.pick_client_->on_feedback(request, feedback);
+  }
+  static void goal_response(TaskManager & manager, const Request & request,
+      PickClient::Handle::SharedPtr handle) {
+    manager.pick_client_->on_goal_response(request, handle);
   }
   static void result(TaskManager & manager, const Request & request,
       const rclcpp_action::ClientGoalHandle<ffw_vision_msgs::action::PickDynamixel>::WrappedResult & result) {
-    manager.on_pick_result(request, result);
+    manager.pick_client_->on_result(request, result);
   }
   static void latch(TaskManager & manager, const std::string & code, const std::string & detail) {
     manager.latch_fault(code, detail);
   }
   static void release(TaskManager & manager, const Request & request,
       std_srvs::srv::Trigger::Response::SharedPtr response) {
-    manager.on_pick_release_response(request, response);
+    manager.pick_client_->on_release_response(request, response);
   }
 };
 
@@ -4207,6 +4212,71 @@ TEST_F(DemoLongPickTimeoutTest, NoFinalResultAfterTheTimeoutLatchesAFaultThatALa
     EXPECT_FALSE(send(command)) << command;
   }
   EXPECT_TRUE(manager->can_shutdown());
+}
+
+// Phase 2: PickClient callbacks. Run by test_demo_task_pick, not the default target.
+class DemoPickClientTest : public DemoTest {};
+
+TEST_F(DemoPickClientTest, LiftFeedbackPreparesTheHandoverInsideTheCallback) {
+  stall_pick = true;
+  auto goal = send(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(stalled_pick());
+  ASSERT_TRUE(executor.prepared.empty());
+  // The callback PickClient registers with the action client; nothing is pumped after it.
+  TaskManagerTestAccess::feedback(*manager, TaskManagerTestAccess::current(*manager),
+      pick_feedback("LIFT", {"right_joint"}, {.3}));
+  ASSERT_EQ(executor.prepared.size(), 1u);
+  EXPECT_EQ(executor.prepared_starts[0], (std::map<std::string, double>{{"right_joint", .3}}));
+  stall_pick = false;
+  ++cell_picks; // This stalled pick took the cell.
+  auto picked = std::make_shared<Pick::Result>();
+  picked->success = picked->stop_confirmed = true;
+  pending_pick->succeed(picked);
+  pending_pick.reset();
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_TRUE(result.get().result->success);
+  EXPECT_EQ(executor.prepared.size(), 1u);
+}
+
+TEST_F(DemoPickClientTest, RepeatedGoalResponseAndResultKeepTheFirst) {
+  stall_pick = true;
+  auto goal = send("pick"); ASSERT_TRUE(goal);
+  for (int i = 0; i < 500; ++i) {
+    const auto current = TaskManagerTestAccess::current(*manager);
+    if (pending_pick && current && current->handle) break;
+    pump();
+  }
+  const auto request = TaskManagerTestAccess::current(*manager);
+  ASSERT_TRUE(pending_pick && request && request->handle);
+  const auto handle = request->handle;
+  TaskManagerTestAccess::goal_response(*manager, request, nullptr); // Not a rejection now.
+  EXPECT_EQ(request->handle, handle);
+  EXPECT_FALSE(request->result);
+  EXPECT_FALSE(request->cancel_wanted);
+  auto picked = std::make_shared<Pick::Result>();
+  picked->success = picked->stop_confirmed = true;
+  pending_pick->succeed(picked);
+  pending_pick.reset();
+  auto result = client->async_get_result(goal); wait(result);
+  ASSERT_TRUE(result.get().result->success);
+  ASSERT_TRUE(request->result);
+  const auto first = request->result;
+  const auto phase = request->phase;
+  rclcpp_action::ClientGoalHandle<Pick>::WrappedResult repeated;
+  repeated.code = rclcpp_action::ResultCode::ABORTED;
+  repeated.result = std::make_shared<Pick::Result>(); // No confirmed stop: would latch a fault.
+  repeated.result->error_code = "REPEATED_RESULT";
+  TaskManagerTestAccess::result(*manager, request, repeated);
+  TaskManagerTestAccess::feedback(*manager, request, pick_feedback("LIFT", {"right_joint"}, {.3}));
+  EXPECT_EQ(request->result, first);
+  EXPECT_TRUE(request->result->success);
+  EXPECT_EQ(request->phase, phase);
+  EXPECT_FALSE(manager->demo_faulted());
+  EXPECT_TRUE(executor.prepared.empty());
+  stall_pick = false; // Settled: the next pick may start.
+  auto next = send("pick"); ASSERT_TRUE(next);
+  auto next_result = client->async_get_result(next); wait(next_result);
+  EXPECT_TRUE(next_result.get().result->success);
 }
 } // namespace
 } // namespace demo_1f
