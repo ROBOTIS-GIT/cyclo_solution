@@ -101,10 +101,24 @@ private:
   std::string left_return_sequence_{"left_return"}; // The deferred left return.
   double left_return_seconds_{-1};   // Last left return, reported in the next round summary.
   std::optional<SideFailure> side_failure_;
-  using PickRequest = PickClient::RequestPtr;
+  // A pick request with the demo's notes on it. Every request the demo sends is one.
+  struct DemoPickRequest : PickClient::Request {
+    using Request::Request;
+    bool owned{false}; // PICK_DYNAMIXEL has taken over this request.
+    bool early{false}; // REFINE_CUP requested this pick before stage takeover; a cancel clears it.
+    bool held_at_entry{false};
+    bool grasp_checked{false};     // The grasp check of this pick was started.
+    bool handover_prepared{false}; // LIFT feedback asked for the handover's first bundle.
+    TimePoint stage_started_at{};
+  };
+  using PickRequest = std::shared_ptr<DemoPickRequest>;
+  // PickClient's requests here all come from send_pick_goal(): the cast is safe.
+  static PickRequest demo_pick(const PickClient::RequestPtr & request) {
+    return std::static_pointer_cast<DemoPickRequest>(request);
+  }
   std::unique_ptr<PickClient> pick_client_; // Created with the demo server.
-  const PickRequest & pick() const { return pick_client_->current(); }
-  bool pick_wanted(const PickRequest & request) const;
+  PickRequest pick() const { return demo_pick(pick_client_->current()); }
+  bool pick_wanted(const PickClient::RequestPtr & request) const;
   void on_pick_feedback(const PickRequest & request, const PickAction::Feedback & feedback);
   void on_pick_result(const PickRequest & request);
   // Right-hand grasp after a pick; never blocks. PICK_DYNAMIXEL waits for it if grasp_recover_.

@@ -4284,5 +4284,38 @@ TEST_F(DemoPickClientTest, RepeatedGoalResponseAndResultKeepTheFirst) {
   auto next_result = client->async_get_result(next); wait(next_result);
   EXPECT_TRUE(next_result.get().result->success);
 }
+
+// Phase 4b: a cancel clears early (PickClient's cancelled hook), so the next PICK_DYNAMIXEL never
+// takes over a cancelled prepared pick. Without a left return, PLACE_CUP cancels the next
+// cycle's prepared pick and RETURN_INITIAL follows; the next cycle then sends its own pick.
+class DemoPickClientPrepareTest : public DemoPrepareTest {};
+
+TEST_F(DemoPickClientPrepareTest, ACancelledPreparedPickIsNotTakenOverByTheNextCycle) {
+  ASSERT_FALSE(side.left_supported); // No left side return: PLACE_CUP ends in RETURN_INITIAL.
+  cells = 1;
+  pour->may_finish = [this] { cell_picks = 0; return true; }; // Pouring refills the basket.
+  auto goal = send("loop"); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal);
+  const auto end = std::chrono::steady_clock::now() + 5s;
+  while (picks < 4 && result.wait_for(0s) != std::future_status::ready &&
+         std::chrono::steady_clock::now() < end) pump();
+  ASSERT_EQ(picks, 4) << "events: " << ::testing::PrintToString(events);
+  ASSERT_EQ(cancelled_pick_ids.size(), 1u); // PLACE_CUP's prepared pick.
+  const auto cancelled = observed_requests[2];
+  ASSERT_TRUE(cancelled && cancelled->hold_requested);
+  EXPECT_TRUE(cancelled->cancel_wanted);
+  EXPECT_FALSE(cancelled->early);
+  EXPECT_FALSE(cancelled->owned);
+  const auto next = observed_requests[3]; // Cycle 2's own pick.
+  ASSERT_TRUE(next);
+  EXPECT_NE(next, cancelled);
+  EXPECT_TRUE(next->owned);
+  EXPECT_FALSE(next->hold_requested);
+  EXPECT_EQ(place->runs, 1);
+  EXPECT_EQ(initial_runs(executor), 2); // INITIALIZE_ROBOT, then RETURN_INITIAL after PLACE_CUP.
+  EXPECT_EQ(result.wait_for(0s), std::future_status::timeout);
+  auto cancel = client->async_cancel_goal(goal); wait(cancel);
+  wait(result);
+}
 } // namespace
 } // namespace demo_1f

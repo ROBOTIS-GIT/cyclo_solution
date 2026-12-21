@@ -12,6 +12,7 @@
 
 namespace demo_1f {
 class TaskManagerTestAccess;
+class PickClientTestAccess;
 
 // The dynamixel pick backend (/dynamixel_pick/execute and /release) seen from the demo: one
 // request per goal, with its own identity, callbacks, cancel, hold/release and stop
@@ -45,13 +46,6 @@ public:
     std_srvs::srv::Trigger::Response::SharedPtr release_response;
     rclcpp::Client<std_srvs::srv::Trigger>::SharedFuture release_future;
     TimePoint sent_at{}, cancel_requested_at{}, release_sent_at{};
-    // The demo's notes on this request; the client only clears early on cancel.
-    bool owned{false}; // PICK_DYNAMIXEL has taken over this request.
-    bool early{false}; // REFINE_CUP requested this pick before stage takeover.
-    bool held_at_entry{false};
-    bool grasp_checked{false};     // The grasp check of this pick was started.
-    bool handover_prepared{false}; // LIFT feedback asked for the handover's first bundle.
-    TimePoint stage_started_at{};
   };
   using RequestPtr = std::shared_ptr<Request>;
   struct Hooks {
@@ -62,6 +56,8 @@ public:
     std::function<void(const RequestPtr &)> result;
     // A stop or release the backend did not confirm.
     std::function<void(const std::string & code, const std::string & detail)> fault;
+    // cancel() was asked for this request (also for a late acceptance or a release failure).
+    std::function<void(const RequestPtr &)> cancelled;
   };
 
   PickClient(rclcpp::Node & node, Hooks hooks);
@@ -78,10 +74,11 @@ public:
   void cancel(const RequestPtr & request);
   void cancel_all(); // The current request and every one still running or releasing.
   void maintain();   // Each tick: release answers and timeouts, then drop settled old requests.
-  void tick_release(); // The current request: send its wanted release once it holds.
+  bool tick_release(); // The current request: send its wanted release once it holds; true: sent now.
 
 private:
   friend class TaskManagerTestAccess;
+  friend class PickClientTestAccess;
   void on_goal_response(const RequestPtr & request, Handle::SharedPtr handle);
   void on_feedback(const RequestPtr & request, Action::Feedback::ConstSharedPtr feedback);
   void on_result(const RequestPtr & request, const Handle::WrappedResult & result);
@@ -89,7 +86,6 @@ private:
       std_srvs::srv::Trigger::Response::SharedPtr response);
   void poll_release(const RequestPtr & request);
 
-  rclcpp::Node & node_;
   Hooks hooks_;
   rclcpp_action::Client<Action>::SharedPtr action_;
   rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr release_;

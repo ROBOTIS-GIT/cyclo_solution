@@ -130,12 +130,14 @@ void TaskManager::setup_demo_server() {
         RCLCPP_INFO(node_.get_logger(), "%s", response->message.c_str());
       });
   pick_client_ = std::make_unique<PickClient>(node_, PickClient::Hooks{
-      [this](const PickRequest & request) { return pick_wanted(request); },
-      [this](const PickRequest & request, const PickAction::Feedback & feedback) {
-        on_pick_feedback(request, feedback);
+      [this](const PickClient::RequestPtr & request) { return pick_wanted(request); },
+      [this](const PickClient::RequestPtr & request, const PickAction::Feedback & feedback) {
+        on_pick_feedback(demo_pick(request), feedback);
       },
-      [this](const PickRequest & request) { on_pick_result(request); },
-      [this](const std::string & code, const std::string & detail) { latch_fault(code, detail); }});
+      [this](const PickClient::RequestPtr & request) { on_pick_result(demo_pick(request)); },
+      [this](const std::string & code, const std::string & detail) { latch_fault(code, detail); },
+      // A cancelled prepared pick is never taken over (REFINE_CUP retry, cup recovery).
+      [](const PickClient::RequestPtr & request) { demo_pick(request)->early = false; }});
   demo_server_ = rclcpp_action::create_server<DemoAction>(&node_, "/run_demo",
       [this](const rclcpp_action::GoalUUID &, std::shared_ptr<const DemoAction::Goal> request) {
         std::string reason;
@@ -336,7 +338,7 @@ std::string TaskManager::send_pick_goal(bool hold, bool recover, bool skip_last)
     return "An earlier pick request has no confirmed final stop";
   }
   drop_grasp_check(); // A new pick: the old grasp no longer matters.
-  const auto request = std::make_shared<PickClient::Request>(
+  const auto request = std::make_shared<DemoPickRequest>(
       PickClient::RequestId{demo_run_id_, next_request_identity()});
   request->owned = !hold;
   request->early = request->hold_requested = hold;
@@ -349,10 +351,12 @@ std::string TaskManager::send_pick_goal(bool hold, bool recover, bool skip_last)
   goal.recover = recover;
   goal.skip_last = skip_last;
   goal.keep_skips = demo_skips_active_;
-  return pick_client_->send(request, goal);
+  const auto error = pick_client_->send(request, goal);
+  if (request->dispatch_unknown) request->early = false; // Never taken over.
+  return error;
 }
 
-bool TaskManager::pick_wanted(const PickRequest & request) const {
+bool TaskManager::pick_wanted(const PickClient::RequestPtr & request) const {
   return request->id.run == demo_run_id_ && demo_goal_ && !demo_cancel_requested_ &&
          !demo_faulted_;
 }
@@ -904,7 +908,11 @@ bool TaskManager::poll_pick_stage(StageOutcome & outcome) {
     finish_demo(false, "STOP_UNCONFIRMED", reason);
     return true;
   }
-  if (!pick()->result) pick_client_->tick_release();
+  if (!pick()->result && pick_client_->tick_release()) {
+    RCLCPP_INFO(node_.get_logger(),
+        "Prepared pick: released %.1f s after sending; %s when PICK_DYNAMIXEL began",
+        elapsed(pick()->sent_at), pick()->held_at_entry ? "already holding" : "still planning");
+  }
   if (!pick()->result) return false;
   outcome.done = true;
   outcome.success = pick()->result->success && pick()->result->stop_confirmed;

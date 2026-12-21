@@ -4,7 +4,7 @@
 
 namespace demo_1f {
 PickClient::PickClient(rclcpp::Node & node, Hooks hooks)
-    : node_(node), hooks_(std::move(hooks)),
+    : hooks_(std::move(hooks)),
       action_(rclcpp_action::create_client<Action>(&node, "/dynamixel_pick/execute")),
       release_(node.create_client<std_srvs::srv::Trigger>("/dynamixel_pick/release")) {}
 
@@ -57,7 +57,7 @@ std::string PickClient::send(const RequestPtr & request, const Action::Goal & go
   try {
     action_->async_send_goal(goal, options);
   } catch (const std::exception & error) {
-    request->pending = request->early = false;
+    request->pending = false;
     request->dispatch_unknown = true;
     hooks_.fault("STOP_UNCONFIRMED", std::string("Pick dispatch outcome unknown: ") + error.what());
     return error.what();
@@ -116,7 +116,8 @@ void PickClient::on_result(const RequestPtr & request, const Handle::WrappedResu
 void PickClient::cancel(const RequestPtr & request) {
   if (!request->cancel_wanted) request->cancel_requested_at = Clock::now();
   request->cancel_wanted = true; // Acceptance after cancellation still cancels this request's handle.
-  request->early = request->release_wanted = false;
+  request->release_wanted = false;
+  hooks_.cancelled(request);
   if (request->handle && !request->cancel_sent) {
     request->cancel_sent = true;
     action_->async_cancel_goal(request->handle);
@@ -161,22 +162,20 @@ void PickClient::poll_release(const RequestPtr & request) {
   }
 }
 
-void PickClient::tick_release() {
+bool PickClient::tick_release() {
   const auto request = current_;
-  if (!request) return;
+  if (!request) return false;
   if (request->release_future.valid()) {
     poll_release(request);
-    return;
+    return false;
   }
   if (!request->release_wanted || !request->holding || !request->handle ||
-      request->cancel_wanted) return;
+      request->cancel_wanted) return false;
   request->release_wanted = false;
   request->release_sent = true;
   request->release_sent_at = Clock::now();
-  RCLCPP_INFO(node_.get_logger(),
-      "Prepared pick: released %.1f s after sending; %s when PICK_DYNAMIXEL began",
-      elapsed(request->sent_at), request->held_at_entry ? "already holding" : "still planning");
   request->release_future = release_->async_send_request(
       std::make_shared<std_srvs::srv::Trigger::Request>()).future.share();
+  return true;
 }
 } // namespace demo_1f
