@@ -9,7 +9,7 @@ TaskManager::TaskManager(rclcpp::Node & node,
     HandoverMotion & motion,
     std::vector<CupMotionRegistration> cup_motions, InitialPoseMotion * initial_motion,
     HeadCommandPort * head, SideMotionPort * side, ExecutorPort * executor)
-    : head_(head), side_(side), executor_(executor), node_(node), context_(context), motion_(motion), initial_motion_(initial_motion),
+    : head_port_(head), side_(side), executor_(executor), node_(node), context_(context), motion_(motion), initial_motion_(initial_motion),
       cup_motions_(std::move(cup_motions)) {
   rcl_interfaces::msg::ParameterDescriptor descriptor;
   descriptor.read_only = true;
@@ -26,7 +26,7 @@ TaskManager::TaskManager(rclcpp::Node & node,
         response->message = targets ? *targets : reason;
       });
 
-  load_head_poses();
+  head_ = std::make_unique<HeadDirector>(node, context_, head_port_, [this] { return demo_faulted_; });
   server_ = make_handover_server(action_name, false);
   prepare_server_ = make_handover_server("/prepare_handover", true);
   if (!cup_motions_.empty()) {
@@ -38,73 +38,6 @@ TaskManager::TaskManager(rclcpp::Node & node,
     tick();
   });
   publish_status();
-}
-
-void TaskManager::load_head_poses() {
-  const std::string prefix = "demo.head_poses.";
-  for (const auto & entry : node_.get_node_parameters_interface()->get_parameter_overrides()) {
-    const auto & name = entry.first;
-    if (name.rfind(prefix, 0) != 0) continue;
-    const auto pose = name.substr(prefix.size());
-    for (const auto & task : node_.declare_parameter(name, std::vector<std::string>{})) {
-      if (!head_poses_.emplace(task, pose).second) {
-        throw std::invalid_argument("demo.head_poses lists " + task + " under two poses");
-      }
-    }
-  }
-  if (head_poses_.empty()) {
-    RCLCPP_WARN(node_.get_logger(), "demo.head_poses is empty: the head stays at look_middle");
-  }
-}
-
-std::string TaskManager::head_pose_for_task(const std::string & task) const {
-  const auto found = head_poses_.find(task);
-  return found == head_poses_.end() ? "look_middle" : found->second;
-}
-
-void TaskManager::command_head(const std::string & task) {
-  const auto name = head_pose_for_task(task);
-  if (!head_ || demo_faulted_ || name == head_last_sent_) return; // Fault: no new head motion.
-  if (head_->command(name)) head_last_sent_ = name;
-  else head_last_sent_.clear(); // Not sent: the next task tries again.
-}
-
-void TaskManager::command_head_at_phase(const std::string & phase) {
-  const auto key = to_string(run_.stage) + "/" + phase;
-  if (key == head_phase_key_) return;
-  head_phase_key_ = key;
-  if (head_poses_.count(key)) command_head(key);
-}
-
-bool TaskManager::head_settling() {
-  if (run_.stage != Stage::InitializeRobot && run_.stage != Stage::ReturnInitial) return false;
-  std::string moving;
-  for (const auto & [name, joint] : context_.snapshot().joints) {
-    std::string reason;
-    // Stale feedback is left to the start check; only a moving head is waited for.
-    if (name.rfind("head_", 0) == 0 && !context_.joint_stationary(name, joint, reason) &&
-        reason.rfind("Missing fresh", 0) != 0) {
-      moving = reason;
-      break;
-    }
-  }
-  if (moving.empty() || (head_settle_started_ && elapsed(*head_settle_started_) > 3.0)) {
-    head_settle_started_.reset(); // Stopped, or the start check reports it.
-    return false;
-  }
-  if (!head_settle_started_) {
-    head_settle_started_ = Clock::now();
-    cancel_head();
-    RCLCPP_INFO(node_.get_logger(), "%s waits for the head to stop: %s", to_string(run_.stage).c_str(),
-        moving.c_str());
-  }
-  demo_detail_ = "Waiting for the head to stop before " + to_string(run_.stage);
-  return true;
-}
-
-void TaskManager::cancel_head() {
-  if (head_) head_->cancel();
-  head_last_sent_.clear();
 }
 
 bool TaskManager::waits_for_side(Stage stage) {
@@ -314,7 +247,7 @@ rclcpp_action::Server<TaskManager::Action>::SharedPtr TaskManager::make_handover
         }
         motion_.cancel();
         if (side_running) cancel_side_return();
-        cancel_head();
+        head_->cancel();
         return rclcpp_action::CancelResponse::ACCEPT;
       },
       [this, prepare_only](const std::shared_ptr<GoalHandle> handle) {
@@ -328,7 +261,7 @@ rclcpp_action::Server<TaskManager::Action>::SharedPtr TaskManager::make_handover
           handle->abort(result);
           return;
         }
-        command_head("HANDOVER");
+        head_->command("HANDOVER");
         demo_resumable_ = false; // Manual motions invalidate a saved automatic checkpoint.
         handover_fallback_return_started_ = false;
         active_goal_handle_ = handle;
@@ -344,7 +277,7 @@ void TaskManager::request_shutdown() {
   shutdown_requested_ = true;
   demo_cancel_requested_ = true;
   cancel_demo_motion();
-  cancel_head();
+  head_->cancel();
   cancel_side_return();
   left_return_deferred_ = false;
   motion_.cancel();

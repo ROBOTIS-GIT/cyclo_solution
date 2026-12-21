@@ -144,7 +144,7 @@ void TaskManager::begin_demo_goal(const std::shared_ptr<DemoHandle> & handle) {
   if (handle->get_goal()->command != "resume") {
     run_.start(handle->get_goal()->command, Clock::now());
     demo_cup_inserted_ = false;
-    head_settle_started_.reset();
+    head_->reset_settling();
     demo_cup_id_ = handle->get_goal()->cup_id.empty() ? "cup" : handle->get_goal()->cup_id;
     if (auto * place = demo_cup_module("/place_cup")) place->begin_demo_run();
     left_return_seconds_ = -1; // A standalone menu 5 return is not this run's.

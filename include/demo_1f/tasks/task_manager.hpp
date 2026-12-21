@@ -7,6 +7,7 @@
 #include "demo_1f/core/side_motion_port.hpp"
 #include "demo_1f/tasks/grasp_state.hpp"
 #include "demo_1f/tasks/demo_run.hpp"
+#include "demo_1f/tasks/head_director.hpp"
 #include "demo_1f/tasks/pick_client.hpp"
 #include <ffw_vision_msgs/action/pick_dynamixel.hpp>
 #include <ffw_vision_msgs/srv/check_grasp.hpp>
@@ -48,17 +49,8 @@ private:
   using DemoAction = demo_1f::action::RunDemo;
   using DemoHandle = rclcpp_action::ServerGoalHandle<DemoAction>;
   using PickAction = PickClient::Action;
-  void load_head_poses(); // demo.head_poses.<pose>: [tasks]; unlisted tasks look middle.
-  std::string head_pose_for_task(const std::string & task) const;
-  std::map<std::string, std::string> head_poses_; // task -> pose
-  void command_head(const std::string & task); // Never waits; skips the pose sent last.
-  void command_head_at_phase(const std::string & phase); // Only listed STAGE/PHASE keys.
-  std::string head_phase_key_; // Last STAGE/PHASE tried: one attempt per phase entry.
-  void cancel_head();                           // Request only; the head pose becomes unknown.
-  bool head_settling(); // Initial stages: true while a turning head (head_*) is being stopped.
-  std::optional<TimePoint> head_settle_started_;
-  HeadCommandPort * head_{nullptr};
-  std::string head_last_sent_;
+  HeadCommandPort * head_port_{nullptr};
+  std::unique_ptr<HeadDirector> head_; // Created where the head poses were loaded.
   // Independent other-arm return started with APPROACH_CUP or PLACE_CUP.
   struct SideFailure {
     std::string code, detail;

@@ -72,14 +72,14 @@ void TaskManager::cancel_demo_motion() {
   if ((run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) && initial_motion_)
     initial_motion_->cancel();
   if (active_cup_motion_ && demo_goal_) active_cup_motion_->cancel();
-  cancel_head();
+  head_->cancel();
 }
 
 void TaskManager::start_demo_stage() {
   demo_stage_started_ = Clock::now();
   progress_ = StageRunning{};
   demo_prepare_deferred_ = false;
-  head_phase_key_.clear(); // Each stage run may turn the head at its phases again.
+  head_->new_stage_run(); // Each stage run may turn the head at its phases again.
   if (side_waiting_) {
     side_waiting_ = false;
     RCLCPP_INFO(node_.get_logger(), "%s waited %.1f s for the %s arm return",
@@ -87,13 +87,13 @@ void TaskManager::start_demo_stage() {
   }
   std::string reason;
   if (run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) {
-    cancel_head(); // The initial sequence moves the head through MoveIt on the same controller.
+    head_->cancel(); // The initial sequence moves the head through MoveIt on the same controller.
     if (!initial_motion_ || !initial_motion_->start(reason)) {
       finish_demo(false, "NOT_READY", reason.empty() ? "Initial pose module missing" : reason, true);
     }
     return;
   }
-  command_head(to_string(run_.stage)); // Runs beside the stage; its outcome is only logged.
+  head_->command(to_string(run_.stage)); // Runs beside the stage; its outcome is only logged.
   // After a cup recovery the right arm is already home: no second right return.
   if (run_.stage == Stage::ApproachCup && side_ && demo_independent_return_ &&
       !motion_.side_return_started() && !cup_fresh_after_ && !start_side_return(reason)) {
@@ -716,8 +716,9 @@ bool TaskManager::wait_or_start_stage() {
     }
   } else if (run_.stage == Stage::ApproachCup && cup_fresh_after_ && !cup_via_done_ && side_) {
     start_cup_via(); // Recovery approach (or its resume): left_home_via first.
-  } else if (head_settling()) {
+  } else if (head_->settling(run_.stage)) {
     // The initial sequence moves the head itself; it starts once a turning head has stopped.
+    demo_detail_ = "Waiting for the head to stop before " + to_string(run_.stage);
   } else {
     start_demo_stage();
   }
@@ -796,7 +797,7 @@ void TaskManager::poll_motion_stage(StageOutcome & outcome) {
   } else if (active_cup_motion_) {
     active_cup_motion_->tick();
     watch_side();
-    command_head_at_phase(active_cup_motion_->current_phase());
+    head_->command_at_phase(run_.stage, active_cup_motion_->current_phase());
     if (elapsed(last_publish_) >= .2) publish_cup_target();
     if (!active_cup_motion_->running()) result = &active_cup_motion_->result();
   }
@@ -853,7 +854,7 @@ void TaskManager::record_stage_success() {
   }
   active_cup_motion_ = nullptr;
   if (run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) {
-    head_last_sent_ = "look_middle"; // The initial sequence leaves the head there.
+    head_->at_pose("look_middle"); // The initial sequence leaves the head there.
   }
 }
 

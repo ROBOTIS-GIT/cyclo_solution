@@ -44,7 +44,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
           return rclcpp_action::CancelResponse::REJECT;
         }
         module.cancel();
-        cancel_head();
+        head_->cancel();
         if (cup_side_ || (!running && back_return)) cancel_side_return();
         return rclcpp_action::CancelResponse::ACCEPT;
       },
@@ -92,7 +92,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
           handle->abort(result);
           return;
         }
-        if (request->execute) command_head(name); // Preview leaves the head alone.
+        if (request->execute) head_->command(name); // Preview leaves the head alone.
         cup_side_ = approach_return || place_return;
         side_stage_stop_sent_ = false;
         demo_resumable_ = false;

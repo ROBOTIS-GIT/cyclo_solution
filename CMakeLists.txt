@@ -103,7 +103,8 @@ add_library(
 )
 # TaskManager owns action routing, arbitration and status reporting.
 add_library(demo_tasks SHARED src/tasks/task_manager.cpp src/tasks/cup_actions.cpp src/tasks/demo_actions.cpp src/tasks/demo_server.cpp
-  src/tasks/grasp_check.cpp src/tasks/pick_client.cpp src/tasks/demo_flow.cpp src/tasks/demo_run.cpp)
+  src/tasks/grasp_check.cpp src/tasks/pick_client.cpp src/tasks/demo_flow.cpp src/tasks/demo_run.cpp
+  src/tasks/head_director.cpp)
 foreach(target demo_runtime demo_motions demo_tasks)
   target_include_directories(
     ${target} PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -226,6 +227,10 @@ if(BUILD_TESTING)
   ament_add_gtest(test_pick_client test/test_pick_client.cpp TIMEOUT 60)
   target_link_libraries(test_pick_client demo_tasks)
   set_tests_properties(test_pick_client PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=155;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
+  # HeadDirector alone (refactoring Phase 5a).
+  ament_add_gtest(test_head_director test/test_head_director.cpp TIMEOUT 60)
+  target_link_libraries(test_head_director demo_tasks)
+  set_tests_properties(test_head_director PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=156;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
   ament_add_gtest(test_cup test/test_cup.cpp test/test_cup_tf.cpp test/test_tcp_roll.cpp TIMEOUT 60)
   target_link_libraries(test_cup demo_tasks)
   ament_target_dependencies(test_cup pluginlib)
