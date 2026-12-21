@@ -171,7 +171,9 @@ private:
   std::optional<GraspState> last_grasp_; // Result of the last finished check.
   void setup_demo_server();
   void tick_demo();
-  // tick_demo() steps; a bool helper returns true when it ended the tick (finish or hand-off).
+  // tick_demo() steps. A bool helper returns true where the old code returned (no feedback this
+  // tick). false may still have ended the demo (fail_demo_stage, decide_empty_basket):
+  // publish_demo_feedback() checks demo_goal_ again.
   struct StageOutcome {
     bool done{false}, success{false}, retryable{false};
     std::string code, detail;
