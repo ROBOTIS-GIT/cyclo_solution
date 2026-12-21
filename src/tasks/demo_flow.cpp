@@ -23,6 +23,7 @@ DemoStep next_demo_step(Stage succeeded, const DemoConditions & c) {
     case Stage::PourCup: return {Kind::Continue, Stage::HandoverCupBack};
     case Stage::HandoverCupBack: return {Kind::Continue, Stage::PlaceCup};
     case Stage::PlaceCup: // Without the gate the cycle ends at the initial pose.
+      // Only the gate decides, not loop: the caller sets it only while the loop continues.
       return {Kind::Continue, c.place_return_gate ? Stage::PickDynamixel : Stage::ReturnInitial};
     case Stage::ReturnInitial:
       if (c.loop && !c.stop_after_cycle) return {Kind::NextCycle, Stage::PickDynamixel};
