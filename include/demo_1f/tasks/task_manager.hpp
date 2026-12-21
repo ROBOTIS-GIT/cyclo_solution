@@ -20,6 +20,7 @@
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace demo_1f {
@@ -148,7 +149,12 @@ private:
   double grasp_min_valid_{0.5}, grasp_timeout_{1.0};
   std::optional<GraspCheck> grasp_check_;
   std::optional<GraspState> last_grasp_; // Result of the last finished check.
+  // demo_server.cpp: parameters, services and the /run_demo action callbacks.
   void setup_demo_server();
+  rclcpp_action::GoalResponse accept_demo_goal(const DemoAction::Goal & request);
+  rclcpp_action::CancelResponse cancel_demo_goal(const std::shared_ptr<DemoHandle> & handle);
+  void begin_demo_goal(const std::shared_ptr<DemoHandle> & handle);
+  static std::uint64_t next_request_identity(); // Run and pick request ids share one sequence.
   void tick_demo();
   // tick_demo() steps. A bool helper returns true where the old code returned (no feedback this
   // tick). false may still have ended the demo (fail_demo_stage, decide_empty_basket):
@@ -183,8 +189,7 @@ private:
   rclcpp_action::Server<DemoAction>::SharedPtr demo_server_;
   std::shared_ptr<DemoHandle> demo_goal_;
   std::uint64_t demo_run_id_{0};
-  bool demo_stage_active_{false};
-  bool demo_retry_wait_{false}, demo_resumable_{false};
+  bool demo_resumable_{false};
   bool demo_blend_cup_{false};    // demo.blend_cup_lift_into_handover
   bool demo_cup_inserted_{false}; // PICK_CUP ran the handover path: HANDOVER_CUP starts at the grasp.
   void blend_cup_pick();          // PICK_CUP just started: hand it the handover's path.
@@ -199,7 +204,7 @@ private:
   std::string demo_cup_id_, demo_detail_;
   int demo_retries_{0}, demo_max_retries_{2};
   double demo_retry_delay_{1.0}, demo_pick_timeout_{180.0};
-  TimePoint demo_deadline_{}, demo_stage_started_{};
+  TimePoint demo_stage_started_{};
 
   // REFINE_CUP CUP_MOVED: left arm home holding the cell, new cup, APPROACH_CUP again.
   struct CupRecovery {
@@ -217,7 +222,6 @@ private:
   int demo_cup_recoveries_{0};      // Used in this round.
   int demo_cup_recovery_limit_{2};  // approach.cup_moved_recoveries; 0: operator wait.
   double demo_cup_recover_timeout_{5.0}; // approach.cup_recover_timeout
-  std::optional<CupRecovery> cup_recovery_;
   std::optional<TimePoint> cup_fresh_after_; // APPROACH_CUP uses only cup images after this.
   bool cup_via_done_{false}; // The left arm reached left_home_via for this recovery approach.
 
@@ -228,8 +232,21 @@ private:
     std::string code, detail;
     bool resumable;
   };
-  std::optional<DemoFinish> demo_finish_; // Sent once an unowned pick request has ended.
-  TimePoint demo_finish_deadline_{};
+  // Where the demo stands between ticks. One at a time: this was five flags (Phase 4c).
+  struct BetweenStages {}; // No stage running: run_.stage waits or starts (also with no demo).
+  struct StageRunning {};
+  struct RetryWait {
+    TimePoint until; // demo.retry_delay after the failure; the stage starts on the tick after.
+  };
+  struct PlaceGate {}; // Loop PLACE_CUP -> PICK_DYNAMIXEL: waits for place_left_return.
+  struct Finishing {   // Sent once an unowned pick request has ended (10 s).
+    DemoFinish finish;
+    TimePoint deadline;
+  };
+  using DemoProgress =
+      std::variant<BetweenStages, StageRunning, RetryWait, CupRecovery, PlaceGate, Finishing>;
+  DemoProgress progress_;
+  template <class State> bool in() const { return std::holds_alternative<State>(progress_); }
 
   // Cell rounds PICK_DYNAMIXEL -> HANDOVER -> APPROACH_CUP -> REFINE_CUP until the basket is empty.
   void finish_cell_round();
@@ -240,7 +257,6 @@ private:
   // Loop PLACE_CUP -> PICK_DYNAMIXEL: the pick starts once place_left_return was sent;
   // a refusal before motion (or a stop request) goes to RETURN_INITIAL instead.
   void tick_place_return_gate();
-  bool place_return_gate_{false};
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr stop_after_cycle_service_;
   void decide_empty_basket(const std::string & pick_message);
   int demo_max_cell_rounds_{10};

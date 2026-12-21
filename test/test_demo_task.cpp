@@ -32,7 +32,8 @@ public:
   static bool side_failed(const TaskManager & manager) { return manager.side_failure_.has_value(); }
   // Cup recovery: the left arm has arrived and a new cup estimate is awaited.
   static bool cup_waiting(const TaskManager & manager) {
-    return manager.cup_recovery_ && manager.cup_recovery_->arrived.has_value();
+    const auto * recovery = std::get_if<TaskManager::CupRecovery>(&manager.progress_);
+    return recovery && recovery->arrived.has_value();
   }
   // The same entry points the pick action and release callbacks call.
   static void feedback(TaskManager & manager, const Request & request,
@@ -4316,6 +4317,27 @@ TEST_F(DemoPickClientPrepareTest, ACancelledPreparedPickIsNotTakenOverByTheNextC
   EXPECT_EQ(result.wait_for(0s), std::future_status::timeout);
   auto cancel = client->async_cancel_goal(goal); wait(cancel);
   wait(result);
+}
+} // namespace
+} // namespace demo_1f
+
+// Phase 4c: the tick that ends a retry wait only ends it; the stage starts on the next tick.
+namespace demo_1f {
+namespace {
+class DemoProgressTest : public DemoFeedbackTest {};
+
+TEST_F(DemoProgressTest, TheTickThatEndsARetryWaitDoesNotStartTheStage) {
+  approach->failures = 1;
+  auto goal = send(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(reach_detail("Retry 1: test failure"));
+  ASSERT_EQ(approach->runs, 1);
+  std::this_thread::sleep_for(900ms); // Past demo.retry_delay (0.8 s); no pump, so no timer tick.
+  TaskManagerTestAccess::tick_demo(*manager);
+  EXPECT_EQ(approach->runs, 1);
+  TaskManagerTestAccess::tick_demo(*manager);
+  EXPECT_EQ(approach->runs, 2);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_TRUE(result.get().result->success) << result.get().result->message;
 }
 } // namespace
 } // namespace demo_1f
