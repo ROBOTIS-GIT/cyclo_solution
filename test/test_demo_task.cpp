@@ -13,7 +13,7 @@ namespace demo_1f {
 class TaskManagerTestAccess {
 public:
   using Request = TaskManager::PickRequest;
-  static void remove_side(TaskManager & manager) { manager.side_ = nullptr; }
+  static void remove_side(TaskManager & manager) { manager.side_.port_ = nullptr; }
   static bool waits_for_side(const std::string & name) {
     for (const auto stage : kStages) {
       if (to_string(stage) == name) return TaskManager::waits_for_side(stage);
@@ -26,10 +26,10 @@ public:
   static std::string detail(const TaskManager & manager) { return manager.demo_detail_; }
   static std::string stage(const TaskManager & manager) { return to_string(manager.run_.stage); }
   static void tick_demo(TaskManager & manager) { manager.tick_demo(); }
-  static double side_seconds(const TaskManager & manager) { return manager.side_return_seconds_; }
-  static double left_seconds(const TaskManager & manager) { return manager.left_return_seconds_; }
+  static double side_seconds(const TaskManager & manager) { return manager.side_.right_seconds; }
+  static double left_seconds(const TaskManager & manager) { return manager.side_.left_seconds; }
   static std::optional<GraspState> grasp(const TaskManager & manager) { return manager.grasp_->last(); }
-  static bool side_failed(const TaskManager & manager) { return manager.side_failure_.has_value(); }
+  static bool side_failed(const TaskManager & manager) { return manager.side_.failure.has_value(); }
   // Cup recovery: the left arm has arrived and a new cup estimate is awaited.
   static bool cup_waiting(const TaskManager & manager) {
     const auto * recovery = std::get_if<TaskManager::CupRecovery>(&manager.progress_);
@@ -3530,6 +3530,35 @@ TEST_F(DemoTest, LeftReturnFollowsTheRunningRightReturn) {
   ASSERT_GE(side.order.size(), 2u);
   EXPECT_EQ(side.order[0], "right_return");
   EXPECT_EQ(side.order[1], "left_return");
+}
+
+// demo.cells_per_basket = 1: PICK_CUP, a stage waiting for any side return, follows REFINE_CUP.
+class DemoOneCellTest : public DemoTest {
+protected:
+  void SetUp() override {
+    cells_per_basket = 1;
+    DemoTest::SetUp();
+  }
+};
+
+// The deferred left return starts in the tick the right one ends, before tick_demo():
+// a stage waiting for the side never sees the slot free between the two returns.
+TEST_F(DemoOneCellTest, TheWaitingStageNeverRunsBetweenTheRightAndTheDeferredLeftReturn) {
+  side.left_supported = side.stall = side.stall_left = true;
+  auto goal = send(); ASSERT_TRUE(goal);
+  for (int i = 0; i < 1000 && refine->runs == 0; ++i) pump();
+  ASSERT_EQ(refine->runs, 1);
+  for (int i = 0; i < 200; ++i) pump();
+  ASSERT_EQ(side.left_starts, 0);
+  side.stall = false;
+  for (int i = 0; i < 200 && side.left_starts == 0; ++i) pump();
+  ASSERT_EQ(side.left_starts, 1);
+  for (int i = 0; i < 100; ++i) pump();
+  EXPECT_TRUE(pick_cup->requested_arm.empty()); // PICK_CUP waits for the left return.
+  side.stall_left = false;
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_TRUE(result.get().result->success);
+  EXPECT_FALSE(pick_cup->requested_arm.empty());
 }
 
 TEST_F(DemoTest, LeftReturnRefusedBeforeMotionKeepsTheDemoGoing) {

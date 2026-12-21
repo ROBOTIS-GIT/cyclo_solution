@@ -21,7 +21,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
           const rclcpp_action::GoalUUID &, std::shared_ptr<const ApproachAction::Goal> request) {
         std::string reason;
         const bool handover_back = name == "/handover_cup_back" && request->arm == "right";
-        if (demo_busy() || side_blocks_cup(name, request->arm) || shutdown_requested_ ||
+        if (demo_busy() || side_.blocks_cup(name, request->arm) || shutdown_requested_ ||
             goal_start_pending_ || active_goal_handle_ || cup_goal_ ||
             motion_.running() || cup_motion_blocked() ||
             !module.is_ready_to_start(request->arm, request->cup_id, reason, request->execute) ||
@@ -39,13 +39,13 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
       },
       [this, &module](const std::shared_ptr<ApproachGoalHandle> handle) {
         const bool running = module.running();
-        const bool back_return = module.side_return_started() && side_active();
+        const bool back_return = module.side_return_started() && side_.active();
         if (handle != cup_goal_ || (!running && !back_return)) {
           return rclcpp_action::CancelResponse::REJECT;
         }
         module.cancel();
         head_->cancel();
-        if (cup_side_ || (!running && back_return)) cancel_side_return();
+        if (cup_side_ || (!running && back_return)) side_.cancel();
         return rclcpp_action::CancelResponse::ACCEPT;
       },
       [this, &module, name](const std::shared_ptr<ApproachGoalHandle> handle) {
@@ -55,7 +55,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
         const bool place_return = name == "/place_cup" && request->arm == "left" &&
                                   request->execute && demo_independent_return_;
         const bool handover_back = name == "/handover_cup_back" && request->arm == "right";
-        const bool approach_return = name == "/approach_cup" && request->execute && side_ &&
+        const bool approach_return = name == "/approach_cup" && request->execute && side_.port() &&
                                      demo_independent_return_;
         if (shutdown_requested_ ||
             !module.is_ready_to_start(request->arm, request->cup_id, reason, request->execute) ||
@@ -68,7 +68,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
           handle->abort(result);
           return;
         }
-        if (approach_return && !start_side_return(reason)) {
+        if (approach_return && !side_.start(reason)) {
           auto result = std::make_shared<ApproachAction::Result>();
           result->error_code = "SIDE_BEFORE_MOTION";
           result->message = reason;
@@ -94,7 +94,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
         }
         if (request->execute) head_->command(name); // Preview leaves the head alone.
         cup_side_ = approach_return || place_return;
-        side_stage_stop_sent_ = false;
+        side_.stage_stop_sent = false;
         demo_resumable_ = false;
         active_cup_motion_ = &module;
         cup_goal_ = handle;
@@ -117,11 +117,11 @@ void TaskManager::publish_cup_target() {
 }
 
 void TaskManager::tick_cup_action() {
-  const bool back_before_motion = active_cup_motion_->side_return_started() && side_failure_ &&
-                                  side_failure_->before_motion && active_cup_motion_->running();
-  if ((cup_side_ || active_cup_motion_->side_return_started()) && side_failure_ &&
-      !back_before_motion && !side_stage_stop_sent_) {
-    side_stage_stop_sent_ = true; // The cup action stops; its result reports the side failure.
+  const bool back_before_motion = active_cup_motion_->side_return_started() && side_.failure &&
+                                  side_.failure->before_motion && active_cup_motion_->running();
+  if ((cup_side_ || active_cup_motion_->side_return_started()) && side_.failure &&
+      !back_before_motion && !side_.stage_stop_sent) {
+    side_.stage_stop_sent = true; // The cup action stops; its result reports the side failure.
     active_cup_motion_->cancel();
   }
   active_cup_motion_->tick();
@@ -129,7 +129,7 @@ void TaskManager::tick_cup_action() {
   auto outcome = active_cup_motion_->result();
   const bool back_return = active_cup_motion_->side_return_started();
   const bool stopping = cup_goal_->is_canceling() || shutdown_requested_;
-  const bool wait_for_home = back_return && side_active() &&
+  const bool wait_for_home = back_return && side_.active() &&
                              (outcome.sequence_completed || stopping);
   if (wait_for_home && !active_cup_motion_->running()) {
     context_.set_phase("WAIT_RIGHT_RETURN", outcome.last_completed_step);
@@ -148,13 +148,13 @@ void TaskManager::tick_cup_action() {
     }
     return;
   }
-  const bool side_failed = (cup_side_ || back_return) && side_failure_;
+  const bool side_failed = (cup_side_ || back_return) && side_.failure;
   if (side_failed) {
     outcome.sequence_completed = false;
-    outcome.state = side_failure_->code == "STOP_UNCONFIRMED" ? "FAULT" : "FAILED";
-    outcome.code = side_failure_->code;
-    outcome.detail = side_failure_->detail;
-    side_failure_.reset();
+    outcome.state = side_.failure->code == "STOP_UNCONFIRMED" ? "FAULT" : "FAILED";
+    outcome.code = side_.failure->code;
+    outcome.detail = side_.failure->detail;
+    side_.failure.reset();
   } else if (back_return && stopping) {
     outcome.sequence_completed = false;
     outcome.state = "CANCELLED";
@@ -183,9 +183,9 @@ void TaskManager::tick_cup_action() {
     cup_goal_->abort(result);
   }
   // Standalone menu 5: the result does not wait for the left return.
-  if (refined && demo_left_return_ && side_ && !shutdown_requested_) {
-    left_return_deferred_ = side_active();
-    if (!left_return_deferred_) start_left_return();
+  if (refined && demo_left_return_ && side_.port() && !shutdown_requested_) {
+    side_.left_deferred = side_.active();
+    if (!side_.left_deferred) side_.start_left();
   }
   publish_cup_target();
   RCLCPP_INFO(

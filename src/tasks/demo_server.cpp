@@ -39,7 +39,7 @@ void TaskManager::setup_demo_server() {
   reset_demo_service_ = node_.create_service<std_srvs::srv::Trigger>("~/reset_demo",
       [this](std_srvs::srv::Trigger::Request::ConstSharedPtr,
           std_srvs::srv::Trigger::Response::SharedPtr response) {
-        response->success = !shutdown_requested_ && !demo_busy() && !side_active() &&
+        response->success = !shutdown_requested_ && !demo_busy() && !side_.active() &&
             !goal_start_pending_ &&
             !active_goal_handle_ && !cup_goal_ && !motion_.running() && !cup_motion_blocked();
         if (!response->success) {
@@ -91,7 +91,7 @@ rclcpp_action::GoalResponse TaskManager::accept_demo_goal(const DemoAction::Goal
   const bool valid = resume || request.command == "initial" ||
       request.command == "start" || request.command == "loop" ||
       request.command == "pick";
-  if (!valid || shutdown_requested_ || demo_busy() || side_active() || goal_start_pending_ ||
+  if (!valid || shutdown_requested_ || demo_busy() || side_.active() || goal_start_pending_ ||
       active_goal_handle_ || cup_goal_ || motion_.running() || cup_motion_blocked() ||
       (resume && !demo_resumable_) ||
       !context_.ready(reason) ||
@@ -120,8 +120,8 @@ rclcpp_action::CancelResponse TaskManager::cancel_demo_goal(
   if (handle != demo_goal_) return rclcpp_action::CancelResponse::REJECT;
   demo_cancel_requested_ = true;
   cancel_demo_motion();
-  cancel_side_return(); // Operator cancel stops the side return too.
-  left_return_deferred_ = false;
+  side_.cancel(); // Operator cancel stops the side return too.
+  side_.left_deferred = false;
   return rclcpp_action::CancelResponse::ACCEPT;
 }
 
@@ -130,7 +130,7 @@ void TaskManager::begin_demo_goal(const std::shared_ptr<DemoHandle> & handle) {
   demo_goal_ = handle;
   demo_run_id_ = next_request_identity();
   pick_client_->forget_current(); // A new run has no current request yet.
-  side_failure_.reset(); // An earlier run's side outcome is not this run's.
+  side_.failure.reset(); // An earlier run's side outcome is not this run's.
   side_waiting_ = demo_prepare_deferred_ = false;
   progress_ = BetweenStages{}; // No retry wait, cup recovery or place gate carried over.
   demo_cancel_requested_ = shutdown_requested_;
@@ -147,7 +147,7 @@ void TaskManager::begin_demo_goal(const std::shared_ptr<DemoHandle> & handle) {
     head_->reset_settling();
     demo_cup_id_ = handle->get_goal()->cup_id.empty() ? "cup" : handle->get_goal()->cup_id;
     if (auto * place = demo_cup_module("/place_cup")) place->begin_demo_run();
-    left_return_seconds_ = -1; // A standalone menu 5 return is not this run's.
+    side_.left_seconds = -1; // A standalone menu 5 return is not this run's.
     cup_fresh_after_.reset();  // A resume keeps it: APPROACH_CUP still needs a new cup.
   } else {
     run_.resume(Clock::now());

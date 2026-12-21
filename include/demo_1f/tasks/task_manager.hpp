@@ -8,6 +8,7 @@
 #include "demo_1f/tasks/grasp_checker.hpp"
 #include "demo_1f/tasks/demo_run.hpp"
 #include "demo_1f/tasks/head_director.hpp"
+#include "demo_1f/tasks/side_slot.hpp"
 #include "demo_1f/tasks/pick_client.hpp"
 #include <ffw_vision_msgs/action/pick_dynamixel.hpp>
 #include "demo_1f/motions/common/cup_motion.hpp"
@@ -50,49 +51,28 @@ private:
   using PickAction = PickClient::Action;
   HeadCommandPort * head_port_{nullptr};
   std::unique_ptr<HeadDirector> head_; // Created where the head poses were loaded.
-  // Independent other-arm return started with APPROACH_CUP or PLACE_CUP.
-  struct SideFailure {
-    std::string code, detail;
-    bool before_motion;
-  };
+  // Independent other-arm return started with APPROACH_CUP or PLACE_CUP (the side slot).
+  SideSlot side_;
   static bool waits_for_side(Stage stage);
-  bool side_active() const; // Running or stopping.
   bool b2_return_ready(std::string & reason, const CupMotion * handover_back = nullptr) const;
   bool start_place_return(std::string & reason);
-  // Empty sequence: the port's configured return; otherwise that sequence in the same slot.
-  // Its arm (not the name) decides the left or right return rules.
-  bool start_side_return(std::string & reason, const std::string & sequence = {});
-  // After REFINE_CUP (left_return) or a loop PLACE_CUP (place_left_return); false: not started.
-  bool start_left_return(const std::string & sequence = "left_return");
-  void cancel_side_return();
-  void watch_side();
+  void watch_side(); // SideSlot::watch(); a failure after motion with no demo drops the checkpoint.
   SideCallbacks side_callbacks();
   bool start_handover(const std::string & direction, std::string & reason, bool prepare_only = false);
   void tick_handover_action();
-  bool side_blocks_cup(const std::string & name, const std::string & arm) const;
-  SideMotionPort * side_{nullptr};
   // The modules' shared executor: read and stopped here only for a main motion no module tracks.
   ExecutorPort * executor_{nullptr};
   bool main_motion_active() const;
   void stop_untracked_motion();
   bool demo_independent_return_{true};
   std::string place_return_sequence_; // approach.place_return_sequence; empty: the port's default
-  std::string active_side_sequence_;
-  bool cup_back_exit_confirmed_{false};
-  bool side_watching_{false}, side_cancel_requested_{false}, side_waiting_{false};
-  bool side_stage_stop_sent_{false};
+  bool side_waiting_{false};
   bool handover_fallback_return_started_{false};
   bool demo_prepare_deferred_{false}; // REFINE_CUP early pick waits for the side to arrive.
   bool cup_side_{false};              // The standalone cup action owns side failure and operator cancel handling.
-  TimePoint side_started_at_{}, side_wait_started_{};
+  TimePoint side_wait_started_{};
   std::string side_wait_arm_; // Arm whose return the stage waited for (logged at the end).
-  double side_return_seconds_{-1};
   bool demo_left_return_{true};      // demo.left_return_after_refine
-  bool side_left_return_{false};     // The side slot's last start was the left return.
-  bool left_return_deferred_{false}; // Starts once the running right return has arrived.
-  std::string left_return_sequence_{"left_return"}; // The deferred left return.
-  double left_return_seconds_{-1};   // Last left return, reported in the next round summary.
-  std::optional<SideFailure> side_failure_;
   // A pick request with the demo's notes on it. Every request the demo sends is one.
   struct DemoPickRequest : PickClient::Request {
     using Request::Request;

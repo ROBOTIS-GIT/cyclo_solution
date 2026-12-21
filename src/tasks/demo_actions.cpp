@@ -49,9 +49,9 @@ void TaskManager::stop_demo_for_fault() {
   RCLCPP_ERROR(node_.get_logger(), "Demo stops at %s for the fault %s", to_string(run_.stage).c_str(),
       demo_fault_code_.c_str());
   demo_cancel_requested_ = true;
-  left_return_deferred_ = false;
+  side_.left_deferred = false;
   cancel_demo_motion();
-  cancel_side_return();
+  side_.cancel();
 }
 
 bool TaskManager::demo_busy() const {
@@ -95,8 +95,8 @@ void TaskManager::start_demo_stage() {
   }
   head_->command(to_string(run_.stage)); // Runs beside the stage; its outcome is only logged.
   // After a cup recovery the right arm is already home: no second right return.
-  if (run_.stage == Stage::ApproachCup && side_ && demo_independent_return_ &&
-      !motion_.side_return_started() && !cup_fresh_after_ && !start_side_return(reason)) {
+  if (run_.stage == Stage::ApproachCup && side_.port() && demo_independent_return_ &&
+      !motion_.side_return_started() && !cup_fresh_after_ && !side_.start(reason)) {
     // Nothing moved: handled like the stage's other failures before motion.
     fail_demo_stage("SIDE_BEFORE_MOTION", reason,
         demo_can_retry(to_string(run_.stage), "SIDE_BEFORE_MOTION"));
@@ -168,7 +168,7 @@ void TaskManager::start_demo_stage() {
   }
   if (run_.stage == Stage::RefineCup || (run_.stage == Stage::PlaceCup && run_.loop_continues())) {
     // The early pick moves the side arm: it waits until the side return has arrived.
-    demo_prepare_deferred_ = side_active();
+    demo_prepare_deferred_ = side_.active();
     if (!demo_prepare_deferred_) prepare_pick();
   }
 }
@@ -348,12 +348,12 @@ void TaskManager::tick_place_return_gate() {
     fallback("stop after this cycle requested");
     return;
   }
-  if (left_return_deferred_) {
+  if (side_.left_deferred) {
     demo_detail_ = "Waiting for the right arm return before place_left_return";
     return;
   }
-  const auto side = side_->result();
-  if (side_->active_arm() != "left") {
+  const auto side = side_.port()->result();
+  if (side_.port()->active_arm() != "left") {
     fallback("place_left_return did not start");
     return;
   }
@@ -393,7 +393,7 @@ void TaskManager::fail_demo_stage(const std::string & code,
     demo_detail_ = "Retry " + std::to_string(demo_retries_) + ": " + detail;
     return;
   }
-  if (retryable && side_ &&
+  if (retryable && side_.port() &&
       demo_cup_recovery(to_string(run_.stage), code, demo_cup_recoveries_, demo_cup_recovery_limit_)) {
     start_cup_recovery(detail);
     return;
@@ -425,13 +425,13 @@ void TaskManager::start_cup_recovery(const std::string & detail) {
   progress_ = CupRecovery{number,
       saved ? std::optional<geometry_msgs::msg::Point>(saved->observation.body_position) :
               std::nullopt,
-      std::nullopt, left_return_seconds_};
+      std::nullopt, side_.left_seconds};
   demo_detail_ = "CUP_RECOVERY " + count + ": left arm to the initial pose holding the cell";
   context_.set_phase("CUP_RECOVERY", to_string(run_.completed));
   // left_return has joint steps only: the gripper stays closed on the cell.
-  left_return_sequence_ = "left_return";
-  left_return_deferred_ = side_active(); // A running right return keeps the slot first.
-  if (!left_return_deferred_ && !start_left_return(left_return_sequence_)) {
+  side_.left_sequence = "left_return";
+  side_.left_deferred = side_.active(); // A running right return keeps the slot first.
+  if (!side_.left_deferred && !side_.start_left(side_.left_sequence)) {
     finish_demo(false, "SIDE_BEFORE_MOTION", "Cup recovery " + count +
         ": left arm return not started; the left hand still holds the cell above the moved cup",
         true);
@@ -445,13 +445,13 @@ void TaskManager::start_cup_via() {
   const auto count = cup_recovery_count(number);
   RCLCPP_INFO(node_.get_logger(), "Cup recovery %s: left arm to left_home_via before the approach",
       count.c_str());
-  progress_ = CupRecovery{number, std::nullopt, std::nullopt, left_return_seconds_, true};
+  progress_ = CupRecovery{number, std::nullopt, std::nullopt, side_.left_seconds, true};
   demo_detail_ = "CUP_RECOVERY " + count + ": left arm to left_home_via holding the cell";
   context_.set_phase("CUP_RECOVERY", to_string(run_.completed));
   // Joint steps only: the gripper stays closed on the cell.
-  left_return_sequence_ = kCupRecoverVia;
-  left_return_deferred_ = side_active(); // A running return keeps the slot first.
-  if (!left_return_deferred_ && !start_left_return(left_return_sequence_)) {
+  side_.left_sequence = kCupRecoverVia;
+  side_.left_deferred = side_.active(); // A running return keeps the slot first.
+  if (!side_.left_deferred && !side_.start_left(side_.left_sequence)) {
     finish_demo(false, "SIDE_BEFORE_MOTION", "Cup recovery " + count +
         ": left arm move to left_home_via not started; the left hand still holds the cell at "
         "the initial pose", true);
@@ -462,21 +462,21 @@ void TaskManager::tick_cup_recovery() {
   auto & recovery = std::get<CupRecovery>(progress_);
   const auto count = cup_recovery_count(recovery.number);
   if (recovery.via) {
-    if (left_return_deferred_) {
+    if (side_.left_deferred) {
       demo_detail_ = "CUP_RECOVERY " + count + ": waiting for the other arm return first";
       return;
     }
-    if (side_active()) return;
-    const auto side = side_->result();
-    if (!side_left_return_ || active_side_sequence_ != kCupRecoverVia ||
+    if (side_.active()) return;
+    const auto side = side_.port()->result();
+    if (!side_.left() || side_.sequence() != kCupRecoverVia ||
         side.state != ExecutionState::Succeeded) {
-      // After-motion failures already ended the demo through side_failure_.
+      // After-motion failures already ended the demo through side_.failure.
       finish_demo(false, "SIDE_BEFORE_MOTION", "Cup recovery " + count +
           ": left arm move to left_home_via did not run (" + side.code + ": " + side.detail +
           "); the left hand still holds the cell at the initial pose", true);
       return;
     }
-    left_return_seconds_ = recovery.previous_left_seconds; // Inside APPROACH_CUP's time.
+    side_.left_seconds = recovery.previous_left_seconds; // Inside APPROACH_CUP's time.
     cup_via_done_ = true;
     progress_ = BetweenStages{}; // recovery is gone from here on.
     RCLCPP_INFO(node_.get_logger(), "Cup recovery %s: left arm at left_home_via; starting "
@@ -486,25 +486,25 @@ void TaskManager::tick_cup_recovery() {
     return;
   }
   if (!recovery.arrived) {
-    if (left_return_deferred_) {
+    if (side_.left_deferred) {
       demo_detail_ = "CUP_RECOVERY " + count + ": waiting for the right arm return first";
       return;
     }
-    if (side_active()) {
+    if (side_.active()) {
       demo_detail_ = "CUP_RECOVERY " + count + ": left arm to the initial pose holding the cell";
       return;
     }
-    const auto side = side_->result();
-    if (!side_left_return_ || side_->active_arm() != "left" ||
+    const auto side = side_.port()->result();
+    if (!side_.left() || side_.port()->active_arm() != "left" ||
         side.state != ExecutionState::Succeeded) {
-      // After-motion failures already ended the demo through side_failure_.
+      // After-motion failures already ended the demo through side_.failure.
       finish_demo(false, "SIDE_BEFORE_MOTION", "Cup recovery " + count +
           ": left arm return did not run (" + side.code + ": " + side.detail +
           "); the left hand still holds the cell above the moved cup", true);
       return;
     }
     recovery.arrived = Clock::now();
-    left_return_seconds_ = recovery.previous_left_seconds; // The round summary keeps its own.
+    side_.left_seconds = recovery.previous_left_seconds; // The round summary keeps its own.
     RCLCPP_INFO(node_.get_logger(), "Cup recovery %s: left arm at the initial pose; waiting up "
         "to %.1f s for a new cup estimate", count.c_str(), demo_cup_recover_timeout_);
     demo_detail_ = "CUP_RECOVERY " + count + ": waiting for a new cup estimate";
@@ -551,24 +551,24 @@ void TaskManager::tick_cup_recovery() {
 void TaskManager::finish_cell_round() {
   const auto round = run_.finish_round();
   char side_text[48] = "not used";
-  if (side_return_seconds_ >= 0) {
-    std::snprintf(side_text, sizeof(side_text), "%.1f s", side_return_seconds_);
-  } else if (side_active() && !side_left_return_) {
+  if (side_.right_seconds >= 0) {
+    std::snprintf(side_text, sizeof(side_text), "%.1f s", side_.right_seconds);
+  } else if (side_.active() && !side_.left()) {
     std::snprintf(side_text, sizeof(side_text), "still running");
   }
   // The left return starts after this summary; it reports the previous round's return.
   char left_text[48] = "not used";
-  if (left_return_seconds_ >= 0) {
-    std::snprintf(left_text, sizeof(left_text), "%.1f s", left_return_seconds_);
+  if (side_.left_seconds >= 0) {
+    std::snprintf(left_text, sizeof(left_text), "%.1f s", side_.left_seconds);
   }
   RCLCPP_INFO(node_.get_logger(),
       "Round %d done in %.1f s: PICK_DYNAMIXEL %.1f s, HANDOVER %.1f s, "
       "left APPROACH_CUP %.1f s, REFINE_CUP %.1f s, %s arm return %s, "
       "previous left arm return %s",
       round.number, round.seconds, round.pick, round.handover, round.approach, round.refine,
-      side_ ? side_->arm().c_str() : "side",
+      side_.port() ? side_.port()->arm().c_str() : "side",
       side_text, left_text);
-  side_return_seconds_ = left_return_seconds_ = -1;
+  side_.right_seconds = side_.left_seconds = -1;
   demo_cup_recoveries_ = 0; // Each round gets the full recovery count.
   cup_fresh_after_.reset();
   run_.enter(Stage::PickDynamixel, Clock::now());
@@ -654,9 +654,9 @@ bool TaskManager::finish_between_stages() {
         "Cancelled between stages; grippers unchanged");
     return true;
   }
-  if (side_failure_ && !demo_cancel_requested_ && !in<StageRunning>()) {
-    const auto failure = *side_failure_;
-    side_failure_.reset();
+  if (side_.failure && !demo_cancel_requested_ && !in<StageRunning>()) {
+    const auto failure = *side_.failure;
+    side_.failure.reset();
     finish_demo(false, failure.code, failure.detail, false);
     return true;
   }
@@ -664,41 +664,41 @@ bool TaskManager::finish_between_stages() {
 }
 
 void TaskManager::stop_stage_for_side_failure() {
-  const bool handover_fallback = side_failure_ && side_failure_->before_motion &&
+  const bool handover_fallback = side_.failure && side_.failure->before_motion &&
       ((run_.stage == Stage::Handover && motion_.side_return_started()) ||
           (run_.stage == Stage::HandoverCupBack && active_cup_motion_ &&
               active_cup_motion_->side_return_started()));
-  if (side_failure_ && !handover_fallback && !demo_cancel_requested_ && !side_stage_stop_sent_) {
-    side_stage_stop_sent_ = true; // The stage stops; its end reports the side failure.
+  if (side_.failure && !handover_fallback && !demo_cancel_requested_ && !side_.stage_stop_sent) {
+    side_.stage_stop_sent = true; // The stage stops; its end reports the side failure.
     if (active_cup_motion_) active_cup_motion_->cancel();
     if (run_.stage == Stage::PickDynamixel) pick_client_->cancel_all(); // Runs beside the left return.
   }
 }
 
 void TaskManager::start_deferred_prepare() {
-  if (demo_prepare_deferred_ && in<StageRunning>() && !side_active() &&
+  if (demo_prepare_deferred_ && in<StageRunning>() && !side_.active() &&
       (run_.stage == Stage::RefineCup || (run_.stage == Stage::PlaceCup && run_.loop_continues()))) {
     demo_prepare_deferred_ = false;
-    if (side_->result().state == ExecutionState::Succeeded) prepare_pick();
+    if (side_.port()->result().state == ExecutionState::Succeeded) prepare_pick();
   }
 }
 
 bool TaskManager::wait_or_start_stage() {
   // The cell pick runs beside the left return, never beside a right one.
   const bool pick_waits =
-      side_ && run_.stage == Stage::PickDynamixel && side_->active_arm() != "left";
-  const bool place_waits_for_stop = side_ && run_.stage == Stage::PlaceCup &&
-      active_side_sequence_ == "cup_back_right_return" &&
-      side_->result().state == ExecutionState::Cancelling;
-  if ((waits_for_side(run_.stage) || pick_waits || place_waits_for_stop) && side_active()) {
+      side_.port() && run_.stage == Stage::PickDynamixel && side_.port()->active_arm() != "left";
+  const bool place_waits_for_stop = side_.port() && run_.stage == Stage::PlaceCup &&
+      side_.sequence() == "cup_back_right_return" &&
+      side_.port()->result().state == ExecutionState::Cancelling;
+  if ((waits_for_side(run_.stage) || pick_waits || place_waits_for_stop) && side_.active()) {
     if (!side_waiting_) {
       side_waiting_ = true;
       side_wait_started_ = Clock::now();
-      side_wait_arm_ = side_->active_arm(); // The next return may start before the log.
+      side_wait_arm_ = side_.port()->active_arm(); // The next return may start before the log.
       RCLCPP_INFO(node_.get_logger(), "%s waits for the %s arm return", to_string(run_.stage).c_str(),
-          side_->active_arm().c_str());
+          side_.port()->active_arm().c_str());
     }
-    demo_detail_ = "Waiting for the " + side_->active_arm() + " arm return before " + to_string(run_.stage);
+    demo_detail_ = "Waiting for the " + side_.port()->active_arm() + " arm return before " + to_string(run_.stage);
   } else if (run_.stage == Stage::PickDynamixel && (!pick() || !pick()->early) &&
       pick_client_->release_pending()) {
     if (demo_faulted_) {
@@ -714,7 +714,7 @@ bool TaskManager::wait_or_start_stage() {
           false);
       return true;
     }
-  } else if (run_.stage == Stage::ApproachCup && cup_fresh_after_ && !cup_via_done_ && side_) {
+  } else if (run_.stage == Stage::ApproachCup && cup_fresh_after_ && !cup_via_done_ && side_.port()) {
     start_cup_via(); // Recovery approach (or its resume): left_home_via first.
   } else if (head_->settling(run_.stage)) {
     // The initial sequence moves the head itself; it starts once a turning head has stopped.
@@ -769,7 +769,7 @@ bool TaskManager::poll_pick_stage(StageOutcome & outcome) {
     outcome.detail = pick()->release_error + "; " + outcome.detail;
   }
   if (!pick()->result->stop_confirmed) outcome.code = "STOP_UNCONFIRMED";
-  if (outcome.success && !demo_cancel_requested_ && !side_failure_) {
+  if (outcome.success && !demo_cancel_requested_ && !side_.failure) {
     if (!pick()->grasp_checked) {
       pick()->grasp_checked = true;
       grasp_->start();
@@ -813,9 +813,9 @@ void TaskManager::poll_motion_stage(StageOutcome & outcome) {
 bool TaskManager::apply_stage_outcome(const StageOutcome & outcome) {
   const auto & code = outcome.code;
   const auto & detail = outcome.detail;
-  if (side_failure_ && !demo_cancel_requested_) {
-    const auto failure = *side_failure_;
-    side_failure_.reset();
+  if (side_.failure && !demo_cancel_requested_) {
+    const auto failure = *side_.failure;
+    side_.failure.reset();
     if (failure.before_motion && run_.stage == Stage::ApproachCup) {
       fail_demo_stage(failure.code, failure.detail, demo_can_retry(to_string(run_.stage), failure.code));
     } else {
@@ -867,17 +867,17 @@ bool TaskManager::enter_next_stage() {
     forget_empty_grasps();
   } else if (done == Stage::RefineCup) {
     finish_cell_round(); // Next round picks again; the cup section waits for an empty basket.
-    if (demo_left_return_ && side_) {
+    if (demo_left_return_ && side_.port()) {
       // A running right return keeps the slot: the left return follows its arrival.
-      left_return_sequence_ = "left_return";
-      left_return_deferred_ = side_active();
-      if (!left_return_deferred_) start_left_return(left_return_sequence_);
+      side_.left_sequence = "left_return";
+      side_.left_deferred = side_.active();
+      if (!side_.left_deferred) side_.start_left(side_.left_sequence);
     }
-  } else if (done == Stage::PlaceCup && run_.loop_continues() && side_) {
+  } else if (done == Stage::PlaceCup && run_.loop_continues() && side_.port()) {
     // Next cycle without RETURN_INITIAL: the left arm returns beside the next pick.
-    left_return_sequence_ = "place_left_return";
-    left_return_deferred_ = side_active(); // The right return still running.
-    if (left_return_deferred_ || start_left_return(left_return_sequence_)) progress_ = PlaceGate{};
+    side_.left_sequence = "place_left_return";
+    side_.left_deferred = side_.active(); // The right return still running.
+    if (side_.left_deferred || side_.start_left(side_.left_sequence)) progress_ = PlaceGate{};
   }
   const auto conditions =
       run_.conditions(demo_cells_per_basket_, demo_max_cell_rounds_, in<PlaceGate>());
