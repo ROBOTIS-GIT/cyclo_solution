@@ -146,6 +146,9 @@ TEST(DemoRunTest, ANewCycleResetsOnlyThePerCycleRecords) {
   // The loop itself goes on.
   EXPECT_EQ(run.cycles, 2);
   EXPECT_TRUE(run.loop);
+  EXPECT_TRUE(run.stop_after_cycle);
+  EXPECT_TRUE(run.pick_only);
+  EXPECT_TRUE(run.initial_only);
   EXPECT_EQ(run.completed, Stage::RefineCup);
 }
 
