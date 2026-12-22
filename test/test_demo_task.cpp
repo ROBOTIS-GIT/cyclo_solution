@@ -2371,6 +2371,8 @@ TEST_F(DemoDeferredReleaseTest, CurrentReleaseRemainsMonitoredAfterActionResult)
   ASSERT_TRUE(delayed_release_header && delayed_release_response);
   const auto request = TaskManagerTestAccess::current(*manager);
   ASSERT_TRUE(request && request->release_sent);
+  // The next REFINE_CUP would skip its early pick, which this fixture's refine waits for.
+  executor.stall = true;
   for (int i = 0; i < 500 && !request->result; ++i) pump();
   ASSERT_TRUE(request->result && request->result->stop_confirmed);
   for (int i = 0; i < 50; ++i) pump();
@@ -2382,6 +2384,7 @@ TEST_F(DemoDeferredReleaseTest, CurrentReleaseRemainsMonitoredAfterActionResult)
   release_service->send_response(*delayed_release_header, *delayed_release_response);
   for (int i = 0; i < 500 && !request->release_response_received; ++i) pump();
   ASSERT_TRUE(request->release_response_received);
+  executor.stall = false;
   EXPECT_FALSE(request->release_timed_out);
   EXPECT_FALSE(manager->demo_faulted());
   auto result = client->async_get_result(goal); wait(result);
