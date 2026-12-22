@@ -103,7 +103,7 @@ def main():
         sys.exit("delta above 5 cm; regenerate with generate_cup_handover_targets.py instead")
 
     with open(args.config) as f:
-        sequences = yaml.safe_load(f)["handover_demo"]["ros__parameters"]["motion_sequences"]
+        sequences = yaml.safe_load(f)["demo_manager"]["ros__parameters"]["motion_sequences"]
     ready = sequences["cup_left_to_right"]["cup_ready"]
     insert = sequences["cup_left_to_right_continuous"]["cup_insert_joint"]
     if ready["left_target"] != insert["left_target"]:

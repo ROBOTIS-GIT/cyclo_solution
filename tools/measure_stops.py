@@ -134,7 +134,7 @@ def main():
     node.create_subscription(JointState, '/joint_states', on_joints, qos_profile_sensor_data)
     node.create_subscription(RunDemo.Impl.FeedbackMessage, '/run_demo/_action/feedback',
                              on_feedback, 10)
-    node.create_subscription(DemoStatus, '/handover_demo/status', on_status,
+    node.create_subscription(DemoStatus, '/demo_manager/status', on_status,
                              QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
     print(f'listening (still = all of {len(moving_joints)} arm/lift joints below'
           f' {args.speed} rad/s); run d, then Ctrl+C', flush=True)

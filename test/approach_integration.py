@@ -30,7 +30,7 @@ def run_approach(node, tf_buffer, root, work, processes, start, wait, urdf_path,
     }
     approach_config = work / "approach.yaml"
     approach_config.write_text(
-        yaml.safe_dump({"handover_demo": {"ros__parameters": {"approach": config}}})
+        yaml.safe_dump({"demo_manager": {"ros__parameters": {"approach": config}}})
     )
     # Restart only the isolated demo + MoveIt, leaving mock hardware active.
     demo = processes[-1]

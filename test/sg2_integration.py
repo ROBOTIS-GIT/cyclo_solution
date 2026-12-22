@@ -40,7 +40,7 @@ def main(urdf_path, legacy=False, report=None, approach=False, approach_only=Fal
         if approach_only:
             preset = yaml.safe_load(
                 (Path(get_package_share_directory("demo_1f")) / "config/handover.yaml").read_text()
-            )["handover_demo"]["ros__parameters"]
+            )["demo_manager"]["ros__parameters"]
             retreat = preset["motion_sequences"]["right_to_left"]["retreat_together"]
             for side, key in [("l", "left"), ("r", "right")]:
                 initial_pose.update(
@@ -137,7 +137,7 @@ def main(urdf_path, legacy=False, report=None, approach=False, approach_only=Fal
         planned_paths = []
         controller_states = {side: [] for side in ["l", "r"]}
         node.create_subscription(
-            JointTrajectory, "/handover_demo/planned_trajectory", planned_paths.append, 10
+            JointTrajectory, "/demo_manager/planned_trajectory", planned_paths.append, 10
         )
         for side in ["l", "r"]:
             node.create_subscription(
@@ -147,14 +147,14 @@ def main(urdf_path, legacy=False, report=None, approach=False, approach_only=Fal
                 10,
             )
         config_dir = Path(get_package_share_directory("demo_1f")) / "config"
-        preset = yaml.safe_load((config_dir / "handover.yaml").read_text())["handover_demo"]["ros__parameters"]
+        preset = yaml.safe_load((config_dir / "handover.yaml").read_text())["demo_manager"]["ros__parameters"]
         preset["handover_return_sequence"] = ""  # Compare the original coordinated retreat presets.
         speeds_config = config_dir / "speeds.yaml"
         if legacy:
             preset["smooth_motion"] = False
             preset["cup_back_return_sequence"] = ""
             speeds = yaml.safe_load(speeds_config.read_text())
-            sequence_speeds = speeds["handover_demo"]["ros__parameters"]["speeds"]["sequences"]
+            sequence_speeds = speeds["demo_manager"]["ros__parameters"]["speeds"]["sequences"]
             for name, sequence in preset["motion_sequences"].items():
                 sequence_speeds.pop(name, None)
                 for step in sequence["steps"]:
@@ -165,11 +165,11 @@ def main(urdf_path, legacy=False, report=None, approach=False, approach_only=Fal
             speeds_config = work / "speeds.yaml"
             speeds_config.write_text(yaml.safe_dump(speeds))
         demo_config = work / "handover.yaml"
-        demo_config.write_text(yaml.safe_dump({"handover_demo": {"ros__parameters": preset}}))
+        demo_config.write_text(yaml.safe_dump({"demo_manager": {"ros__parameters": preset}}))
         node.create_subscription(JointState, "/joint_states", joint_states.append, 10)
         node.create_subscription(
             DemoStatus,
-            "/handover_demo/status",
+            "/demo_manager/status",
             statuses.append,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )

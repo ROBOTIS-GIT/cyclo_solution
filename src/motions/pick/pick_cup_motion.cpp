@@ -148,7 +148,7 @@ void PickCupMotion::start_continuous() {
 
 void PickCupMotion::step_by_step(const std::string & why) {
   direct_failure_ += why;
-  RCLCPP_WARN(rclcpp::get_logger("handover_demo.cup"), "Pick falls back to separate steps%s",
+  RCLCPP_WARN(rclcpp::get_logger("demo_manager.cup"), "Pick falls back to separate steps%s",
       why.c_str());
   apply_scene("PICK_STEP_SCENE"); // Restore cup/finger checks before the separate PTP.
 }
@@ -229,7 +229,7 @@ void PickCupMotion::log_observation(const char * how) const {
     std::snprintf(shift, sizeof(shift), "%.1f mm from the saved one",
         1000 * std::hypot(p.x - saved_cup_->x, p.y - saved_cup_->y));
   }
-  RCLCPP_INFO(rclcpp::get_logger("handover_demo.cup"),
+  RCLCPP_INFO(rclcpp::get_logger("demo_manager.cup"),
       "Pick cup measured again (%s): %s, image age %.2f s, %.2f s after the start (waited %.2f s)",
       how, shift, (context_.now() - rclcpp::Time(estimated_cup_pose_.header.stamp)).seconds(),
       elapsed(attempt_started_), elapsed(phase_started_));
@@ -244,7 +244,7 @@ void PickCupMotion::approach_cup() {
     return;
   }
   if (pick_.continuous_insert && !pick_.stop_at_pregrasp) {
-    RCLCPP_INFO(rclcpp::get_logger("handover_demo.cup"),
+    RCLCPP_INFO(rclcpp::get_logger("demo_manager.cup"),
         "Pick uses separate steps: %s", away.c_str());
   }
   move("PICK_PREGRASP", pregrasp_);
@@ -265,7 +265,7 @@ bool PickCupMotion::open_gripper() {
 }
 
 bool PickCupMotion::grip_held() {
-  const auto logger = rclcpp::get_logger("handover_demo.cup");
+  const auto logger = rclcpp::get_logger("demo_manager.cup");
   const auto & name = robot_.arms.at(arm_).gripper_joint;
   const auto snapshot = context_.snapshot();
   const auto joint = snapshot.joints.find(name);
@@ -564,7 +564,7 @@ void PickCupMotion::lift() {
 
 void PickCupMotion::lift_by_line(const std::string & why) {
   lift_line_ = false;
-  RCLCPP_WARN(rclcpp::get_logger("handover_demo.cup"), "Lift falls back to Pilz LIN%s",
+  RCLCPP_WARN(rclcpp::get_logger("demo_manager.cup"), "Lift falls back to Pilz LIN%s",
       why.c_str());
   direct_failure_ += why;
   linear("PICK_LIFT", lift_target_);
@@ -591,7 +591,7 @@ void PickCupMotion::lift_into_handover() {
 }
 
 void PickCupMotion::no_blend(const std::string & why) {
-  RCLCPP_WARN(rclcpp::get_logger("handover_demo.cup"),
+  RCLCPP_WARN(rclcpp::get_logger("demo_manager.cup"),
       "Cup lift does not blend into the handover: %s", why.c_str());
   handover_steps_.clear();
   phase("PICK_HANDOVER_REVOKE"); // Receiver contact off again before the plain lift.

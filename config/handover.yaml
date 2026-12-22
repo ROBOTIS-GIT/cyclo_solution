@@ -1,4 +1,4 @@
-handover_demo:
+demo_manager:
   ros__parameters:
     planning_frame: base_link
     joint_states_topic: /joint_states

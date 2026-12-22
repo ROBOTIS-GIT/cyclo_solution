@@ -514,7 +514,7 @@ void TrajectoryExecutor::prepare_path(
         const auto validating = Steady::now();
         ValidationStats stats;
         const auto log_timing = [&]() {
-          RCLCPP_INFO(rclcpp::get_logger("handover_demo"),
+          RCLCPP_INFO(rclcpp::get_logger("demo_manager"),
               "Prepare timing %s: scene %.3f s, smooth %.3f s, validate %.3f s (%zu samples,"
               " %zu collision checks %.3f s)",
               steps.back().name.c_str(), scene_s, smooth_s, since(validating), stats.samples,

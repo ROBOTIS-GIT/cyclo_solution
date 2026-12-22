@@ -81,7 +81,7 @@ bool CupMotion::execute_step(const Step & step) {
 
 void CupMotion::phase(const std::string & name) {
   if (!phase_.empty() && phase_ != name) {
-    RCLCPP_INFO(rclcpp::get_logger("handover_demo.cup"), "Cup phase %s -> %s after %.2f s",
+    RCLCPP_INFO(rclcpp::get_logger("demo_manager.cup"), "Cup phase %s -> %s after %.2f s",
         phase_.c_str(), name.c_str(), elapsed(phase_started_));
   }
   phase_ = name;

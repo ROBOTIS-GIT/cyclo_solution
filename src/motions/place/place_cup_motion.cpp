@@ -70,7 +70,7 @@ PlaceAim place_aim(const geometry_msgs::msg::Point & grasp,
 void PlaceCupMotion::aim_at_reference(bool execute) {
   auto & grasp = record_.grasp.position;
   const auto aim = place_aim(grasp, reference_, kMaxReferenceShift);
-  const auto logger = rclcpp::get_logger("handover_demo.cup");
+  const auto logger = rclcpp::get_logger("demo_manager.cup");
   if (aim.new_reference) {
     if (!reference_) {
       RCLCPP_INFO(logger, "Place: reference set at this pick (%.3f, %.3f)", grasp.x, grasp.y);

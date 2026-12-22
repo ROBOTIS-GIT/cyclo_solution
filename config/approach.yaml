@@ -1,4 +1,4 @@
-handover_demo:
+demo_manager:
   ros__parameters:
     approach:
       # Cup model top = BODY Z + height/2. TCP target = BODY Z + height + offset_z.

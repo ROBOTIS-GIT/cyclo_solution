@@ -426,7 +426,7 @@ TF가 영상보다 늦게 도착하면 최대 32개 메시지를 보관해 정�
 
 ## 코드 구조와 읽는 순서
 
-동작 노드는 `handover_demo` 하나이며 내부 모션은 C++ 객체입니다. 인식과 웹 뷰어는
+동작 노드는 `demo_manager` 하나이며 내부 모션은 C++ 객체입니다. 인식과 웹 뷰어는
 별도 프로세스입니다. 먼저 `src/nodes/main.cpp`에서 객체 생성과 모션 등록을 읽고,
 `src/tasks/task_manager.cpp`, 원하는 모션의 `tick()`, `runtime/execution` 순서로 보면 됩니다.
 

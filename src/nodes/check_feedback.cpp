@@ -13,7 +13,7 @@ int main(int argc, char ** argv) {
   try {
     const auto path = ament_index_cpp::get_package_share_directory("demo_1f") + "/config/speeds.yaml";
     rclcpp::NodeOptions options;
-    options.parameter_overrides(rclcpp::parameter_map_from_yaml_file(path).at("/handover_demo"));
+    options.parameter_overrides(rclcpp::parameter_map_from_yaml_file(path).at("/demo_manager"));
     auto node = std::make_shared<rclcpp::Node>("handover_feedback_check", options);
     const demo_1f::SpeedConfig speeds(*node);
     const auto config = demo_1f::load_config(*node, speeds);

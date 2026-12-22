@@ -19,7 +19,7 @@ std::string read(const char * path) {
 }
 
 int validate(char ** argv) {
-  auto node = std::make_shared<rclcpp::Node>("handover_demo");
+  auto node = std::make_shared<rclcpp::Node>("demo_manager");
   const demo_1f::SpeedConfig speeds(*node);
   const auto config = demo_1f::load_config(*node, speeds);
   auto urdf = urdf::parseURDF(read(argv[1]));

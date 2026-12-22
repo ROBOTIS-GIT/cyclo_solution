@@ -74,10 +74,10 @@ class Runner(Node):
             "place_cup": ActionClient(self, ApproachCup, "/place_cup"),
             "approach": ActionClient(self, ApproachCup, "/approach_cup"),
         }
-        self.stop_after_cycle = self.create_client(Trigger, "/handover_demo/stop_after_cycle")
+        self.stop_after_cycle = self.create_client(Trigger, "/demo_manager/stop_after_cycle")
         self.subscription = self.create_subscription(
             DemoStatus,
-            "/handover_demo/status",
+            "/demo_manager/status",
             self.on_status,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )

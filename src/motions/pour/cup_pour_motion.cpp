@@ -300,7 +300,7 @@ bool CupPourMotion::start(const std::string & arm,
     if (accepted) {
       started_ = started;
       total_seconds_ = elapsed(started);
-      RCLCPP_INFO(rclcpp::get_logger("handover_demo"),
+      RCLCPP_INFO(rclcpp::get_logger("demo_manager"),
           "cup pour: total %.3f s, result=FAILED, code=NOT_READY, detail=%s",
           *total_seconds_, reason.c_str());
     }
@@ -318,13 +318,13 @@ bool CupPourMotion::start(const std::string & arm,
   const auto & b = parts_.basket;
   const auto & q = b.pose.orientation;
   const double yaw = std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
-  RCLCPP_INFO(rclcpp::get_logger("handover_demo"),
+  RCLCPP_INFO(rclcpp::get_logger("demo_manager"),
       "cup pour: basket %.3f %.3f %.3f yaw %.1f deg, age %.1f s, execute=%s",
       b.pose.position.x, b.pose.position.y, b.pose.position.z, yaw * 180 / M_PI,
       (context_.now() - rclcpp::Time(b.header.stamp)).seconds(),
       execute ? "true" : "false");
   if (!parts_.targets.empty()) {
-    RCLCPP_INFO(rclcpp::get_logger("handover_demo"), "cup pour: %s", parts_.targets.c_str());
+    RCLCPP_INFO(rclcpp::get_logger("demo_manager"), "cup pour: %s", parts_.targets.c_str());
   }
   return true;
 }
@@ -332,7 +332,7 @@ bool CupPourMotion::start(const std::string & arm,
 void CupPourMotion::finish_timing() {
   if (!started_ || running() || total_seconds_) return;
   total_seconds_ = elapsed(*started_);
-  RCLCPP_INFO(rclcpp::get_logger("handover_demo"),
+  RCLCPP_INFO(rclcpp::get_logger("demo_manager"),
       "cup pour: total %.3f s, result=%s, code=%s, last=%s, phase=%s, execute=%s",
       *total_seconds_, result_.state.c_str(), result_.code.c_str(),
       result_.last_completed_step.c_str(), context_.snapshot().phase.c_str(),

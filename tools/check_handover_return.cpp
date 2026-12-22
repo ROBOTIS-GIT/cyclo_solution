@@ -34,7 +34,7 @@ using Values = std::vector<double>;
 using Segments = std::vector<moveit_msgs::msg::RobotTrajectory>;
 
 struct Options {
-  std::string config_node{"/handover_demo"};
+  std::string config_node{"/demo_manager"};
   Values fractions{1.0, 0.75, 0.5, 0.0}; // Part of the retreat kept as a knot; 0 = straight to the via.
   Values cup_dx{-0.05, -0.025, 0.0, 0.025}, cup_dy{-0.025, 0.0, 0.025};
   Values cup_grip{0.2, 0.3, 0.4, 0.5, 0.8}; // Left gripper while it holds the cup (menu 9 -> 0).

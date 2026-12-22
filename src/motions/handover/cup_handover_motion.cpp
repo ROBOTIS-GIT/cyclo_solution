@@ -136,7 +136,7 @@ void CupHandoverMotion::finish_continuous() {
 }
 
 void CupHandoverMotion::fall_back(const std::string & why) {
-  RCLCPP_WARN(rclcpp::get_logger("handover_demo.cup"),
+  RCLCPP_WARN(rclcpp::get_logger("demo_manager.cup"),
       "Cup handover falls back to separate steps: %s", why.c_str());
   phase("CUP_CONTACT_REVOKE_SCENE"); // Cup checks back on before the separate cup_ready.
   apply_swap_scene();
@@ -293,7 +293,7 @@ void CupHandoverMotion::start_return() {
 }
 
 void CupHandoverMotion::fallback_retreat(const std::string & reason) {
-  RCLCPP_WARN(rclcpp::get_logger("handover_demo.cup"),
+  RCLCPP_WARN(rclcpp::get_logger("demo_manager.cup"),
       "Cup handover back using cup_retreat: %s", reason.c_str());
   side_pending_ = side_return_started_ = false;
   auto retreat = std::move(fallback_release_);
@@ -311,7 +311,7 @@ void CupHandoverMotion::tick_return() {
   const auto outcome = side_.result();
   if (outcome.motion_sent && !side_goal_sent_) {
     side_goal_sent_ = true;
-    RCLCPP_INFO(rclcpp::get_logger("handover_demo.cup"),
+    RCLCPP_INFO(rclcpp::get_logger("demo_manager.cup"),
         "Cup handover back giver_release complete to right goal sent: %.3f s",
         elapsed(release_completed_at_));
   }
@@ -341,7 +341,7 @@ void CupHandoverMotion::tick_return() {
     side_pending_ = false;
     fallback_release_ = {};
     result_.last_completed_step = "cup_exit";
-    RCLCPP_INFO(rclcpp::get_logger("handover_demo.cup"),
+    RCLCPP_INFO(rclcpp::get_logger("demo_manager.cup"),
         "Cup handover back passed cup_exit (80 mm waypoint) %.3f s after giver_release",
         elapsed(release_completed_at_));
     complete_transfer();

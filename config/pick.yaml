@@ -1,4 +1,4 @@
-handover_demo:
+demo_manager:
   ros__parameters:
     pick:
       # Above inferred cup bottom; assumes upright 13.4 cm cup (design grasp Z 75 mm).

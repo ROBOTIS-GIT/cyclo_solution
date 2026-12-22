@@ -145,8 +145,8 @@ add_library(demo_roll_sampler SHARED src/moveit_plugins/roll_constraint_sampler.
 ament_target_dependencies(demo_roll_sampler moveit_core pluginlib rclcpp)
 pluginlib_export_plugin_description_file(moveit_core constraint_samplers.xml)
 
-add_executable(handover_demo_node src/nodes/main.cpp)
-target_link_libraries(handover_demo_node demo_tasks)
+add_executable(demo_manager_node src/nodes/main.cpp)
+target_link_libraries(demo_manager_node demo_tasks)
 add_executable(check_feedback src/nodes/check_feedback.cpp)
 target_link_libraries(check_feedback demo_runtime)
 ament_target_dependencies(check_feedback ament_index_cpp)
@@ -171,7 +171,7 @@ install(
   LIBRARY DESTINATION lib
 )
 install(
-  TARGETS handover_demo_node check_feedback demo_start_state_adapter
+  TARGETS demo_manager_node check_feedback demo_start_state_adapter
           demo_roll_sampler
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib

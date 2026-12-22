@@ -357,7 +357,7 @@ class LiveControl(Control):
             for key, name in ACTION_NAMES.items()
         }
         self.node.create_subscription(
-            DemoStatus, "/handover_demo/status", self.on_robot,
+            DemoStatus, "/demo_manager/status", self.on_robot,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
         self.depth_times = {}
@@ -372,7 +372,7 @@ class LiveControl(Control):
         self.controller_poll = 0
         self.controllers_at = 0
         self.active_controllers = set()
-        self.cycle_client = self.node.create_client(Trigger, "/handover_demo/stop_after_cycle")
+        self.cycle_client = self.node.create_client(Trigger, "/demo_manager/stop_after_cycle")
         self.cycle_request = Trigger.Request
         self.cycle_future = None
         self.manager = manager
@@ -426,7 +426,7 @@ class LiveControl(Control):
 
     def external_demo(self):
         return self.clients["demo"].server_is_ready() or (
-            ("handover_demo", "/") in self.node.get_node_names_and_namespaces()
+            ("demo_manager", "/") in self.node.get_node_names_and_namespaces()
         )
 
     def demo_can_stop(self):

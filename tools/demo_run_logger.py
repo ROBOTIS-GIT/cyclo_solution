@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Append every d/l run's step times, pick timings and trajectory limits to CSV files (read-only).
 
-Subscribes only: /rosout (handover_demo and pick_moveit lines) and
-/handover_demo/planned_trajectory. Writes <out_dir>/runs.csv, steps.csv and picks.csv.
+Subscribes only: /rosout (demo_manager and pick_moveit lines) and
+/demo_manager/planned_trajectory. Writes <out_dir>/runs.csv, steps.csv and picks.csv.
 Summarize with tools/summarize_runs.py; <out_dir>/plots is redrawn after each run.
 """
 
@@ -113,15 +113,15 @@ class DemoRunLogger(Node):
         self.trajectories = []  # [received, analysis or None, used]
         self.create_subscription(Log, "/rosout", self.on_log,
                                  QoSProfile(depth=1000, reliability=ReliabilityPolicy.RELIABLE))
-        self.create_subscription(JointTrajectory, "/handover_demo/planned_trajectory",
+        self.create_subscription(JointTrajectory, "/demo_manager/planned_trajectory",
                                  self.on_trajectory,
                                  QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE))
         self.create_timer(1.0, self.on_timer)
         self.get_logger().info(f"Logging demo runs to {self.out_dir}")
 
     def snapshot(self):
-        speeds = read_yaml(self.speeds_file).get("handover_demo", {}).get("ros__parameters", {})
-        handover = read_yaml(self.handover_file).get("handover_demo", {}).get("ros__parameters", {})
+        speeds = read_yaml(self.speeds_file).get("demo_manager", {}).get("ros__parameters", {})
+        handover = read_yaml(self.handover_file).get("demo_manager", {}).get("ros__parameters", {})
         limits = read_yaml(self.limits_file).get("joint_limits", {})
         pick = read_yaml(self.pick_file).get("/**", {}).get("ros__parameters", {})
         return {"override": speeds.get("speeds", {}).get("override", ""),
@@ -147,7 +147,7 @@ class DemoRunLogger(Node):
             if match:
                 self.on_pick(stamp, match[1])
             return
-        if msg.name != "handover_demo":
+        if msg.name != "demo_manager":
             return
         if match := COMMAND.match(text):
             self.finalize("interrupted")

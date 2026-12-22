@@ -339,7 +339,7 @@ SmoothPath smooth_segments(const std::vector<moveit_msgs::msg::RobotTrajectory> 
       if (distance(planned_endpoint, reordered.front()) > kSegmentJoinTolerance) {
         throw std::runtime_error("Discontinuous planning start between segments (" + gap + ")");
       }
-      RCLCPP_WARN(rclcpp::get_logger("handover_demo"), "Joined planning segments: %s", gap.c_str());
+      RCLCPP_WARN(rclcpp::get_logger("demo_manager"), "Joined planning segments: %s", gap.c_str());
       reordered.front() = planned_endpoint;
     }
     planned_endpoint = reordered.back();
@@ -715,7 +715,7 @@ void validate_smooth_path(const SmoothPath & path,
     }
     if (!lines[s]) continue;
     check_tcp_line(steps[s], *lines[s]);
-    RCLCPP_INFO(rclcpp::get_logger("handover_demo"), "%s TCP line: up to %s mm off, %s mm dip",
+    RCLCPP_INFO(rclcpp::get_logger("demo_manager"), "%s TCP line: up to %s mm off, %s mm dip",
         steps[s].name.c_str(), millimeters(lines[s]->off).c_str(),
         millimeters(lines[s]->drop).c_str());
   }

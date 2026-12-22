@@ -4,7 +4,7 @@
 
 ## Inputs and reuse
 
-- Read parameters from the running `/handover_demo` (override with `config_node`). The tool resolves the live
+- Read parameters from the running `/demo_manager` (override with `config_node`). The tool resolves the live
   `speeds.*` parameters, including `speeds.override`, through the same resolver and config loaders as the demo.
   Missing required live parameters are errors. The tool uses 130°, 115°, and 100° for the round-trip check and
   the live angles for sweep mode.
@@ -151,7 +151,7 @@ Read-only inspection in the container:
 
 ```bash
 ros2 topic echo /demo/basket_pose --once --qos-durability transient_local
-ros2 param get /handover_demo planning_frame
+ros2 param get /demo_manager planning_frame
 ```
 
 ## Build and run

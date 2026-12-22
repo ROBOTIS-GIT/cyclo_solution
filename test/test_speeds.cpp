@@ -73,7 +73,7 @@ void check_demo_scales(double multiplier) {
       "--params-file", DEMO_CONFIG_DIR "/speeds.yaml"});
   // Baselines are per-step values; the deployed override (1.8) is tested separately.
   options.parameter_overrides({rclcpp::Parameter("speeds.override", multiplier)});
-  rclcpp::Node node("handover_demo", options);
+  rclcpp::Node node("demo_manager", options);
   const SpeedConfig speeds(node);
   const auto config = load_config(node, speeds);
   const auto approach = load_approach_config(node, speeds);

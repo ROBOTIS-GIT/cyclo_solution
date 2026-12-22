@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Left wrist cup location at the initial pose, and at the cup view pose on request.
 
-Publishes observations, never commands. The cup view (handover_demo approach.cup_view) sends
+Publishes observations, never commands. The cup view (demo_manager approach.cup_view) sends
 /wrist_cup_init/view_request (frame_id "view": open, "": close) once the arm stopped there;
 images taken within view_window after it are measured as at the initial pose (VALID_VIEW).
 View frames merge cup-sized pieces of one cup (wrist_cup_geometry.table_cup_rim merge_split).

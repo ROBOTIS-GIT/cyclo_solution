@@ -237,7 +237,7 @@ def generate(urdf, output, report):
         "# Stage scales are configured separately in config/speeds.yaml.\n"
         "# joint arrays follow arm_[lr]_joint1 ... joint7; angles are radians.\n"
         + yaml.dump(
-            {"handover_demo": {"ros__parameters": config}}, Dumper=RosDumper, sort_keys=False
+            {"demo_manager": {"ros__parameters": config}}, Dumper=RosDumper, sort_keys=False
         )
     )
     Path(report).write_text(

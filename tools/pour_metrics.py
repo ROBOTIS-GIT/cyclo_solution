@@ -22,9 +22,11 @@ BASE, TCP = "base_link", "gripper_r_tcp"
 JOINTS = [f"arm_r_joint{i}" for i in range(1, 8)]
 RATE = 100.0  # Resample rate [Hz]
 STEP_TEXT = re.compile(r"Step (pour_\w+) done in ([\d.]+) s")
-STEP_LOG = re.compile(r"\[INFO\] \[(\d+\.\d+)\] \[handover_demo\]: Step (pour_\w+) done in ([\d.]+) s")
+# Older logs and bags use the old node name, handover_demo.
+NODE_NAMES = ("demo_manager", "handover_demo")
+STEP_LOG = re.compile(r"\[INFO\] \[(\d+\.\d+)\] \[(?:demo_manager|handover_demo)\]: Step (pour_\w+) done in ([\d.]+) s")
 BASKET_TEXT = re.compile(r"cup pour: basket (\S+) (\S+) (\S+) yaw (\S+) deg")
-BASKET_LOG = re.compile(r"\[INFO\] \[(\d+\.\d+)\] \[handover_demo\]: cup pour: basket")
+BASKET_LOG = re.compile(r"\[INFO\] \[(\d+\.\d+)\] \[(?:demo_manager|handover_demo)\]: cup pour: basket")
 MOVING_JOINT = 0.01  # rad/s
 MOVING_TCP = 0.005  # m/s
 MIN_STOP = 0.1  # s, shorter still spells are not counted as stops
@@ -59,10 +61,10 @@ def read_bag(path):
             msg = deserialize_message(data, Log)
             t = msg.stamp.sec + msg.stamp.nanosec * 1e-9
             match = STEP_TEXT.search(msg.msg)
-            if msg.name == "handover_demo" and match:
+            if msg.name in NODE_NAMES and match:
                 steps.append((match[1], t - float(match[2]), t))
             match = BASKET_TEXT.search(msg.msg)
-            if msg.name == "handover_demo" and match:
+            if msg.name in NODE_NAMES and match:
                 baskets.append((t, " ".join(match.groups())))
     order = np.argsort(stamps)
     return buffer, np.array(stamps)[order], np.array(joints)[order], steps, baskets
@@ -83,7 +85,7 @@ def load_tf(path, buffer, runs, margin=1.0):
 
 
 def read_logs(pattern, start, end):
-    # Step spans and basket lines from handover_demo_node logs (bags without /rosout).
+    # Step spans and basket lines from demo_manager_node logs (bags without /rosout).
     steps, baskets = [], []
     for log in glob.glob(os.path.expanduser(pattern)):
         with open(log, errors="replace") as handle:
@@ -212,8 +214,8 @@ def score(run, stamps, joints, buffer, width):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bags", nargs="+", help="Bag directories (mcap)")
-    parser.add_argument("--logs", default="~/.ros/log/handover_demo_node_*.log",
-                        help="handover_demo_node log glob, used when a bag has no /rosout")
+    parser.add_argument("--logs", default="~/.ros/log/*demo*_node_*.log",
+                        help="demo_manager_node log glob, used when a bag has no /rosout")
     parser.add_argument("--width", type=float, default=0.15, help="Derivative window [s]")
     parser.add_argument("--csv", help="Append one row per run to this CSV")
     args = parser.parse_args()

@@ -1,4 +1,4 @@
-handover_demo:
+demo_manager:
   ros__parameters:
     speeds:
       override: 1.8 # All demo menus; multiply each scale, then cap at 1.0

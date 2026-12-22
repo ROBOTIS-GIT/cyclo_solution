@@ -6,7 +6,7 @@
 namespace demo_1f {
 namespace {
 rclcpp::Logger logger() {
-  return rclcpp::get_logger("handover_demo");
+  return rclcpp::get_logger("demo_manager");
 }
 } // namespace
 

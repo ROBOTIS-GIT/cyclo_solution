@@ -21,7 +21,7 @@ OPERATIONAL_RIGHT = [-0.16689005, -0.56646028, 0.46308456, -1.40465305, -0.59675
 class CupPreparationTest(unittest.TestCase):
     def test_operational_yaml_matches_regenerated_preparation_shape(self):
         with (SOURCE / 'config/handover.yaml').open() as handle:
-            sequences = yaml.safe_load(handle)['handover_demo']['ros__parameters']['motion_sequences']
+            sequences = yaml.safe_load(handle)['demo_manager']['ros__parameters']['motion_sequences']
         self.assertEqual(sequences['cup_left_to_right'],
                          preparation_steps(LEFT, OPERATIONAL_RIGHT))
         # The continuous insert keeps the giver at cup_ready's left target.

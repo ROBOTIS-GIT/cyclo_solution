@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Which limit (jerk, acceleration, velocity) bounds each executed trajectory (read-only, offline).
 
-Reads /handover_demo/planned_trajectory from a bag, names each trajectory from the
-handover_demo log, and classifies the most-moving arm joint over time:
+Reads /demo_manager/planned_trajectory from a bag, names each trajectory from the
+demo_manager log, and classifies the most-moving arm joint over time:
   jerk   |jerk| at the smoother cap (max_jerk * 0.5)
   accel  constant nonzero acceleration (acceleration limit plateau)
   cruise constant velocity (velocity limit, or a path-speed coast between LIN knots)
@@ -18,8 +18,9 @@ import yaml
 from rclpy.serialization import deserialize_message
 from trajectory_msgs.msg import JointTrajectory
 
-TOPIC = "/handover_demo/planned_trajectory"
-STEP = re.compile(r"\[INFO\] \[(\d+\.\d+)\] \[handover_demo\]: Step (\w+) done in ([\d.]+) s")
+# Older logs and bags use the old node name, handover_demo.
+TOPICS = ["/demo_manager/planned_trajectory", "/handover_demo/planned_trajectory"]
+STEP = re.compile(r"\[INFO\] \[(\d+\.\d+)\] \[(?:demo_manager|handover_demo)\]: Step (\w+) done in ([\d.]+) s")
 JERK_MARGIN = 0.5  # trajectory_smoother.cpp: Ruckig max_jerk = limit * 0.5
 
 
@@ -27,7 +28,7 @@ def read_trajectories(path):
     reader = rosbag2_py.SequentialReader()
     reader.open(rosbag2_py.StorageOptions(uri=path, storage_id="mcap"),
                 rosbag2_py.ConverterOptions("cdr", "cdr"))
-    reader.set_filter(rosbag2_py.StorageFilter(topics=[TOPIC]))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=TOPICS))
     out = []
     while reader.has_next():
         _, data, stamp = reader.read_next()
@@ -98,11 +99,11 @@ def verdict(r):
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("bag", help="Bag directory (mcap) with " + TOPIC)
-    parser.add_argument("--log", help="handover_demo_node log (default: newest in ~/.ros/log)")
+    parser.add_argument("bag", help="Bag directory (mcap) with " + TOPICS[0])
+    parser.add_argument("--log", help="demo_manager_node log (default: newest in ~/.ros/log)")
     parser.add_argument("--limits", default="/root/ros2_ws/src/demo_1f/config/sg2_joint_limits.yaml")
     args = parser.parse_args()
-    log = args.log or max(glob.glob(os.path.expanduser("~/.ros/log/handover_demo_node_*.log")),
+    log = args.log or max(glob.glob(os.path.expanduser("~/.ros/log/*demo*_node_*.log")),
                           key=os.path.getmtime)
     limits = load_limits(args.limits)
     steps = read_steps(log)

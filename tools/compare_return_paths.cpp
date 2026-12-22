@@ -41,7 +41,7 @@ const double kNaN = std::numeric_limits<double>::quiet_NaN();
 
 struct Options {
   std::string out_dir{"/tmp/return_compare"};
-  std::string config_node{"/handover_demo"};
+  std::string config_node{"/demo_manager"};
   std::string ompl_planner{"RRTConnectkConfigDefault"};
   std::string stomp_planner{""}; // Default stomp_planning.yaml defines no planner config ID.
   int runs{20};

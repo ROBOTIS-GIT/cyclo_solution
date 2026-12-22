@@ -1034,7 +1034,7 @@ int run(const rclcpp::Node::SharedPtr & node, std::set<int, std::greater<int>> &
     fixed.return_via.save_raise = node->declare_parameter<double>("return_via_raise", -1.0);
     fixed.soft_tilt_entry = node->declare_parameter<bool>("soft_tilt_entry", false);
   }
-  const auto remote = node->declare_parameter<std::string>("config_node", "/handover_demo");
+  const auto remote = node->declare_parameter<std::string>("config_node", "/demo_manager");
   const auto cup_id = node->declare_parameter<std::string>("attached_cup_id", "demo_place_cup");
   RiseGrid grid; // Sweep mode: continuous return grid (rise height x inward move).
   grid.heights = node->declare_parameter<std::vector<double>>("rise_heights", {.04, .06, .08});

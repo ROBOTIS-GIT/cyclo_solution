@@ -32,7 +32,7 @@ int main(int argc, char ** argv) {
   std::signal(SIGTERM, signal_handler);
   int exit_code = 0;
   try {
-    auto node = std::make_shared<rclcpp::Node>("handover_demo");
+    auto node = std::make_shared<rclcpp::Node>("demo_manager");
     const demo_1f::SpeedConfig speeds(*node);
     const auto config = demo_1f::load_config(*node, speeds);
     for (const auto & [name, sequence] : config.motion_sequences) {
@@ -145,7 +145,7 @@ int main(int argc, char ** argv) {
     }
     executor.remove_node(node);
   } catch (const std::exception & error) {
-    std::fprintf(stderr, "handover_demo: %s\n", error.what());
+    std::fprintf(stderr, "demo_manager: %s\n", error.what());
     exit_code = 1;
   }
   rclcpp::shutdown();

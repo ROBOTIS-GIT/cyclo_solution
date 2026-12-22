@@ -538,7 +538,7 @@ def main():
     if args.then and args.via_search:
         parser.error("--then and --via-search cannot be combined")
     with open(args.yaml) as handle:
-        sequences = yaml.safe_load(handle)["handover_demo"]["ros__parameters"]["motion_sequences"]
+        sequences = yaml.safe_load(handle)["demo_manager"]["ros__parameters"]["motion_sequences"]
     sequence = sequences[args.sequence]
     step = sequence[args.step]
     if step.get("type", "joint") != "joint":

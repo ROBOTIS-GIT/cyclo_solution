@@ -22,7 +22,8 @@ from tf2_ros import Buffer  # noqa: E402
 BASE = "base_link"
 LINKS = ["gripper_r_tcp", "arm_r_link7", "arm_r_link4"]  # TCP, wrist, elbow
 JOINTS = [f"arm_r_joint{i}" for i in range(1, 8)]
-STEP = re.compile(r"\[INFO\] \[(\d+\.\d+)\] \[handover_demo\]: Step (pour_\w+) done in ([\d.]+) s")
+# Older logs and bags use the old node name, handover_demo.
+STEP = re.compile(r"\[INFO\] \[(\d+\.\d+)\] \[(?:demo_manager|handover_demo)\]: Step (pour_\w+) done in ([\d.]+) s")
 INK, MUTED, GRID = "#2b2b29", "#6f6e69", "#e4e3de"
 LINK_COLORS = ["#2a78d6", "#eb6834", "#1baf7a"]
 STEP_COLORS = {"pour_above": "#f1efe8", "pour_sweep": "#e3eefa", "pour_hold": "#f6f6f4",
@@ -140,10 +141,10 @@ def report(steps, times, heights):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bag", help="Bag directory (mcap)")
-    parser.add_argument("--log", help="handover_demo_node log (default: newest in ~/.ros/log)")
+    parser.add_argument("--log", help="demo_manager_node log (default: newest in ~/.ros/log)")
     parser.add_argument("--out", help="PNG path (default: <bag>.png)")
     args = parser.parse_args()
-    log = args.log or max(glob.glob(os.path.expanduser("~/.ros/log/handover_demo_node_*.log")),
+    log = args.log or max(glob.glob(os.path.expanduser("~/.ros/log/*demo*_node_*.log")),
                           key=os.path.getmtime)
     buffer, stamps, joints = read_bag(args.bag)
     times, heights, tcp = link_heights(buffer, stamps)

@@ -2,7 +2,7 @@
 """Read-only: solve taught cup handover (left -> right) targets with MoveIt IK and write YAML.
 
 Never sends motion goals. Run with the robot at the initial pose and the cup measured
-(VALID_INIT). Merge the output under handover_demo.ros__parameters.motion_sequences.
+(VALID_INIT). Merge the output under demo_manager.ros__parameters.motion_sequences.
 Stage scales are configured separately in config/speeds.yaml.
 Preparation output uses one dual_joint joint-line stage for both arms (no planner, no via).
 Generation-time IK diagnostics are not an attached-cup simultaneous-path validation.
@@ -237,7 +237,7 @@ def main():
                 "cup_retreat": {**lin, "arm": "giver", "target": pose_of(left_out)},
             },
         }
-        document = {"handover_demo": {"ros__parameters": {"motion_sequences": sequences}}}
+        document = {"demo_manager": {"ros__parameters": {"motion_sequences": sequences}}}
         with open(args.output, "w") as handle:
             yaml.dump(document, handle, Dumper=RosDumper, sort_keys=False)
         print("Preparation output: one dual_joint joint-line stage for both arms; grippers held.")

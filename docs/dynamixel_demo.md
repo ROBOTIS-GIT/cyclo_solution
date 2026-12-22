@@ -153,7 +153,7 @@ pick_python:=/path/to/python3
 
 If the cup viewer/perception is already running, append `start_cup_perception:=false`.
 If move_group is already running, append `start_moveit:=false`. Do not keep a previous
-handover_demo_node running at the same time. Cup viewer uses port 8765; the new DYNAMIXEL
+demo_manager_node running at the same time. Cup viewer uses port 8765; the new DYNAMIXEL
 viewer uses 8767. Original camera topics are in ffw_vision/config/cameras.yaml; the right
 wrist needs RGB, camera_info and `aligned_depth_to_color/image_raw` containing metric depth.
 
@@ -252,7 +252,7 @@ Once the object is removed and both grippers are ready for a new pick, explicitl
 only the software record:
 
 ```bash
-ros2 service call /handover_demo/reset_demo std_srvs/srv/Trigger '{}'
+ros2 service call /demo_manager/reset_demo std_srvs/srv/Trigger '{}'
 ```
 
 This service commands no motion, does not clear an unknown-stop fault and does not assert

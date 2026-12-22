@@ -112,12 +112,12 @@ colcon test-result --verbose | tail -30
 2. full_demo를 다시 켭니다.
 3. 새 파라미터를 추가했다면, 아래 명령에 값이 나오는지로 새 코드가 도는지 확인합니다.
    ```bash
-   ros2 param get /handover_demo <파라미터 이름>
+   ros2 param get /demo_manager <파라미터 이름>
    ```
    `Parameter not set`이 나오면 옛 프로그램이 돌고 있는 것입니다.
-4. `handover_demo`의 로그는 `/rosout`에 다 나오지 않습니다. `handover_demo.cup` 같은 하위 로거 줄은 로그 파일에서 봅니다.
+4. `demo_manager`의 로그는 `/rosout`에 다 나오지 않습니다. `demo_manager.cup` 같은 하위 로거 줄은 로그 파일에서 봅니다.
    ```bash
-   tail -F $(ls -t ~/.ros/log/handover_demo_node_*.log | head -1) | grep --line-buffered "<찾을 글자>"
+   tail -F $(ls -t ~/.ros/log/demo_manager_node_*.log | head -1) | grep --line-buffered "<찾을 글자>"
    ```
    full_demo를 다시 켠 **뒤에** 실행해야 새 로그 파일을 따라갑니다.
 
@@ -204,7 +204,7 @@ git push jetson demo-1f:pc/demo-1f
 | 증상 | 원인 | 확인·조치 |
 |---|---|---|
 | 빌드·테스트는 통과했는데 로봇이 옛 동작 | Jetson에서 merge를 빠뜨려 옛 파일을 복사함 | Jetson `git log --oneline -3`에 새 커밋이 있는지, `build/` 라이브러리 시각이 방금인지 확인 |
-| `ros2 param get`이 `Parameter not set` | full_demo를 다시 켜지 않았거나, 켠 터미널에서 `source`를 안 함 | `ps -o pid,lstart -C handover_demo_node`의 시작 시각과 빌드 시각 비교 |
+| `ros2 param get`이 `Parameter not set` | full_demo를 다시 켜지 않았거나, 켠 터미널에서 `source`를 안 함 | `ps -o pid,lstart -C demo_manager_node`의 시작 시각과 빌드 시각 비교 |
 | `colcon test`가 1초 안에 끝나고 테스트 수가 그대로 | 테스트가 빌드되지 않아 옛 결과 파일을 읽음 | 2-5의 `ctest -N`, `-DBUILD_TESTING=ON` |
 | merge 거부 (`local changes … overwritten`) | Jetson에서 직접 고친 파일이 있음 | 4장 |
 | Jetson `git log`에 `pc/demo-1f` 표시가 HEAD에 없음 | PC에서 새 커밋이 왔는데 아직 merge하지 않음 | 2-3 |

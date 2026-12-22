@@ -4,7 +4,7 @@
 
 namespace demo_1f {
 namespace {
-const auto logger = rclcpp::get_logger("handover_demo.handover");
+const auto logger = rclcpp::get_logger("demo_manager.handover");
 
 MotionSequence select_sequence(const MotionSequence & full, bool prepare_only) {
   auto selected = full;

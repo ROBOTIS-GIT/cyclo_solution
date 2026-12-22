@@ -55,7 +55,7 @@ Config taught_handover_config(const std::vector<rclcpp::Parameter> & overrides =
   options.use_global_arguments(false).arguments(
       {"--ros-args", "--params-file", DEMO_CONFIG_DIR "/handover.yaml"});
   add_planning_overrides(options, overrides);
-  rclcpp::Node node("handover_demo", options);
+  rclcpp::Node node("demo_manager", options);
   return load_test_config(node);
 }
 

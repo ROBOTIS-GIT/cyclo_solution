@@ -388,7 +388,7 @@ void RefineCupMotion::check_cup_rim() {
   const auto window = judge_cup_rim(rim_samples_, baseline[0], baseline[1],
       config_.cup_check_release_max, config_.cup_check_correct_max, config_.cup_check_min_found,
       config_.cup_check_min_absent);
-  const auto logger = rclcpp::get_logger("handover_demo.cup");
+  const auto logger = rclcpp::get_logger("demo_manager.cup");
   const std::string mode = "Cup check (" + config_.cup_check + ")";
   const bool acting = window.verdict == RimVerdict::Correct || window.verdict == RimVerdict::Stop;
   if (!first_rim_check_ && acting) {

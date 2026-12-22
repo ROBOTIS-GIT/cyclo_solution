@@ -37,8 +37,8 @@ def pour_fixed_parameters(context):
                     value = ParameterValue(value, value_type=List[str])
                 parameters[f"pour_fixed.{key}"] = value
             return parameters
-        if not isinstance(data, dict) or list(data) not in (["handover_demo"], ["/handover_demo"]):
-            raise ValueError("expected one handover_demo parameter block")
+        if not isinstance(data, dict) or list(data) not in (["demo_manager"], ["/demo_manager"]):
+            raise ValueError("expected one demo_manager parameter block")
         node = next(iter(data.values()))
         if not isinstance(node, dict) or list(node) != ["ros__parameters"]:
             raise ValueError("expected a ros__parameters mapping")
@@ -50,7 +50,7 @@ def pour_fixed_parameters(context):
                 for name in parameters):
             raise ValueError("expected flat pour_fixed trajectory parameters")
         # Check with the ROS argument parser before passing the original parameter file to the node.
-        remove_ros_args(["handover_demo_node", "--ros-args", "--params-file", str(path)])
+        remove_ros_args(["demo_manager_node", "--ros-args", "--params-file", str(path)])
         return str(path)
     except (ImportError, OSError, ValueError, RuntimeError, TypeError, KeyError, yaml.YAMLError) as error:
         return {"pour_fixed.load_error": ParameterValue(
@@ -79,8 +79,8 @@ def demo_node(context):
         *frames,
         Node(
             package="demo_1f",
-            executable="handover_demo_node",
-            name="handover_demo",
+            executable="demo_manager_node",
+            name="demo_manager",
             output="screen",
             remappings=[("/perception/cup", LaunchConfiguration("cup_topic"))],
             parameters=[

@@ -142,8 +142,8 @@ hold 없이 [`pour_lift_mid`(PTP) + `pour_lift` + `pour_return`], 그것도 움�
 `pour_fixed_config` 기본값은 설치된 `config/pour_fixed_shake.yaml`(아래 털기 궤적)입니다. 실행 중 다음과 같이 켤 수 있습니다.
 
 ```bash
-ros2 param set /handover_demo pour_fixed.speed_scale 0.5
-ros2 param set /handover_demo pour_fixed.enabled true
+ros2 param set /demo_manager pour_fixed.speed_scale 0.5
+ros2 param set /demo_manager pour_fixed.enabled true
 ```
 
 메뉴 7 종료 자세에서 8번을 시작하면 저장 당시 설정, 바구니 프레임과 XY 거리(기본 30 mm), 시작 관절을 확인하고

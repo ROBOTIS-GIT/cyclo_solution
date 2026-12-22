@@ -36,7 +36,7 @@ The left return starts where REFINE_CUP leaves the arm: the fixed approach pose 
 
 ## Inputs
 
-- **Configuration:** all parameters are read from the running `/handover_demo` (`--config-node`) and passed to `load_config`. The robot model comes from the same snapshot.
+- **Configuration:** all parameters are read from the running `/demo_manager` (`--config-node`) and passed to `load_config`. The robot model comes from the same snapshot.
 - **Planning scene:** `/get_planning_scene` is read once. The tool prints the read time, the world objects and the attached objects. It stops if `demo_table`, `basket_wall_*` or `basket_slope_*` is missing.
 - **Start state** (shared by all methods):
   - right arm: `right_to_left/retreat_together` right_target
