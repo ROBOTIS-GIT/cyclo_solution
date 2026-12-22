@@ -217,8 +217,8 @@ if(BUILD_TESTING)
   # Cases that wait out the real 5 s release or 10 s stop timeouts run as their own ctest.
   set(demo_task_long_tests "DemoLong*:DemoPrepareTest.LateStopAfterPreparedCancelTimeoutCleansOnlyItsRetainedRequest:DemoDeferredReleaseTest.ResultBeforeReleaseTimeoutStillLatchesFaultAndRetainsLateResponse:DemoDeferredProcessingTest.TimeoutCancelsPickButDoesNotCancelRemoteReleaseProcessing")
   # PickClient callback cases (refactoring Phase 2), the demo progress cases (Phase 4c) and
-  # the side slot order case (Phase 5c) keep the default target's time as it was.
-  set(demo_task_pick_tests "DemoPickClient*:DemoProgress*:DemoOneCell*")
+  # the side slot cases (Phase 5c and its follow-up) keep the default target's time as it was.
+  set(demo_task_pick_tests "DemoPickClient*:DemoProgress*:DemoOneCell*:DemoTest.StandaloneRefineDefers*")
   set_tests_properties(test_demo_task PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=151;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST;GTEST_FILTER=-${demo_task_long_tests}:${demo_task_pick_tests}")
   ament_add_gtest_test(test_demo_task TEST_NAME test_demo_task_long TIMEOUT 120)
   set_tests_properties(test_demo_task_long PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=153;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST;GTEST_FILTER=${demo_task_long_tests}")

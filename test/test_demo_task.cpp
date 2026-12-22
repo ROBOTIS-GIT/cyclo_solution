@@ -30,6 +30,11 @@ public:
   static double left_seconds(const TaskManager & manager) { return manager.side_.left_seconds; }
   static std::optional<GraspState> grasp(const TaskManager & manager) { return manager.grasp_->last(); }
   static bool side_failed(const TaskManager & manager) { return manager.side_.failure.has_value(); }
+  static void start_right_return(TaskManager & manager, const std::string & last_left_sequence) {
+    manager.side_.left_sequence = last_left_sequence; // What an earlier demo left behind.
+    std::string reason;
+    EXPECT_TRUE(manager.side_.start(reason)) << reason;
+  }
   // Cup recovery: the left arm has arrived and a new cup estimate is awaited.
   static bool cup_waiting(const TaskManager & manager) {
     const auto * recovery = std::get_if<TaskManager::CupRecovery>(&manager.progress_);
@@ -3677,6 +3682,30 @@ TEST_F(DemoTest, StandaloneRefineStartsTheLeftReturnWithoutWaitingAndBlocksLeftC
   side.stall_left = false;
   for (int i = 0; i < 50 && !manager->can_shutdown(); ++i) pump();
   EXPECT_TRUE(manager->can_shutdown());
+}
+
+// Standalone menu 5 beside a running right return: the deferred left return is left_return,
+// not the place_left_return a loop demo left behind (its via is unchecked from the refine pose).
+TEST_F(DemoTest, StandaloneRefineDefersTheLeftReturnNotTheDemosLastSequence) {
+  using CupAction = action::ApproachCup;
+  side.left_supported = side.stall = true;
+  TaskManagerTestAccess::start_right_return(*manager, "place_left_return");
+  auto refine = rclcpp_action::create_client<CupAction>(node, "/refine_cup");
+  ASSERT_TRUE(refine->wait_for_action_server(2s));
+  pump();
+  CupAction::Goal goal;
+  goal.arm = "left";
+  goal.cup_id = "cup";
+  goal.execute = true;
+  auto accepted = refine->async_send_goal(goal); wait(accepted);
+  ASSERT_TRUE(accepted.get());
+  auto result = refine->async_get_result(accepted.get()); wait(result);
+  EXPECT_TRUE(result.get().result->success);
+  pump();
+  EXPECT_EQ(side.left_starts, 0); // Deferred behind the right return.
+  side.stall = false;
+  for (int i = 0; i < 50 && side.left_starts == 0; ++i) pump();
+  EXPECT_EQ(side.order, (std::vector<std::string>{"right_return", "left_return"}));
 }
 } // namespace
 } // namespace demo_1f
