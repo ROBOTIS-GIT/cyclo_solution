@@ -446,7 +446,6 @@ void DemoRunner::finish_cell_round() {
   side_.right_seconds = side_.left_seconds = -1;
   demo_cup_recoveries_ = 0; // Each round gets the full recovery count.
   cup_fresh_after_.reset();
-  run_.enter(Stage::PickDynamixel, Clock::now());
 }
 
 void DemoRunner::decide_empty_basket(const std::string & pick_message) {
@@ -778,7 +777,7 @@ void DemoRunner::finish_stage_steps(Stage done) {
 void DemoRunner::apply_demo_step(const DemoStep & step) {
   if (step.kind == DemoStep::Kind::NextCycle) {
     start_next_cycle();
-  } else if (step.stage != run_.stage) { // finish_cell_round already entered PICK_DYNAMIXEL.
+  } else if (step.stage != run_.stage) { // InitialDone and Completed stay at the finished stage.
     if (step.stage == Stage::PickCup) forget_empty_grasps();
     if (step.stage == Stage::ReturnInitial) cancel_prepared_pick(); // Unused.
     run_.enter(step.stage, Clock::now());
