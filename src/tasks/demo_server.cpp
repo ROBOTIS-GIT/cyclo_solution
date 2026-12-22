@@ -39,9 +39,12 @@ void DemoRunner::setup_demo_server() {
   reset_demo_service_ = node_.create_service<std_srvs::srv::Trigger>("~/reset_demo",
       [this](std_srvs::srv::Trigger::Request::ConstSharedPtr,
           std_srvs::srv::Trigger::Response::SharedPtr response) {
-        response->success = !hooks_.shutting_down() && !demo_busy() && !side_.active() && !hooks_.others_busy();
+        std::string reason;
+        response->success = !hooks_.shutting_down() && !demo_busy() && !side_.active() &&
+                            !hooks_.others_busy(reason);
         if (!response->success) {
-          response->message = "Cannot reset while busy or stop/scene is unconfirmed";
+          response->message =
+              reason.empty() ? "Cannot reset while busy or stop/scene is unconfirmed" : reason;
           return;
         }
         demo_resumable_ = false;
@@ -89,7 +92,7 @@ rclcpp_action::GoalResponse DemoRunner::accept_demo_goal(const DemoAction::Goal 
   const bool valid = resume || request.command == "initial" ||
       request.command == "start" || request.command == "loop" ||
       request.command == "pick";
-  if (!valid || hooks_.shutting_down() || demo_busy() || side_.active() || hooks_.others_busy() ||
+  if (!valid || hooks_.shutting_down() || demo_busy() || side_.active() || hooks_.others_busy(reason) ||
       (resume && !demo_resumable_) ||
       !context_.ready(reason) ||
       (!resume && request.command != "pick" &&

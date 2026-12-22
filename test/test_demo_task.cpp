@@ -312,6 +312,7 @@ protected:
   std::unique_ptr<RobotContext> context;
   Head head;
   Side side;
+  bool with_executor = true; // false: TaskManager gets no executor port.
   bool independent = true; // demo.independent_return
   bool blend = false;      // demo.blend_cup_lift_into_handover (+ its look_middle phase key)
   bool left_return = true;  // demo.left_return_after_refine
@@ -431,7 +432,7 @@ protected:
             {"/pick_cup", *pick_cup},
             {"/handover_cup", *handover_cup}, {"/pour_cup", *pour},
             {"/handover_cup_back", handover_back_module()}, {"/place_cup", *place}},
-        initial.get(), &head, &side, &executor);
+        initial.get(), &head, &side, with_executor ? &executor : nullptr);
     backend_node = separate_backend ? std::make_shared<rclcpp::Node>("fake_pick_backend") : node;
     if (separate_backend) backend_loop.add_node(backend_node);
     backend = rclcpp_action::create_server<Pick>(backend_node, "/dynamixel_pick/execute",
@@ -3947,6 +3948,98 @@ TEST_F(DemoBoundaryNoLeftReturnTest, AStandaloneRefineLeavesTheLeftArm) {
   EXPECT_TRUE(result.get().result->success);
   for (int i = 0; i < 50; ++i) pump();
   EXPECT_EQ(side.left_starts, 0);
+}
+
+// An unconfirmed main stop refuses the demo whatever code the motion ended with: the pick backend
+// moves the right arm without checking the left one.
+class DemoBoundaryStopTest : public ContinuousHandoverTest {
+protected:
+  // The left retreat runs beside the sent right return and does not end by itself.
+  bool left_retreat_running() {
+    executor.on_tick = [this] { if (ran("left_retreat")) executor.stall = true; };
+    if (!until([this] { return side.starts == 1; })) return false;
+    side.state.motion_sent = true;
+    return until([this] { return ran("left_retreat"); });
+  }
+  void lose_the_main_stop() {
+    executor.state = {ExecutionState::StopUnconfirmed, "STOP_UNCONFIRMED",
+        "test stop not confirmed", {}, {}};
+  }
+  std_srvs::srv::Trigger::Response::SharedPtr reset_demo() {
+    auto service = node->create_client<std_srvs::srv::Trigger>("/demo_task_test/reset_demo");
+    EXPECT_TRUE(service->wait_for_service(2s));
+    auto future =
+        service->async_send_request(std::make_shared<std_srvs::srv::Trigger::Request>()).future.share();
+    wait(future);
+    return future.get();
+  }
+  void expect_demo_refused() {
+    const int before = picks;
+    for (const std::string command : {"pick", "start"}) {
+      ::testing::internal::CaptureStderr();
+      const bool accepted = send(command) != nullptr;
+      const auto log = ::testing::internal::GetCapturedStderr();
+      EXPECT_FALSE(accepted) << command;
+      EXPECT_NE(log.find("Rejected demo: An arm's stop is unconfirmed"), std::string::npos) << log;
+      EXPECT_NE(log.find("restart this node"), std::string::npos) << log;
+    }
+    const auto reset = reset_demo();
+    EXPECT_FALSE(reset->success);
+    EXPECT_NE(reset->message.find("restart this node"), std::string::npos) << reset->message;
+    for (int i = 0; i < 50; ++i) pump();
+    EXPECT_EQ(picks, before);
+  }
+};
+
+TEST_F(DemoBoundaryStopTest, AStandaloneHandoverWithoutAConfirmedStopRefusesTheDemo) {
+  auto goal = send_handover(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(left_retreat_running());
+  side.state.state = ExecutionState::Succeeded;
+  lose_the_main_stop();
+  auto result = manual->async_get_result(goal); wait(result);
+  EXPECT_EQ(result.get().result->error_code, "STOP_UNCONFIRMED");
+  expect_demo_refused();
+}
+
+TEST_F(DemoBoundaryStopTest, AnUnconfirmedStopBehindASideFailureRefusesTheDemo) {
+  auto goal = send(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(left_retreat_running());
+  lose_the_main_stop();
+  side.fail(false);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_EQ(result.get().result->error_code, "SIDE_ARM_FAILED"); // Known limit: hides the stop.
+  EXPECT_FALSE(result.get().result->can_resume);
+  expect_demo_refused();
+}
+
+TEST_F(DemoBoundaryStopTest, AConfirmedCancelStillAcceptsThePick) {
+  auto goal = send_handover(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(left_retreat_running());
+  auto cancel = manual->async_cancel_goal(goal); wait(cancel);
+  auto result = manual->async_get_result(goal); wait(result);
+  EXPECT_EQ(result.get().code, rclcpp_action::ResultCode::CANCELED);
+  ASSERT_EQ(executor.state.state, ExecutionState::Cancelled);
+  EXPECT_TRUE(reset_demo()->success);
+  auto pick = send("pick"); ASSERT_TRUE(pick);
+  auto picked = client->async_get_result(pick); wait(picked);
+  EXPECT_TRUE(picked.get().result->success) << picked.get().result->message;
+  EXPECT_EQ(picks, 1);
+}
+
+class DemoBoundaryNoExecutorTest : public DemoBoundaryTest {
+protected:
+  void SetUp() override {
+    with_executor = false;
+    DemoBoundaryTest::SetUp();
+  }
+};
+
+TEST_F(DemoBoundaryNoExecutorTest, TheDemoWorksWithoutAnExecutorPort) {
+  auto reset = trigger("/demo_task_test/reset_demo"); ASSERT_TRUE(reset);
+  EXPECT_TRUE(reset->success) << reset->message;
+  auto goal = send("pick"); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_TRUE(result.get().result->success) << result.get().result->message;
 }
 
 TEST_F(DemoBaselineTest, ResetDemoDropsTheCheckpointOnlyWhenIdleAndMovesNothing) {

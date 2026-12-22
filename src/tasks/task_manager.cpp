@@ -38,7 +38,7 @@ TaskManager::TaskManager(rclcpp::Node & node,
   }
   demo_ = std::make_unique<DemoRunner>(node, context_, motion_, cup_motions_, initial_motion_, *head_,
       side_, fault_, DemoRunner::Hooks{
-          [this] { return others_busy(); },
+          [this](std::string & reason) { return others_busy(reason); },
           [this] { return cup_motion_blocked(); },
           [this](bool pending) { set_start_pending(pending); },
           [this] { return shutting_down(); },
@@ -174,7 +174,12 @@ void TaskManager::stop_untracked_motion() {
   executor_->tick();
 }
 
-bool TaskManager::others_busy() const {
+bool TaskManager::others_busy(std::string & reason) const {
+  // The pick backend cannot see this executor's state and never checks the left arm.
+  if (executor_ && executor_->result().state == ExecutionState::StopUnconfirmed) {
+    reason = "An arm's stop is unconfirmed: inspect the robot, then restart this node";
+    return true;
+  }
   return goal_start_pending_ || active_goal_handle_ || cup_goal_ || motion_.running() ||
          cup_motion_blocked();
 }

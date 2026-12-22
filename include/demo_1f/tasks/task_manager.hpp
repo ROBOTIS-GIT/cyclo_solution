@@ -51,7 +51,9 @@ private:
   bool handover_fallback_return_started_{false};
   bool cup_side_{false};              // The standalone cup action owns side failure and operator cancel handling.
   // What the demo asks of the rest.
-  bool others_busy() const; // A standalone action is starting, running or blocks other motion.
+  // A standalone action is starting, running or blocks other motion, or an arm's stop is unconfirmed
+  // (only this one gives a reason).
+  bool others_busy(std::string & reason) const;
   void set_start_pending(bool pending) { goal_start_pending_ = pending; }
   bool shutting_down() const { return shutdown_requested_; }
   bool feedback_due() const { return elapsed(last_publish_) >= .2; }

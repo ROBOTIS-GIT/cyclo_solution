@@ -34,7 +34,7 @@ class DemoRunner {
 public:
   // What the demo asks of TaskManager.
   struct Hooks {
-    std::function<bool()> others_busy; // A standalone action is starting, running or blocks other motion.
+    std::function<bool(std::string &)> others_busy; // TaskManager::others_busy().
     std::function<bool()> cup_motion_blocked;
     std::function<void(bool)> set_start_pending; // A goal was accepted; its callback has not run yet.
     std::function<bool()> shutting_down;
