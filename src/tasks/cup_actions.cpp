@@ -33,7 +33,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
             goal_start_pending_ || active_goal_handle_ || cup_goal_ ||
             motion_.running() || cup_motion_blocked() ||
             !module.is_ready_to_start(request->arm, request->cup_id, reason, request->execute) ||
-            (request->execute && demo_independent_return_ &&
+            (request->execute && demo_independent_return() &&
                 (handover_back || (name == "/place_cup" && request->arm == "left")) &&
                 !side_.cup_return_ready(reason, back_sequence(handover_back, module)))) {
           RCLCPP_WARN(node_.get_logger(),
@@ -61,13 +61,13 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
         const auto request = handle->get_goal();
         std::string reason;
         const bool place_return = name == "/place_cup" && request->arm == "left" &&
-                                  request->execute && demo_independent_return_;
+                                  request->execute && demo_independent_return();
         const bool handover_back = name == "/handover_cup_back" && request->arm == "right";
         const bool approach_return = name == "/approach_cup" && request->execute && side_.port() &&
-                                     demo_independent_return_;
+                                     demo_independent_return();
         if (shutdown_requested_ ||
             !module.is_ready_to_start(request->arm, request->cup_id, reason, request->execute) ||
-            (request->execute && demo_independent_return_ &&
+            (request->execute && demo_independent_return() &&
                 (place_return || handover_back) &&
                 !side_.cup_return_ready(reason, back_sequence(handover_back, module)))) {
           auto result = std::make_shared<ApproachAction::Result>();
@@ -103,7 +103,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
         if (request->execute) head_->command(name); // Preview leaves the head alone.
         cup_side_ = approach_return || place_return;
         side_.stage_stop_sent = false;
-        demo_resumable_ = false;
+        drop_checkpoint();
         active_cup_motion_ = &module;
         cup_goal_ = handle;
         context_.set_task("RUNNING", request->arm);
@@ -191,7 +191,7 @@ void TaskManager::tick_cup_action() {
     cup_goal_->abort(result);
   }
   // Standalone menu 5: the result does not wait for the left return.
-  if (refined && demo_left_return_ && side_.port() && !shutdown_requested_) {
+  if (refined && demo_left_return() && side_.port() && !shutdown_requested_) {
     side_.left_sequence = "left_return"; // A deferred start must not reuse a demo's last one.
     side_.left_deferred = side_.active();
     if (!side_.left_deferred) side_.start_left();

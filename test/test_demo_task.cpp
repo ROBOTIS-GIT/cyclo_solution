@@ -35,6 +35,11 @@ public:
     std::string reason;
     EXPECT_TRUE(manager.side_.start(reason)) << reason;
   }
+  // Only the test ticks from now on: tick_demo() alone, without the 200 ms status of tick().
+  static void stop_timer(TaskManager & manager) { manager.timer_->cancel(); }
+  static void published(TaskManager & manager, std::chrono::milliseconds ago) {
+    manager.last_publish_ = Clock::now() - ago;
+  }
   // Cup recovery: the left arm has arrived and a new cup estimate is awaited.
   static bool cup_waiting(const TaskManager & manager) {
     const auto * recovery = std::get_if<TaskManager::CupRecovery>(&manager.progress_);
@@ -254,6 +259,8 @@ public:
   }
   std::string back_return;  // side_return_sequence(); empty as the port default.
   std::string side_return_sequence() const override { return back_return; }
+  bool blocks = false; // Its scene or stop is unconfirmed.
+  bool blocks_other_motion() const override { return blocks || CupMotion::blocks_other_motion(); }
   std::string target_frame; // Reports an approach target in this frame once ticked.
   void tick() override {
     if (!target_frame.empty()) approach_target_.header.frame_id = target_frame;
@@ -3832,6 +3839,115 @@ protected:
     return future.get();
   }
 };
+
+// What the demo and the rest of TaskManager ask of each other (refactoring Phase 4d-2).
+class DemoBoundaryTest : public DemoBaselineTest {
+protected:
+  rclcpp_action::ClientGoalHandle<action::ApproachCup>::SharedPtr send_refine() {
+    refine_client = rclcpp_action::create_client<action::ApproachCup>(node, "/refine_cup");
+    if (!refine_client->wait_for_action_server(2s)) return nullptr;
+    pump();
+    action::ApproachCup::Goal request;
+    request.arm = "left";
+    request.cup_id = "cup";
+    request.execute = true;
+    auto accepted = refine_client->async_send_goal(request); wait(accepted);
+    return accepted.get();
+  }
+  // A demo inside INITIALIZE_ROBOT, with every message so far delivered and the timer stopped.
+  rclcpp_action::ClientGoalHandle<Demo>::SharedPtr hold_initialize() {
+    executor.stall = true;
+    const auto executed = executor.executed.size();
+    auto goal = send_watched("initial");
+    for (int i = 0; i < 500 && executor.executed.size() == executed; ++i) pump();
+    TaskManagerTestAccess::stop_timer(*manager);
+    for (int i = 0; i < 20; ++i) pump();
+    return goal;
+  }
+  rclcpp_action::Client<action::ApproachCup>::SharedPtr refine_client;
+};
+
+TEST_F(DemoBoundaryTest, AStandaloneCupActionRefusesTheDemoAndTheReset) {
+  refine->stall = true;
+  auto running = send_refine(); ASSERT_TRUE(running);
+  EXPECT_FALSE(send());
+  auto reset = trigger("/demo_task_test/reset_demo"); ASSERT_TRUE(reset);
+  EXPECT_FALSE(reset->success);
+  refine->stall = false;
+  auto result = refine_client->async_get_result(running); wait(result);
+  EXPECT_TRUE(result.get().result->success);
+  reset = trigger("/demo_task_test/reset_demo"); ASSERT_TRUE(reset);
+  EXPECT_TRUE(reset->success);
+  EXPECT_TRUE(send());
+}
+
+TEST_F(DemoBoundaryTest, AnotherModulesUnconfirmedStateStopsTheRetry) {
+  approach->failures = 1; // CUP_NOT_FOUND: retried otherwise.
+  auto goal = send(); ASSERT_TRUE(goal);
+  pour->blocks = true;
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_EQ(result.get().result->error_code, "CUP_NOT_FOUND");
+  EXPECT_FALSE(result.get().result->can_resume);
+  EXPECT_EQ(approach->runs, 1);
+}
+
+TEST_F(DemoBoundaryTest, TheDemosEndPublishesTheStatusAtOnce) {
+  auto goal = hold_initialize(); ASSERT_TRUE(goal);
+  std::string state;
+  auto subscription = node->create_subscription<msg::DemoStatus>("/demo_task_test/status",
+      rclcpp::QoS(1).transient_local(),
+      [&state](msg::DemoStatus::ConstSharedPtr status) { state = status->task_state; });
+  for (int i = 0; i < 500 && state.empty(); ++i) pump(); // The last status before the end.
+  ASSERT_NE(state, "SUCCEEDED");
+  executor.stall = false;
+  for (int i = 0; i < 20; ++i) TaskManagerTestAccess::tick_demo(*manager);
+  for (int i = 0; i < 500 && state != "SUCCEEDED"; ++i) pump();
+  EXPECT_EQ(state, "SUCCEEDED");
+}
+
+TEST_F(DemoBoundaryTest, TheFeedbackSharesTheStatusPeriod) {
+  auto goal = hold_initialize(); ASSERT_TRUE(goal);
+  const auto seen = feedback_seen.size();
+  TaskManagerTestAccess::published(*manager, 0ms);
+  for (int i = 0; i < 5; ++i) TaskManagerTestAccess::tick_demo(*manager);
+  for (int i = 0; i < 50; ++i) pump();
+  EXPECT_EQ(feedback_seen.size(), seen);
+  TaskManagerTestAccess::published(*manager, 1000ms);
+  TaskManagerTestAccess::tick_demo(*manager);
+  for (int i = 0; i < 500 && feedback_seen.size() == seen; ++i) pump();
+  EXPECT_EQ(feedback_seen.size(), seen + 1);
+}
+
+TEST_F(DemoBoundaryTest, AFaultedDemoStillHoldsTheShutdownUntilItsResult) {
+  approach->stall = true;
+  auto goal = send(); ASSERT_TRUE(goal);
+  for (int i = 0; i < 500 && approach->runs == 0; ++i) pump();
+  for (int i = 0; i < 20; ++i) pump(); // The right return beside it arrives.
+  ASSERT_EQ(approach->runs, 1);
+  TaskManagerTestAccess::latch(*manager, "STOP_UNCONFIRMED", "test fault");
+  EXPECT_FALSE(manager->can_shutdown());
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_FALSE(result.get().result->success);
+  for (int i = 0; i < 100 && !manager->can_shutdown(); ++i) pump();
+  EXPECT_TRUE(manager->can_shutdown());
+}
+
+class DemoBoundaryNoLeftReturnTest : public DemoBoundaryTest {
+protected:
+  void SetUp() override {
+    left_return = false;
+    DemoBoundaryTest::SetUp();
+  }
+};
+
+TEST_F(DemoBoundaryNoLeftReturnTest, AStandaloneRefineLeavesTheLeftArm) {
+  side.left_supported = true;
+  auto running = send_refine(); ASSERT_TRUE(running);
+  auto result = refine_client->async_get_result(running); wait(result);
+  EXPECT_TRUE(result.get().result->success);
+  for (int i = 0; i < 50; ++i) pump();
+  EXPECT_EQ(side.left_starts, 0);
+}
 
 TEST_F(DemoBaselineTest, ResetDemoDropsTheCheckpointOnlyWhenIdleAndMovesNothing) {
   approach->failures = 3; // The run and both retries find no cup.

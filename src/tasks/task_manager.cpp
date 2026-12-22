@@ -53,7 +53,7 @@ bool TaskManager::waits_for_side(Stage stage) {
 
 void TaskManager::watch_side() {
   // After the demo already ended: no demo stage reports it, so the saved checkpoint is dropped.
-  if (side_.watch() && !demo_goal_ && !side_.failure->before_motion) demo_resumable_ = false;
+  if (side_.watch() && !demo_active() && !side_.failure->before_motion) drop_checkpoint();
 }
 
 SideCallbacks TaskManager::side_callbacks() {
@@ -129,7 +129,7 @@ rclcpp_action::Server<TaskManager::Action>::SharedPtr TaskManager::make_handover
           return;
         }
         head_->command("HANDOVER");
-        demo_resumable_ = false; // Manual motions invalidate a saved automatic checkpoint.
+        drop_checkpoint(); // Manual motions invalidate a saved automatic checkpoint.
         handover_fallback_return_started_ = false;
         active_goal_handle_ = handle;
         context_.set_task("RUNNING", handle->get_goal()->direction);
@@ -142,8 +142,7 @@ void TaskManager::request_shutdown() {
     return;
   }
   shutdown_requested_ = true;
-  demo_cancel_requested_ = true;
-  cancel_demo_motion();
+  request_demo_stop();
   head_->cancel();
   side_.cancel();
   side_.left_deferred = false;
@@ -172,6 +171,11 @@ void TaskManager::stop_untracked_motion() {
   executor_->tick();
 }
 
+bool TaskManager::others_busy() const {
+  return goal_start_pending_ || active_goal_handle_ || cup_goal_ || motion_.running() ||
+         cup_motion_blocked();
+}
+
 bool TaskManager::cup_motion_blocked() const {
   return std::any_of(cup_motions_.begin(), cup_motions_.end(), [](const auto & module) {
     return module.motion.blocks_other_motion();
@@ -181,8 +185,8 @@ bool TaskManager::cup_motion_blocked() const {
 bool TaskManager::can_shutdown() const {
   // A fault does not wait for pick or release requests (remote, unbounded), only for the arms to
   // stop: the executor's cancel_timeout ends each wait as StopUnconfirmed.
-  if (fault_.latched() && !demo_goal_) return !side_.active() && !main_motion_active();
-  return !demo_goal_ && !pick_client_->unsettled() && !goal_start_pending_ && !active_goal_handle_ &&
+  if (fault_.latched() && !demo_active()) return !side_.active() && !main_motion_active();
+  return !demo_active() && !demo_unsettled() && !goal_start_pending_ && !active_goal_handle_ &&
          !motion_.running() && !side_.active() &&
          (!initial_motion_ || !initial_motion_->running()) && !cup_goal_ &&
          std::none_of(cup_motions_.begin(), cup_motions_.end(), [](const auto & module) {
@@ -191,15 +195,14 @@ bool TaskManager::can_shutdown() const {
 }
 
 void TaskManager::tick() {
-  pick_client_->maintain();
-  grasp_->tick();
+  maintain_demo();
   side_.tick(); // Progresses even when no module runs.
   watch_side();
   if (fault_.latched()) side_.cancel(); // Fault latch: everything stops.
   stop_untracked_motion();
   // Before tick_demo: a waiting stage must not start in the gap between the two returns.
-  side_.start_deferred_left(!shutdown_requested_ && !(demo_goal_ && demo_cancel_requested_));
-  if (demo_goal_) {
+  side_.start_deferred_left(!shutdown_requested_ && !demo_stopping());
+  if (demo_active()) {
     tick_demo();
   } else if (cup_goal_) {
     tick_cup_action();

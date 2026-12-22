@@ -39,9 +39,7 @@ void TaskManager::setup_demo_server() {
   reset_demo_service_ = node_.create_service<std_srvs::srv::Trigger>("~/reset_demo",
       [this](std_srvs::srv::Trigger::Request::ConstSharedPtr,
           std_srvs::srv::Trigger::Response::SharedPtr response) {
-        response->success = !shutdown_requested_ && !demo_busy() && !side_.active() &&
-            !goal_start_pending_ &&
-            !active_goal_handle_ && !cup_goal_ && !motion_.running() && !cup_motion_blocked();
+        response->success = !shutting_down() && !demo_busy() && !side_.active() && !others_busy();
         if (!response->success) {
           response->message = "Cannot reset while busy or stop/scene is unconfirmed";
           return;
@@ -91,8 +89,7 @@ rclcpp_action::GoalResponse TaskManager::accept_demo_goal(const DemoAction::Goal
   const bool valid = resume || request.command == "initial" ||
       request.command == "start" || request.command == "loop" ||
       request.command == "pick";
-  if (!valid || shutdown_requested_ || demo_busy() || side_.active() || goal_start_pending_ ||
-      active_goal_handle_ || cup_goal_ || motion_.running() || cup_motion_blocked() ||
+  if (!valid || shutting_down() || demo_busy() || side_.active() || others_busy() ||
       (resume && !demo_resumable_) ||
       !context_.ready(reason) ||
       (!resume && request.command != "pick" &&
@@ -111,7 +108,7 @@ rclcpp_action::GoalResponse TaskManager::accept_demo_goal(const DemoAction::Goal
         "busy, backend unavailable, invalid command, or no safe resume checkpoint" : reason.c_str());
     return rclcpp_action::GoalResponse::REJECT;
   }
-  goal_start_pending_ = true;
+  set_start_pending(true);
   return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
 }
 
@@ -126,14 +123,14 @@ rclcpp_action::CancelResponse TaskManager::cancel_demo_goal(
 }
 
 void TaskManager::begin_demo_goal(const std::shared_ptr<DemoHandle> & handle) {
-  goal_start_pending_ = false;
+  set_start_pending(false);
   demo_goal_ = handle;
   demo_run_id_ = next_request_identity();
   pick_client_->forget_current(); // A new run has no current request yet.
   side_.failure.reset(); // An earlier run's side outcome is not this run's.
   side_waiting_ = demo_prepare_deferred_ = false;
   progress_ = BetweenStages{}; // No retry wait, cup recovery or place gate carried over.
-  demo_cancel_requested_ = shutdown_requested_;
+  demo_cancel_requested_ = shutting_down();
   demo_retries_ = 0;
   demo_cup_recoveries_ = 0; // Start and resume both get the full recovery count.
   cup_via_done_ = false; // A resumed recovery approach moves to left_home_via again.

@@ -137,6 +137,20 @@ private:
   void fail_demo_stage(const std::string & code, const std::string & detail, bool retryable);
   CupMotion * demo_cup_module(const std::string & action);
   CupMotion * demo_cup_motion_{nullptr}; // The demo's running cup stage.
+  // What the rest of TaskManager asks of the demo.
+  void maintain_demo(); // Pick requests and the grasp check, also with no demo running.
+  void request_demo_stop();
+  void drop_checkpoint() { demo_resumable_ = false; } // The only way in from outside the demo.
+  bool demo_active() const { return demo_goal_ != nullptr; }
+  bool demo_stopping() const { return demo_goal_ && demo_cancel_requested_; }
+  bool demo_unsettled() const { return pick_client_->unsettled(); }
+  bool demo_independent_return() const { return demo_independent_return_; }
+  bool demo_left_return() const { return demo_left_return_; }
+  // What the demo asks of the rest.
+  bool others_busy() const; // A standalone action is starting, running or blocks other motion.
+  void set_start_pending(bool pending) { goal_start_pending_ = pending; }
+  bool shutting_down() const { return shutdown_requested_; }
+  bool feedback_due() const { return elapsed(last_publish_) >= .2; }
   bool demo_busy() const;
   rclcpp_action::Server<DemoAction>::SharedPtr demo_server_;
   std::shared_ptr<DemoHandle> demo_goal_;

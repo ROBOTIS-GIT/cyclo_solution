@@ -35,6 +35,16 @@ void TaskManager::stop_demo_for_fault() {
   side_.cancel();
 }
 
+void TaskManager::maintain_demo() {
+  pick_client_->maintain();
+  grasp_->tick();
+}
+
+void TaskManager::request_demo_stop() {
+  demo_cancel_requested_ = true;
+  cancel_demo_motion();
+}
+
 bool TaskManager::demo_busy() const {
   return demo_goal_ || pick_client_->unsettled() || fault_.latched();
 }
@@ -774,13 +784,13 @@ void TaskManager::poll_motion_stage(StageOutcome & outcome) {
     if (!initial_motion_->running()) result = &initial_motion_->result();
   } else if (run_.stage == Stage::Handover) {
     motion_.tick();
-    watch_side();
+    side_.watch();
     if (!motion_.running()) result = &motion_.result();
   } else if (demo_cup_motion_) {
     demo_cup_motion_->tick();
-    watch_side();
+    side_.watch();
     head_->command_at_phase(run_.stage, demo_cup_motion_->current_phase());
-    if (elapsed(last_publish_) >= .2) publish_cup_target(*demo_cup_motion_);
+    if (feedback_due()) publish_cup_target(*demo_cup_motion_);
     if (!demo_cup_motion_->running()) result = &demo_cup_motion_->result();
   }
   if (!result && demo_cup_motion_) demo_detail_ = demo_cup_motion_->result().detail;
@@ -913,7 +923,7 @@ bool TaskManager::enter_next_stage() {
 }
 
 void TaskManager::publish_demo_feedback() {
-  if (!demo_goal_ || elapsed(last_publish_) < .2) return;
+  if (!demo_goal_ || !feedback_due()) return;
   auto feedback = std::make_shared<DemoAction::Feedback>();
   feedback->stage = to_string(run_.stage);
   feedback->phase = in<RetryWait>() ? "RECOVERY_WAIT" : in<CupRecovery>() ? "CUP_RECOVERY" :
