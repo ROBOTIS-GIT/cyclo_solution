@@ -649,6 +649,28 @@ protected:
     }
     return false;
   }
+  // Latches a fault now; the demo must end with it and start nothing more, also during span after it.
+  void expect_fault_ends(const rclcpp_action::ClientGoalHandle<Demo>::SharedPtr & goal,
+      std::chrono::milliseconds span = 200ms) {
+    const auto started = [this] {
+      return std::vector<std::size_t>{executor.executed.size(), side.order.size(),
+          static_cast<std::size_t>(picks), static_cast<std::size_t>(approach->runs),
+          static_cast<std::size_t>(refine->runs), static_cast<std::size_t>(pick_cup->runs)};
+    };
+    const auto before = started();
+    TaskManagerTestAccess::latch(*manager, "STOP_UNCONFIRMED", "test fault");
+    auto result = client->async_get_result(goal); wait(result);
+    EXPECT_FALSE(result.get().result->success);
+    EXPECT_EQ(result.get().result->error_code, "STOP_UNCONFIRMED");
+    EXPECT_FALSE(result.get().result->can_resume);
+    // Ended by the demo tick itself, not by a later start that was refused for the fault.
+    EXPECT_NE(result.get().result->message.find("Stopped between stages; grippers unchanged"), std::string::npos) <<
+        result.get().result->message;
+    const auto end = std::chrono::steady_clock::now() + span;
+    while (std::chrono::steady_clock::now() < end) pump();
+    EXPECT_EQ(started(), before) << "main steps, side returns, picks, approach, refine, pick cup";
+    EXPECT_FALSE(send("resume"));
+  }
   void TearDown() override {
     loop.remove_node(node);
     if (separate_backend) backend_loop.remove_node(backend_node);
@@ -4780,6 +4802,59 @@ TEST_F(DemoBoundaryDeferredTest, LeftAndTwoArmCupActionsWaitForTheDeferredLeftRe
   EXPECT_EQ(side.left_starts, 1);
   TaskManagerTestAccess::tick(*manager);
   EXPECT_TRUE(accepts("/approach_cup", "left"));
+}
+
+// Phase 6: a fault in each wait between stages ends the demo; what the wait was for never starts.
+TEST_F(DemoProgressTest, AFaultInARetryWaitStartsNoRetry) {
+  approach->failures = 1;
+  auto goal = send(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(reach_detail("Retry 1: test failure"));
+  expect_fault_ends(goal, 1000ms); // Past demo.retry_delay (0.8 s).
+  EXPECT_EQ(approach->runs, 1);
+}
+
+TEST_F(DemoProgressTest, AFaultAtThePlaceGateStartsNoNextCycle) {
+  side.left_supported = true;
+  pour->may_finish = [this] {
+    cell_picks = 0;
+    side.stall_left = true; // The place_left_return after this pour stays unsent.
+    return true;
+  };
+  auto goal = send("loop"); ASSERT_TRUE(goal);
+  ASSERT_TRUE(reach_detail("Waiting for place_left_return to be sent before PICK_DYNAMIXEL"));
+  side.state.motion_sent = true; // Opens the gate on the next tick without the fault.
+  expect_fault_ends(goal);
+  EXPECT_GE(side.cancels, 1);
+}
+
+class DemoProgressCupRecoveryTest : public DemoCupRecoveryTest {
+protected:
+  void new_cup() {
+    geometry_msgs::msg::Point cup;
+    cup.x = .45;
+    cup_at = cup;
+  }
+};
+
+TEST_F(DemoProgressCupRecoveryTest, AFaultWhileANewCupIsAwaitedStartsNoViaMove) {
+  auto goal = send(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(cup_waiting());
+  new_cup(); // Seen from the next pump on.
+  expect_fault_ends(goal);
+  EXPECT_EQ(side.order, (std::vector<std::string>{"right_return", "left_return"}));
+}
+
+TEST_F(DemoProgressCupRecoveryTest, AFaultDuringTheViaMoveStopsItAndStartsNoApproach) {
+  auto goal = send(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(cup_waiting());
+  side.stall_left = true;
+  new_cup();
+  for (int i = 0; i < 1000 && side.order.size() < 3; ++i) pump();
+  ASSERT_EQ(side.order.size(), 3u);
+  ASSERT_EQ(side.order[2], kCupRecoverVia);
+  expect_fault_ends(goal);
+  EXPECT_GE(side.cancels, 1);
+  EXPECT_EQ(approach->runs, 1);
 }
 } // namespace
 } // namespace demo_1f
