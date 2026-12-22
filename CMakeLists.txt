@@ -199,8 +199,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_arm_coordination test/test_arm_coordination.cpp TIMEOUT 30)
   target_include_directories(test_arm_coordination PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-  # DemoFlow, Stage and DemoRun alone: no ROS node, no library.
-  ament_add_gtest(test_demo_flow test/test_demo_flow.cpp test/test_demo_run.cpp
+  # DemoFlow, Stage, DemoRun and the recovery decisions alone: no ROS node, no library.
+  ament_add_gtest(test_demo_flow test/test_demo_flow.cpp test/test_demo_run.cpp test/test_demo_recovery.cpp
     src/tasks/demo_flow.cpp src/tasks/demo_run.cpp TIMEOUT 30)
   target_include_directories(test_demo_flow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   add_test(NAME test_cup_handover_targets

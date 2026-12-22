@@ -3,6 +3,8 @@
 #include "demo_1f/motions/common/cup_motion.hpp"
 #include "demo_1f/motions/handover/handover_motion.hpp"
 #include "demo_1f/motions/initial/initial_pose_motion.hpp"
+#include "demo_1f/tasks/demo_flow.hpp"
+#include "demo_1f/tasks/demo_recovery.hpp"
 #include "demo_1f/tasks/demo_run.hpp"
 #include "demo_1f/tasks/fault_latch.hpp"
 #include "demo_1f/tasks/grasp_checker.hpp"
@@ -123,6 +125,7 @@ private:
   // publish_demo_feedback() checks demo_goal_ again.
   struct StageOutcome {
     bool done{false}, success{false}, retryable{false};
+    bool empty_grasp{false}; // PICK_DYNAMIXEL: its grasp check found nothing in the hand.
     std::string code, detail;
   };
   void finish_deferred_demo();
@@ -133,9 +136,14 @@ private:
   bool tick_running_stage();
   bool poll_pick_stage(StageOutcome & outcome);
   void poll_motion_stage(StageOutcome & outcome);
+  StageEnd stage_end(const StageOutcome & outcome) const; // What decide_stage_end() reads.
   bool apply_stage_outcome(const StageOutcome & outcome);
   void record_stage_success();
+  // After a success, in this order: the stage's own steps, the next stage, the end of the demo.
   bool enter_next_stage();
+  void finish_stage_steps(Stage done);
+  void apply_demo_step(const DemoStep & step);
+  bool finish_demo_step(DemoStep::Kind kind); // true: the demo has ended.
   void publish_demo_feedback();
   void start_demo_stage();
   void cancel_demo_motion();
@@ -145,6 +153,7 @@ private:
       bool resumable);
   std::string send_pick_goal(bool hold, bool recover = false, bool skip_last = false); // '' when sent, else why (demo faulted).
   void prepare_pick();
+  bool cancel_prepared_pick(); // A live request PICK_DYNAMIXEL has not taken over; true: cancelled.
   void fail_demo_stage(const std::string & code, const std::string & detail, bool retryable);
   CupMotion * demo_cup_motion_{nullptr}; // The demo's running cup stage.
   rclcpp_action::Server<DemoAction>::SharedPtr demo_server_;

@@ -4856,5 +4856,146 @@ TEST_F(DemoProgressCupRecoveryTest, AFaultDuringTheViaMoveStopsItAndStartsNoAppr
   EXPECT_GE(side.cancels, 1);
   EXPECT_EQ(approach->runs, 1);
 }
+
+// Phase 6: an empty hand or a side failure together with something that wins over it.
+class DemoProgressOverlapTest : public DemoGraspRecoverTest {
+protected:
+  bool measured = false;
+  // The grasp check of pick number `empty` stays open until `measured`, then finds nothing.
+  void open_check_at(int empty) {
+    service = node->create_service<Check>("/ffw_grasp/right_wrist/check_grasp",
+        [this, empty](Check::Request::ConstSharedPtr, Check::Response::SharedPtr response) {
+          response->measured = picks < empty || measured;
+          response->near = picks < empty ? 1.0 : 0.0;
+          response->valid = 1.0;
+        });
+  }
+  bool checking(int pick) {
+    for (int i = 0; i < 1000; ++i) {
+      if (picks == pick && TaskManagerTestAccess::detail(*manager) == "Checking the grasp") return true;
+      pump();
+    }
+    return false;
+  }
+};
+
+TEST_F(DemoProgressOverlapTest, ACancelWinsOverAnEmptyHand) {
+  cells = 9;
+  open_check_at(1);
+  auto goal = send(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(checking(1));
+  auto cancel = client->async_cancel_goal(goal);
+  measured = true;
+  wait(cancel);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_EQ(result.get().result->error_code, "CANCELLED");
+  EXPECT_FALSE(result.get().result->can_resume);
+  EXPECT_EQ(goals, (std::vector<std::string>{"pick"})); // Not picked again.
+}
+
+TEST_F(DemoProgressOverlapTest, ASideFailureWinsOverAnEmptyHand) {
+  cells = 9;
+  side.left_supported = true;
+  side.stall_left = true; // The left return of round 1 runs beside the pick of round 2.
+  open_check_at(2);
+  auto goal = send(); ASSERT_TRUE(goal);
+  ASSERT_TRUE(checking(2));
+  ASSERT_EQ(side.active, "left");
+  side.fail(false);
+  measured = true;
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_EQ(result.get().result->error_code, "SIDE_ARM_FAILED");
+  EXPECT_FALSE(result.get().result->can_resume);
+  EXPECT_EQ(goals, (std::vector<std::string>{"pick", "pick"})); // Not picked again.
+}
+
+TEST_F(DemoProgressOverlapTest, ACancelWinsOverASideFailure) {
+  side.stall = true;
+  side.ignore_cancel = true;
+  refine->stall = true;
+  auto goal = send(); ASSERT_TRUE(goal);
+  for (int i = 0; i < 1000 && refine->runs == 0; ++i) pump();
+  ASSERT_EQ(refine->runs, 1);
+  manager->request_shutdown(); // Cancels at once: the side fails before the next tick.
+  side.fail(false);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_TRUE(TaskManagerTestAccess::side_failed(*manager)); // Seen, not reported.
+  EXPECT_EQ(result.get().result->error_code, "CANCELLED");
+  EXPECT_FALSE(result.get().result->can_resume);
+}
+
+TEST_F(DemoProgressTest, ASideFailureBeforeMotionRetriesARunningApproach) {
+  side.stall = true;
+  approach->stall = true;
+  auto goal = send(); ASSERT_TRUE(goal);
+  for (int i = 0; i < 1000 && approach->runs == 0; ++i) pump();
+  ASSERT_EQ(approach->runs, 1);
+  side.fail(true); // The right return was accepted but failed before it moved.
+  EXPECT_TRUE(reach_detail(
+      "Retry 1: right arm return EXECUTION_FAILED: test side failure"));
+  approach->stall = side.stall = false;
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_TRUE(result.get().result->success) << result.get().result->message;
+  EXPECT_EQ(approach->runs, 2);
+}
+
+TEST_F(DemoProgressCupRecoveryTest, AMovedCupWithoutASidePortWaitsForTheOperator) {
+  TaskManagerTestAccess::remove_side(*manager);
+  auto goal = send(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_EQ(result.get().result->error_code, "CUP_MOVED");
+  EXPECT_TRUE(result.get().result->can_resume);
+  EXPECT_EQ(refine->runs, 1);
+}
+
+// Each way back from REFINE_CUP or PLACE_CUP cancels the pick prepared beside it, once.
+class DemoProgressPreparedPickTest : public DemoPrepareTest {
+protected:
+  void expect_prepared_cancelled(const std::string & detail, std::size_t request) {
+    ASSERT_TRUE(reach_detail(detail)) << TaskManagerTestAccess::detail(*manager);
+    ASSERT_GT(observed_requests.size(), request);
+    ASSERT_TRUE(observed_requests[request] && observed_requests[request]->hold_requested);
+    EXPECT_TRUE(observed_requests[request]->cancel_wanted);
+    EXPECT_FALSE(observed_requests[request]->owned);
+  }
+};
+
+TEST_F(DemoProgressPreparedPickTest, ARefineRetryCancelsIt) {
+  cells = 2;
+  refine->failures = 1;
+  refine->failure = "RIM_NOT_CONFIRMED";
+  auto goal = send(); ASSERT_TRUE(goal);
+  expect_prepared_cancelled("Retry 1: test failure", 1);
+}
+
+TEST_F(DemoProgressPreparedPickTest, ACupRecoveryCancelsIt) {
+  cells = 2;
+  side.left_supported = true;
+  side.stall_left = true;
+  refine->failures = 1;
+  refine->failure = "CUP_MOVED";
+  auto goal = send(); ASSERT_TRUE(goal);
+  expect_prepared_cancelled(
+      "CUP_RECOVERY 1/2: left arm to the initial pose holding the cell", 1);
+}
+
+TEST_F(DemoProgressPreparedPickTest, ThePlaceGatesWayToReturnInitialCancelsIt) {
+  cells = 1;
+  side.left_supported = true;
+  pour->may_finish = [this] {
+    cell_picks = 0;
+    side.stall_left = true; // The place_left_return after this pour stays unsent.
+    return true;
+  };
+  auto goal = send("loop"); ASSERT_TRUE(goal);
+  ASSERT_TRUE(reach_detail("Waiting for place_left_return to be sent before PICK_DYNAMIXEL"));
+  ASSERT_EQ(observed_requests.size(), 3u); // Round 1, the empty check, PLACE_CUP's prepared pick.
+  EXPECT_FALSE(observed_requests[2]->cancel_wanted);
+  side.fail(true);
+  for (int i = 0; i < 500 && TaskManagerTestAccess::stage(*manager) != "RETURN_INITIAL"; ++i) pump();
+  ASSERT_EQ(TaskManagerTestAccess::stage(*manager), "RETURN_INITIAL");
+  EXPECT_TRUE(observed_requests[2]->cancel_wanted);
+  EXPECT_FALSE(observed_requests[2]->owned);
+}
 } // namespace
 } // namespace demo_1f

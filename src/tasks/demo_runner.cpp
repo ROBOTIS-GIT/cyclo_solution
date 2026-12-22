@@ -1,6 +1,4 @@
 #include "demo_1f/tasks/demo_runner.hpp"
-#include "demo_1f/tasks/demo_flow.hpp"
-#include "demo_1f/tasks/demo_recovery.hpp"
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -276,12 +274,16 @@ void DemoRunner::prepare_pick() {
   }
 }
 
+bool DemoRunner::cancel_prepared_pick() {
+  if (!pick_client_->in_flight() || (pick() && pick()->owned)) return false;
+  pick_client_->cancel_all();
+  return true;
+}
+
 void DemoRunner::finish_demo(bool success, const std::string & code,
     const std::string & detail, bool resumable) {
   if (!demo_goal_) return;
-  if (pick_client_->in_flight() && (!pick() || !pick()->owned)) {
-    // A prepared pick request is live: cancel it and finish once its final result is in.
-    pick_client_->cancel_all();
+  if (cancel_prepared_pick()) { // Finish once its final result is in.
     if (!in<Finishing>()) progress_ = Finishing{{success, code, detail, resumable}, after(10.0)};
     return;
   }
@@ -345,7 +347,7 @@ void DemoRunner::log_cycle_done() {
 void DemoRunner::tick_place_return_gate() {
   const auto fallback = [this](const std::string & why) {
     progress_ = BetweenStages{};
-    if (pick_client_->in_flight() && (!pick() || !pick()->owned)) pick_client_->cancel_all(); // Prepared, unused.
+    cancel_prepared_pick(); // Unused.
     RCLCPP_WARN(node_.get_logger(), "Loop: %s; RETURN_INITIAL instead of the next pick",
         why.c_str());
     run_.enter(Stage::ReturnInitial, Clock::now());
@@ -390,29 +392,35 @@ void DemoRunner::start_next_cycle() {
 
 void DemoRunner::fail_demo_stage(const std::string & code,
     const std::string & detail, bool retryable) {
-  if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") fault_.latch(code, detail);
-  const bool operator_only = demo_operator_only(to_string(run_.stage), code);
-  retryable = (retryable || operator_only) && !fault_.latched() && !demo_cancel_requested_ &&
-              !hooks_.cup_motion_blocked();
-  if (retryable && !operator_only && demo_retries_ < demo_max_retries_) {
-    if (pick_client_->in_flight() && (!pick() || !pick()->owned)) pick_client_->cancel_all(); // REFINE_CUP retry.
+  if (demo_stop_unconfirmed(code)) fault_.latch(code, detail);
+  StageFailure failure;
+  failure.stage = run_.stage;
+  failure.code = code;
+  failure.retryable = retryable;
+  failure.blocked = fault_.latched() || demo_cancel_requested_ || hooks_.cup_motion_blocked();
+  failure.retries = demo_retries_;
+  failure.max_retries = demo_max_retries_;
+  failure.side_port = side_.port() != nullptr;
+  failure.recoveries = demo_cup_recoveries_;
+  failure.recovery_limit = demo_cup_recovery_limit_;
+  const auto action = decide_stage_failure(failure);
+  if (action == FailureAction::Retry) {
+    cancel_prepared_pick(); // REFINE_CUP retry.
     ++demo_retries_;
     progress_ = RetryWait{after(demo_retry_delay_)};
     demo_detail_ = "Retry " + std::to_string(demo_retries_) + ": " + detail;
     return;
   }
-  if (retryable && side_.port() &&
-      demo_cup_recovery(to_string(run_.stage), code, demo_cup_recoveries_, demo_cup_recovery_limit_)) {
+  if (action == FailureAction::CupRecovery) {
     start_cup_recovery(detail);
     return;
   }
-  if (operator_only && code == "CUP_MOVED" && demo_cup_recovery_limit_ > 0 &&
-      demo_cup_recoveries_ >= demo_cup_recovery_limit_) {
-    finish_demo(false, code, detail + "; operator wait after " +
-        std::to_string(demo_cup_recoveries_) + " recoveries", retryable);
-    return;
+  std::string text = detail;
+  if (demo_recoveries_used_up(
+          to_string(run_.stage), code, demo_cup_recoveries_, demo_cup_recovery_limit_)) {
+    text += "; operator wait after " + std::to_string(demo_cup_recoveries_) + " recoveries";
   }
-  finish_demo(false, code, detail, retryable);
+  finish_demo(false, code, text, action == FailureAction::OperatorWait);
 }
 
 void DemoRunner::finish_cell_round() {
@@ -636,7 +644,7 @@ bool DemoRunner::poll_pick_stage(StageOutcome & outcome) {
     outcome.detail = pick()->release_error + "; " + outcome.detail;
   }
   if (!pick()->result->stop_confirmed) outcome.code = "STOP_UNCONFIRMED";
-  if (outcome.success && !demo_cancel_requested_ && !side_.failure) {
+  if (decide_stage_end(stage_end(outcome)) == StageEndAction::NextStage) {
     if (!pick()->grasp_checked) {
       pick()->grasp_checked = true;
       grasp_->start();
@@ -644,7 +652,10 @@ bool DemoRunner::poll_pick_stage(StageOutcome & outcome) {
     if (grasp_pending()) {
       outcome.done = false;
       demo_detail_ = "Checking the grasp";
-    } else if (grasp_->recover() && grasp_->last() == GraspState::Empty) {
+      return false;
+    }
+    outcome.empty_grasp = grasp_->recover() && grasp_->last() == GraspState::Empty;
+    if (decide_stage_end(stage_end(outcome)) == StageEndAction::PickAgain) {
       handle_empty_grasp();
       return true;
     }
@@ -677,37 +688,50 @@ void DemoRunner::poll_motion_stage(StageOutcome & outcome) {
   outcome.retryable = demo_can_retry(to_string(run_.stage), outcome.code);
 }
 
+StageEnd DemoRunner::stage_end(const StageOutcome & outcome) const {
+  StageEnd end;
+  end.stage = run_.stage;
+  end.success = outcome.success;
+  end.cancelled = demo_cancel_requested_;
+  end.side_failed = side_.failure.has_value();
+  end.side_before_motion = side_.failure && side_.failure->before_motion;
+  end.empty_grasp = outcome.empty_grasp;
+  end.basket_empty = run_.stage == Stage::PickDynamixel && !run_.pick_only &&
+      outcome.code == "BASKET_EMPTY" && pick()->result && !pick()->result->motion_started &&
+      pick()->result->stop_confirmed;
+  return end;
+}
+
 bool DemoRunner::apply_stage_outcome(const StageOutcome & outcome) {
   const auto & code = outcome.code;
   const auto & detail = outcome.detail;
-  if (side_.failure && !demo_cancel_requested_) {
+  const auto action = decide_stage_end(stage_end(outcome));
+  if (action == StageEndAction::SideFailsStage || action == StageEndAction::EndForSide) {
     const auto failure = *side_.failure;
     side_.failure.reset();
-    if (failure.before_motion && run_.stage == Stage::ApproachCup) {
+    if (action == StageEndAction::SideFailsStage) {
       fail_demo_stage(failure.code, failure.detail, demo_can_retry(to_string(run_.stage), failure.code));
     } else {
       finish_demo(false, failure.code, failure.detail, false);
     }
     return true;
   }
-  if (demo_cancel_requested_) {
-    if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") fault_.latch(code, detail);
+  if (action == StageEndAction::Stop) {
+    if (demo_stop_unconfirmed(code)) fault_.latch(code, detail);
     // Other codes become the latched fault's code in finish_demo_now.
     finish_demo(false, fault_.latched() && code == fault_.code() ? code : "CANCELLED",
         detail.empty() ? "Stopped; grippers unchanged" : detail);
     return true;
   }
-  if (!outcome.success && run_.stage == Stage::PickDynamixel && !run_.pick_only &&
-      code == "BASKET_EMPTY" && pick()->result && !pick()->result->motion_started &&
-      pick()->result->stop_confirmed) {
+  if (action == StageEndAction::CheckBasket) {
     decide_empty_basket(detail); // Not a failure or retry when the basket view is fresh.
     return false;
   }
-  if (!outcome.success) {
+  if (action == StageEndAction::StageFailure) {
     fail_demo_stage(code.empty() ? "EXECUTION_FAILED" : code, detail, outcome.retryable);
     return false;
   }
-  record_stage_success();
+  record_stage_success(); // NextStage: poll_pick_stage() has already handled PickAgain.
   return enter_next_stage();
 }
 
@@ -728,7 +752,17 @@ void DemoRunner::record_stage_success() {
 // After a successful stage: where the demo goes next. The next stage starts on a later tick.
 bool DemoRunner::enter_next_stage() {
   const Stage done = run_.stage;
-  // The stage's own steps come first: they set the round counters and the gate DemoFlow reads.
+  finish_stage_steps(done); // First: sets the round counters and the gate DemoFlow reads.
+  const auto step = next_demo_step(
+      done, run_.conditions(demo_cells_per_basket_, demo_max_cell_rounds_, in<PlaceGate>()));
+  apply_demo_step(step);
+  if (finish_demo_step(step.kind)) return true;
+  context_.set_phase(to_string(run_.stage), to_string(run_.completed));
+  demo_detail_ = "Starting " + to_string(run_.stage);
+  return false;
+}
+
+void DemoRunner::finish_stage_steps(Stage done) {
   if (done == Stage::PickDynamixel) {
     run_.basket = BasketVerdict::HasCell;
     forget_empty_grasps();
@@ -746,23 +780,25 @@ bool DemoRunner::enter_next_stage() {
     side_.left_deferred = side_.active(); // The right return still running.
     if (side_.left_deferred || side_.start_left(side_.left_sequence)) progress_ = PlaceGate{};
   }
-  const auto conditions =
-      run_.conditions(demo_cells_per_basket_, demo_max_cell_rounds_, in<PlaceGate>());
-  const auto step = next_demo_step(done, conditions);
-  using Kind = DemoStep::Kind;
-  if (step.kind == Kind::NextCycle) {
+}
+
+void DemoRunner::apply_demo_step(const DemoStep & step) {
+  if (step.kind == DemoStep::Kind::NextCycle) {
     start_next_cycle();
   } else if (step.stage != run_.stage) { // finish_cell_round already entered PICK_DYNAMIXEL.
     if (step.stage == Stage::PickCup) forget_empty_grasps();
-    if (step.stage == Stage::ReturnInitial && pick_client_->in_flight() &&
-        (!pick() || !pick()->owned)) pick_client_->cancel_all(); // Prepared, unused.
+    if (step.stage == Stage::ReturnInitial) cancel_prepared_pick(); // Unused.
     run_.enter(step.stage, Clock::now());
     if (step.stage == Stage::PickCup) {
       RCLCPP_INFO(node_.get_logger(), "Basket check skipped: %d of %d cell rounds done",
           run_.total_rounds, demo_cells_per_basket_);
     }
   }
-  switch (step.kind) {
+}
+
+bool DemoRunner::finish_demo_step(DemoStep::Kind kind) {
+  using Kind = DemoStep::Kind;
+  switch (kind) {
     case Kind::InitialDone:
       finish_demo(true, "", "Initial pose reached; no pick started");
       return true;
@@ -792,8 +828,6 @@ bool DemoRunner::enter_next_stage() {
     case Kind::NextCycle:
       break;
   }
-  context_.set_phase(to_string(run_.stage), to_string(run_.completed));
-  demo_detail_ = "Starting " + to_string(run_.stage);
   return false;
 }
 

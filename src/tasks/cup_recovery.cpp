@@ -1,4 +1,3 @@
-#include "demo_1f/tasks/demo_recovery.hpp"
 #include "demo_1f/tasks/demo_runner.hpp"
 #include <cmath>
 #include <cstdio>
@@ -14,7 +13,7 @@ void DemoRunner::start_cup_recovery(const std::string & detail) {
   const auto count = cup_recovery_count(number);
   RCLCPP_WARN(node_.get_logger(), "Cup recovery %s: %s; left arm to the initial pose holding the cell",
       count.c_str(), detail.c_str());
-  if (pick_client_->in_flight() && (!pick() || !pick()->owned)) pick_client_->cancel_all(); // As the REFINE_CUP retry.
+  cancel_prepared_pick(); // As the REFINE_CUP retry.
   demo_prepare_deferred_ = false;
   demo_cup_motion_ = nullptr;
   std::string reason;
