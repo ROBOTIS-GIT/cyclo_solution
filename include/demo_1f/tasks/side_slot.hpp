@@ -37,6 +37,11 @@ public:
   bool watch();
   bool passed_step(const std::string & step); // Notes cup_exit of cup_back_right_return.
   bool blocks_cup(const std::string & name, const std::string & arm) const;
+  // PLACE_CUP (no argument) or HANDOVER_CUP_BACK (its own return sequence) may use the right return.
+  bool cup_return_ready(std::string & reason,
+      const std::optional<std::string> & back_sequence = std::nullopt) const;
+  // PLACE_CUP's right return; keeps the one HANDOVER_CUP_BACK already started.
+  bool start_place(std::string & reason);
 
   const std::string & sequence() const { return sequence_; } // Of the last started return.
   bool left() const { return left_; } // The last started return was a left one.
@@ -49,6 +54,7 @@ public:
   double left_seconds{-1};  // Last left return, reported in the next round summary.
   bool left_deferred{false}; // Starts once the running right return has arrived.
   std::string left_sequence{"left_return"}; // The deferred left return.
+  std::string place_sequence; // approach.place_return_sequence; empty: the port's default.
 
 private:
   friend class TaskManagerTestAccess;

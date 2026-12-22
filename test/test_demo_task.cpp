@@ -54,7 +54,7 @@ public:
     manager.pick_client_->on_result(request, result);
   }
   static void latch(TaskManager & manager, const std::string & code, const std::string & detail) {
-    manager.latch_fault(code, detail);
+    manager.fault_.latch(code, detail);
   }
   static void release(TaskManager & manager, const Request & request,
       std_srvs::srv::Trigger::Response::SharedPtr response) {
@@ -252,7 +252,11 @@ public:
     if (refuse_start) { reason = "Test start refusal"; return false; }
     return CupMotion::start(arm == "both" ? "left" : arm, cup_id, reason, execute);
   }
+  std::string back_return;  // side_return_sequence(); empty as the port default.
+  std::string side_return_sequence() const override { return back_return; }
+  std::string target_frame; // Reports an approach target in this frame once ticked.
   void tick() override {
+    if (!target_frame.empty()) approach_target_.header.frame_id = target_frame;
     if (result_.state == "CANCELLING") { result_.state = "CANCELLED"; return; }
     if (!running() || stall || (may_finish && !may_finish())) return;
     if (!last_phase.empty() && phase_ != last_phase) { phase(last_phase); return; }
@@ -3713,6 +3717,104 @@ TEST_F(DemoTest, StandaloneRefineDefersTheLeftReturnNotTheDemosLastSequence) {
 // Behaviors no earlier test pinned down; kept fixed before the TaskManager refactoring.
 namespace demo_1f {
 namespace {
+// A manual motion moves the arms away from the saved checkpoint: no resume after it.
+class DemoCheckpointTest : public DemoTest {
+protected:
+  void SetUp() override {
+    DemoTest::SetUp();
+    auto goal = send("pick"); ASSERT_TRUE(goal);
+    auto result = client->async_get_result(goal); wait(result);
+    ASSERT_TRUE(result.get().result->can_resume);
+  }
+  template <class Action> void run_manual(const std::string & name,
+      const typename Action::Goal & request) {
+    auto manual = rclcpp_action::create_client<Action>(node, name);
+    ASSERT_TRUE(manual->wait_for_action_server(2s));
+    auto accepted = manual->async_send_goal(request); wait(accepted);
+    ASSERT_TRUE(accepted.get());
+    auto result = manual->async_get_result(accepted.get()); wait(result);
+    EXPECT_EQ(result.get().code, rclcpp_action::ResultCode::SUCCEEDED);
+    for (int i = 0; i < 50 && !manager->can_shutdown(); ++i) pump();
+    ASSERT_TRUE(manager->can_shutdown()); // Idle: only the checkpoint can refuse the resume.
+  }
+};
+
+// What the demo and the standalone cup actions share: the cup modules and the right return.
+class DemoCupBoundaryTest : public DemoTest {};
+
+TEST_F(DemoCupBoundaryTest, ALeftArmBackSequenceIsRefusedForTheActionAndTheDemo) {
+  handover_back->back_return = "left_return";
+  auto manual = rclcpp_action::create_client<action::ApproachCup>(node, "/handover_cup_back");
+  ASSERT_TRUE(manual->wait_for_action_server(2s));
+  action::ApproachCup::Goal request;
+  request.arm = "right";
+  request.cup_id = "cup";
+  request.execute = true;
+  auto accepted = manual->async_send_goal(request); wait(accepted);
+  EXPECT_FALSE(accepted.get());
+  auto goal = send(); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_EQ(result.get().result->error_code, "NOT_READY");
+  EXPECT_EQ(result.get().result->message,
+      "Cup handover back requires a right-arm side sequence: left_return");
+  EXPECT_EQ(result.get().result->last_completed_stage, "POUR_CUP");
+  EXPECT_EQ(handover_back->runs, 0);
+}
+
+TEST_F(DemoCupBoundaryTest, TheDemoPublishesItsCupStagesTarget) {
+  std::string frame;
+  auto subscription = node->create_subscription<geometry_msgs::msg::PoseStamped>(
+      "/demo_task_test/approach_target", rclcpp::QoS(1).transient_local(),
+      [&frame](geometry_msgs::msg::PoseStamped::ConstSharedPtr target) {
+        frame = target->header.frame_id;
+      });
+  approach->target_frame = "base_link";
+  approach->stall = true;
+  auto goal = send(); ASSERT_TRUE(goal);
+  for (int i = 0; i < 1000 && frame.empty(); ++i) pump();
+  EXPECT_EQ(frame, "base_link");
+  approach->stall = false;
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_TRUE(result.get().result->success);
+}
+
+TEST_F(DemoCupBoundaryTest, ANewDemoForgetsTheCupStageAnEarlierOneFailedIn) {
+  approach->failures = 3; // The run and both retries.
+  auto failed = send(); ASSERT_TRUE(failed);
+  auto result = client->async_get_result(failed); wait(result);
+  ASSERT_FALSE(result.get().result->success);
+  executor.stall = true;
+  const auto executed = executor.executed.size();
+  auto goal = send(); ASSERT_TRUE(goal);
+  for (int i = 0; i < 200 && executor.executed.size() == executed; ++i) pump();
+  for (int i = 0; i < 30; ++i) pump();
+  EXPECT_EQ(TaskManagerTestAccess::stage(*manager), "INITIALIZE_ROBOT");
+  EXPECT_EQ(TaskManagerTestAccess::detail(*manager), "Starting INITIALIZE_ROBOT");
+  executor.stall = false;
+  auto finished = client->async_get_result(goal); wait(finished);
+  EXPECT_TRUE(finished.get().result->success);
+}
+
+TEST_F(DemoCheckpointTest, TheCheckpointResumesWithoutAManualMotion) {
+  EXPECT_TRUE(send("resume"));
+}
+
+TEST_F(DemoCheckpointTest, AManualHandoverDropsTheCheckpoint) {
+  action::Handover::Goal request;
+  request.direction = "right_to_left";
+  run_manual<action::Handover>("/handover", request);
+  EXPECT_FALSE(send("resume"));
+}
+
+TEST_F(DemoCheckpointTest, AManualCupActionDropsTheCheckpoint) {
+  action::ApproachCup::Goal request;
+  request.arm = "left";
+  request.cup_id = "cup";
+  request.execute = true;
+  run_manual<action::ApproachCup>("/pick_cup", request);
+  EXPECT_FALSE(send("resume"));
+}
+
 class DemoBaselineTest : public DemoTest {
 protected:
   std_srvs::srv::Trigger::Response::SharedPtr trigger(const std::string & name) {

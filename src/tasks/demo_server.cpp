@@ -20,7 +20,7 @@ void TaskManager::setup_demo_server() {
   demo_independent_return_ = node_.has_parameter("demo.independent_return") ?
       node_.get_parameter("demo.independent_return").as_bool() :
       node_.declare_parameter<bool>("demo.independent_return", true);
-  place_return_sequence_ = node_.has_parameter("approach.place_return_sequence") ?
+  side_.place_sequence = node_.has_parameter("approach.place_return_sequence") ?
       node_.get_parameter("approach.place_return_sequence").as_string() :
       node_.declare_parameter<std::string>("approach.place_return_sequence", "", read_only);
   // CUP_MOVED recovery: only TaskManager reads these approach.* keys.
@@ -73,7 +73,7 @@ void TaskManager::setup_demo_server() {
         on_pick_feedback(demo_pick(request), feedback);
       },
       [this](const PickClient::RequestPtr & request) { on_pick_result(demo_pick(request)); },
-      [this](const std::string & code, const std::string & detail) { latch_fault(code, detail); },
+      [this](const std::string & code, const std::string & detail) { fault_.latch(code, detail); },
       // A cancelled prepared pick is never taken over (REFINE_CUP retry, cup recovery).
       [](const PickClient::RequestPtr & request) { demo_pick(request)->early = false; }});
   demo_server_ = rclcpp_action::create_server<DemoAction>(&node_, "/run_demo",

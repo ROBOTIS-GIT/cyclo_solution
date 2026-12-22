@@ -1,6 +1,14 @@
 #include "demo_1f/tasks/task_manager.hpp"
 
 namespace demo_1f {
+namespace {
+// HANDOVER_CUP_BACK brings its own right-arm return sequence; other modules use PLACE_CUP's.
+std::optional<std::string> back_sequence(bool handover_back, const CupMotion & module) {
+  if (!handover_back) return std::nullopt;
+  return module.side_return_sequence();
+}
+} // namespace
+
 void TaskManager::setup_cup_servers() {
   approach_target_publisher_ = node_.create_publisher<geometry_msgs::msg::PoseStamped>(
       "~/approach_target", rclcpp::QoS(1).transient_local());
@@ -27,7 +35,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
             !module.is_ready_to_start(request->arm, request->cup_id, reason, request->execute) ||
             (request->execute && demo_independent_return_ &&
                 (handover_back || (name == "/place_cup" && request->arm == "left")) &&
-                !b2_return_ready(reason, handover_back ? &module : nullptr))) {
+                !side_.cup_return_ready(reason, back_sequence(handover_back, module)))) {
           RCLCPP_WARN(node_.get_logger(),
               "Rejected cup approach: %s",
               reason.empty() ? "Task manager busy/shutting down" : reason.c_str());
@@ -61,7 +69,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
             !module.is_ready_to_start(request->arm, request->cup_id, reason, request->execute) ||
             (request->execute && demo_independent_return_ &&
                 (place_return || handover_back) &&
-                !b2_return_ready(reason, handover_back ? &module : nullptr))) {
+                !side_.cup_return_ready(reason, back_sequence(handover_back, module)))) {
           auto result = std::make_shared<ApproachAction::Result>();
           result->error_code = "NOT_READY";
           result->message = reason.empty() ? "Shutting down" : reason;
@@ -84,7 +92,7 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
           return;
         }
         // start() only prepares the cup module; its first tick sends the first arm movement.
-        if (place_return && !start_place_return(reason)) {
+        if (place_return && !side_.start_place(reason)) {
           module.cancel();
           auto result = std::make_shared<ApproachAction::Result>();
           result->error_code = "SIDE_BEFORE_MOTION";
@@ -107,12 +115,12 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
       });
 }
 
-void TaskManager::publish_cup_target() {
-  if (!active_cup_motion_->approach_target().header.frame_id.empty()) {
-    approach_target_publisher_->publish(active_cup_motion_->approach_target());
+void TaskManager::publish_cup_target(const CupMotion & motion) {
+  if (!motion.approach_target().header.frame_id.empty()) {
+    approach_target_publisher_->publish(motion.approach_target());
   }
-  if (!active_cup_motion_->estimated_cup_pose().header.frame_id.empty()) {
-    cup_estimate_publisher_->publish(active_cup_motion_->estimated_cup_pose());
+  if (!motion.estimated_cup_pose().header.frame_id.empty()) {
+    cup_estimate_publisher_->publish(motion.estimated_cup_pose());
   }
 }
 
@@ -144,7 +152,7 @@ void TaskManager::tick_cup_action() {
       feedback->detail = outcome.detail;
       feedback->target_pose = active_cup_motion_->approach_target();
       cup_goal_->publish_feedback(feedback);
-      publish_cup_target();
+      publish_cup_target(*active_cup_motion_);
     }
     return;
   }
@@ -188,7 +196,7 @@ void TaskManager::tick_cup_action() {
     side_.left_deferred = side_.active();
     if (!side_.left_deferred) side_.start_left();
   }
-  publish_cup_target();
+  publish_cup_target(*active_cup_motion_);
   RCLCPP_INFO(
       node_.get_logger(), "ApproachCup %s: %s", outcome.state.c_str(), outcome.detail.c_str());
   cup_goal_.reset();

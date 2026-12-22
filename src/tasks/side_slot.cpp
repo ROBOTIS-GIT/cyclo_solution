@@ -122,4 +122,39 @@ bool SideSlot::blocks_cup(const std::string & name, const std::string & arm) con
                        name == "/place_cup";
   return !one_arm || arm == "both" || arm == port_->active_arm();
 }
+
+bool SideSlot::cup_return_ready(
+    std::string & reason, const std::optional<std::string> & back_sequence) const {
+  if (!port_ || port_->sequence_arm(place_sequence) != "right") {
+    reason = "Independent cup return requires a configured right-arm side port" +
+        (place_sequence.empty() ? std::string() : " running " + place_sequence);
+    return false;
+  }
+  if (back_sequence) {
+    if (!back_sequence->empty() && port_->sequence_arm(*back_sequence) != "right") {
+      reason = "Cup handover back requires a right-arm side sequence: " + *back_sequence;
+      return false;
+    }
+  } else if (sequence_ == "cup_back_right_return" && !exit_confirmed_) {
+    const auto outcome = port_->result();
+    if (outcome.motion_sent && !outcome.retryable_before_motion) {
+      reason = "Cup handover back has not confirmed cup_exit";
+      return false;
+    }
+  }
+  return true;
+}
+
+bool SideSlot::start_place(std::string & reason) {
+  if (!cup_return_ready(reason)) return false;
+  if (sequence_ == "cup_back_right_return" && exit_confirmed_) {
+    const auto outcome = port_->result();
+    if (outcome.state == ExecutionState::Running) return true;
+    if (outcome.state == ExecutionState::Succeeded && port_->at_goal()) {
+      RCLCPP_INFO(node_.get_logger(), "Side right: Already at giver_home from cup_back_right_return");
+      return true;
+    }
+  }
+  return start(reason, place_sequence);
+}
 } // namespace demo_1f

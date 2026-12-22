@@ -105,7 +105,7 @@ add_library(
 add_library(demo_tasks SHARED src/tasks/task_manager.cpp src/tasks/cup_actions.cpp src/tasks/demo_actions.cpp src/tasks/demo_server.cpp
   src/tasks/grasp_check.cpp src/tasks/pick_client.cpp src/tasks/demo_flow.cpp src/tasks/demo_run.cpp
   src/tasks/head_director.cpp src/tasks/grasp_checker.cpp
-  src/tasks/side_slot.cpp)
+  src/tasks/side_slot.cpp src/tasks/fault_latch.cpp)
 foreach(target demo_runtime demo_motions demo_tasks)
   target_include_directories(
     ${target} PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -217,8 +217,9 @@ if(BUILD_TESTING)
   # Cases that wait out the real 5 s release or 10 s stop timeouts run as their own ctest.
   set(demo_task_long_tests "DemoLong*:DemoPrepareTest.LateStopAfterPreparedCancelTimeoutCleansOnlyItsRetainedRequest:DemoDeferredReleaseTest.ResultBeforeReleaseTimeoutStillLatchesFaultAndRetainsLateResponse:DemoDeferredProcessingTest.TimeoutCancelsPickButDoesNotCancelRemoteReleaseProcessing")
   # PickClient callback cases (refactoring Phase 2), the demo progress cases (Phase 4c) and
-  # the side slot cases (Phase 5c and its follow-up) keep the default target's time as it was.
-  set(demo_task_pick_tests "DemoPickClient*:DemoProgress*:DemoOneCell*:DemoTest.StandaloneRefineDefers*")
+  # the side slot cases (Phase 5c and its follow-up) and the checkpoint and boundary cases (Phase 4d-1)
+  # keep the default target's time as it was.
+  set(demo_task_pick_tests "DemoPickClient*:DemoProgress*:DemoOneCell*:DemoCheckpoint*:DemoCupBoundary*:DemoTest.StandaloneRefineDefers*")
   set_tests_properties(test_demo_task PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=151;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST;GTEST_FILTER=-${demo_task_long_tests}:${demo_task_pick_tests}")
   ament_add_gtest_test(test_demo_task TEST_NAME test_demo_task_long TIMEOUT 120)
   set_tests_properties(test_demo_task_long PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=153;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST;GTEST_FILTER=${demo_task_long_tests}")
@@ -236,6 +237,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_grasp_checker test/test_grasp_checker.cpp TIMEOUT 60)
   target_link_libraries(test_grasp_checker demo_tasks)
   set_tests_properties(test_grasp_checker PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp;ROS_DOMAIN_ID=157;ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST")
+  # The fault latch alone (refactoring Phase 4d-1): no node, no ROS traffic.
+  ament_add_gtest(test_fault_latch test/test_fault_latch.cpp TIMEOUT 30)
+  target_link_libraries(test_fault_latch demo_tasks)
   # The side slot alone against a scripted port (refactoring Phase 5c).
   ament_add_gtest(test_side_slot test/test_side_slot.cpp TIMEOUT 60)
   target_link_libraries(test_side_slot demo_tasks)

@@ -9,10 +9,10 @@ TaskManager::TaskManager(rclcpp::Node & node,
     HandoverMotion & motion,
     std::vector<CupMotionRegistration> cup_motions, InitialPoseMotion * initial_motion,
     HeadCommandPort * head, SideMotionPort * side, ExecutorPort * executor)
-    : head_port_(head),
-      side_(node, side, SideSlot::Hooks{[this] { return demo_faulted_; },
-          [this] { return demo_fault_code_; },
-          [this](const std::string & code, const std::string & detail) { latch_fault(code, detail); }}),
+    : fault_(node.get_logger()), head_port_(head),
+      side_(node, side, SideSlot::Hooks{[this] { return fault_.latched(); },
+          [this] { return fault_.code(); },
+          [this](const std::string & code, const std::string & detail) { fault_.latch(code, detail); }}),
       executor_(executor), node_(node), context_(context), motion_(motion), initial_motion_(initial_motion),
       cup_motions_(std::move(cup_motions)) {
   rcl_interfaces::msg::ParameterDescriptor descriptor;
@@ -30,7 +30,7 @@ TaskManager::TaskManager(rclcpp::Node & node,
         response->message = targets ? *targets : reason;
       });
 
-  head_ = std::make_unique<HeadDirector>(node, context_, head_port_, [this] { return demo_faulted_; });
+  head_ = std::make_unique<HeadDirector>(node, context_, head_port_, [this] { return fault_.latched(); });
   server_ = make_handover_server(action_name, false);
   prepare_server_ = make_handover_server("/prepare_handover", true);
   if (!cup_motions_.empty()) {
@@ -49,41 +49,6 @@ bool TaskManager::waits_for_side(Stage stage) {
   // PICK_DYNAMIXEL moves only the right arm: it waits for a right side return (tick_demo).
   return stage == Stage::Handover || stage == Stage::PickCup || stage == Stage::HandoverCup || stage == Stage::PourCup || stage == Stage::HandoverCupBack ||
          stage == Stage::InitializeRobot || stage == Stage::ReturnInitial;
-}
-
-bool TaskManager::b2_return_ready(std::string & reason, const CupMotion * handover_back) const {
-  if (!side_.port() || side_.port()->sequence_arm(place_return_sequence_) != "right") {
-    reason = "Independent cup return requires a configured right-arm side port" +
-        (place_return_sequence_.empty() ? std::string() : " running " + place_return_sequence_);
-    return false;
-  }
-  if (handover_back) {
-    const auto sequence = handover_back->side_return_sequence();
-    if (!sequence.empty() && side_.port()->sequence_arm(sequence) != "right") {
-      reason = "Cup handover back requires a right-arm side sequence: " + sequence;
-      return false;
-    }
-  } else if (side_.sequence() == "cup_back_right_return" && !side_.exit_confirmed()) {
-    const auto outcome = side_.port()->result();
-    if (outcome.motion_sent && !outcome.retryable_before_motion) {
-      reason = "Cup handover back has not confirmed cup_exit";
-      return false;
-    }
-  }
-  return true;
-}
-
-bool TaskManager::start_place_return(std::string & reason) {
-  if (!b2_return_ready(reason)) return false;
-  if (side_.sequence() == "cup_back_right_return" && side_.exit_confirmed()) {
-    const auto outcome = side_.port()->result();
-    if (outcome.state == ExecutionState::Running) return true;
-    if (outcome.state == ExecutionState::Succeeded && side_.port()->at_goal()) {
-      RCLCPP_INFO(node_.get_logger(), "Side right: Already at giver_home from cup_back_right_return");
-      return true;
-    }
-  }
-  return side_.start(reason, place_return_sequence_);
 }
 
 void TaskManager::watch_side() {
@@ -197,13 +162,13 @@ bool TaskManager::main_motion_active() const {
 void TaskManager::stop_untracked_motion() {
   // After an unconfirmed side stop, result() reports it and the modules stop following the main
   // operation, which may still move: under a fault, stop it and tick it to its own cancel_timeout.
-  if (!demo_faulted_ || !main_motion_active() || motion_.running() ||
+  if (!fault_.latched() || !main_motion_active() || motion_.running() ||
       (initial_motion_ && initial_motion_->running()) ||
       std::any_of(cup_motions_.begin(), cup_motions_.end(),
           [](const auto & module) { return module.motion.running(); })) {
     return;
   }
-  executor_->cancel("CANCELLED", "Fault latched (" + demo_fault_code_ + "): untracked main motion");
+  executor_->cancel("CANCELLED", "Fault latched (" + fault_.code() + "): untracked main motion");
   executor_->tick();
 }
 
@@ -216,7 +181,7 @@ bool TaskManager::cup_motion_blocked() const {
 bool TaskManager::can_shutdown() const {
   // A fault does not wait for pick or release requests (remote, unbounded), only for the arms to
   // stop: the executor's cancel_timeout ends each wait as StopUnconfirmed.
-  if (demo_faulted_ && !demo_goal_) return !side_.active() && !main_motion_active();
+  if (fault_.latched() && !demo_goal_) return !side_.active() && !main_motion_active();
   return !demo_goal_ && !pick_client_->unsettled() && !goal_start_pending_ && !active_goal_handle_ &&
          !motion_.running() && !side_.active() &&
          (!initial_motion_ || !initial_motion_->running()) && !cup_goal_ &&
@@ -230,7 +195,7 @@ void TaskManager::tick() {
   grasp_->tick();
   side_.tick(); // Progresses even when no module runs.
   watch_side();
-  if (demo_faulted_) side_.cancel(); // Fault latch: everything stops.
+  if (fault_.latched()) side_.cancel(); // Fault latch: everything stops.
   stop_untracked_motion();
   // Before tick_demo: a waiting stage must not start in the gap between the two returns.
   side_.start_deferred_left(!shutdown_requested_ && !(demo_goal_ && demo_cancel_requested_));

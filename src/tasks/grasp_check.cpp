@@ -5,7 +5,7 @@ bool TaskManager::grasp_pending() const {
   if (!grasp_->recover()) return false;
   // The recovery is a new pick request: an open release response would refuse it.
   return grasp_->checking() || (grasp_->last() == GraspState::Empty && pick_client_->release_pending() &&
-      !demo_faulted_);
+      !fault_.latched());
 }
 
 void TaskManager::forget_empty_grasps() {

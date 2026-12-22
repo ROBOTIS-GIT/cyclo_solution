@@ -20,10 +20,11 @@ public:
   ExecutionResult current;
   std::vector<std::string> started; // "" = the default return.
   std::map<std::string, std::string> arms{{"", "right"}, {"left_return", "left"},
-      {"place_left_return", "left"}, {"cup_back_right_return", "right"}};
+      {"place_left_return", "left"}, {"cup_back_right_return", "right"},
+      {"cup_right_return", "right"}};
   std::string running_arm{"right"};
   int cancels = 0;
-  bool refuse = false;
+  bool refuse = false, home = false;
   std::vector<std::string> passed;
   bool start(std::string & reason) override { return start_sequence("", reason); }
   bool start_sequence(const std::string & sequence, std::string & reason) override {
@@ -44,6 +45,7 @@ public:
   }
   ExecutionResult result() const override { return current; }
   std::string arm() const override { return "right"; }
+  bool at_goal() const override { return home; }
   std::string active_arm() const override { return running_arm; }
   std::string sequence_arm(const std::string & sequence) const override {
     const auto found = arms.find(sequence);
@@ -224,6 +226,42 @@ TEST_F(SideSlotTest, OnlyOneArmCupActionsOnTheOtherArmRunBesideAReturn) {
   EXPECT_TRUE(slot->blocks_cup("/approach_cup", "right"));
   EXPECT_TRUE(slot->blocks_cup("/place_cup", "both"));
   EXPECT_TRUE(slot->blocks_cup("/pour_cup", "left"));
+}
+
+TEST_F(SideSlotTest, ACupReturnNeedsARightArmSequence) {
+  std::string reason;
+  EXPECT_TRUE(slot->cup_return_ready(reason)) << reason; // The port's default return.
+  EXPECT_TRUE(slot->cup_return_ready(reason, "")) << reason;
+  EXPECT_TRUE(slot->cup_return_ready(reason, "cup_back_right_return")) << reason;
+  EXPECT_FALSE(slot->cup_return_ready(reason, "left_return"));
+  EXPECT_EQ(reason, "Cup handover back requires a right-arm side sequence: left_return");
+  slot->place_sequence = "place_left_return";
+  EXPECT_FALSE(slot->start_place(reason));
+  EXPECT_EQ(reason, "Independent cup return requires a configured right-arm side port running "
+                    "place_left_return");
+  EXPECT_TRUE(port.started.empty());
+}
+
+TEST_F(SideSlotTest, APlaceReturnWaitsForTheCupExitAndKeepsTheBackReturn) {
+  std::string reason;
+  ASSERT_TRUE(start("cup_back_right_return"));
+  EXPECT_TRUE(slot->cup_return_ready(reason)); // Nothing sent yet.
+  port.current.motion_sent = true;
+  EXPECT_FALSE(slot->start_place(reason));
+  EXPECT_EQ(reason, "Cup handover back has not confirmed cup_exit");
+  EXPECT_TRUE(slot->cup_return_ready(reason, "cup_back_right_return")); // A new handover back.
+  port.passed = {"cup_exit"};
+  ASSERT_TRUE(slot->passed_step("cup_exit"));
+  EXPECT_TRUE(slot->start_place(reason)); // Still running: kept.
+  port.end(ExecutionState::Succeeded);
+  port.home = true;
+  EXPECT_TRUE(slot->start_place(reason)); // Already home: nothing to start.
+  EXPECT_EQ(port.started, (std::vector<std::string>{"cup_back_right_return"}));
+  port.home = false;
+  slot->place_sequence = "cup_right_return";
+  EXPECT_TRUE(slot->start_place(reason)); // Moved away since: a new return.
+  EXPECT_EQ(port.started,
+      (std::vector<std::string>{"cup_back_right_return", "cup_right_return"}));
 }
 } // namespace
 } // namespace demo_1f

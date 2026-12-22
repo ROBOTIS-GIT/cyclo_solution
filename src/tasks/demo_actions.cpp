@@ -1,7 +1,6 @@
 #include "demo_1f/tasks/task_manager.hpp"
 #include "demo_1f/tasks/demo_flow.hpp"
 #include "demo_1f/tasks/demo_recovery.hpp"
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -26,28 +25,10 @@ std::uint64_t TaskManager::next_request_identity() {
   return ++sequence;
 }
 
-void TaskManager::latch_fault(const std::string & code, const std::string & detail) {
-  const auto cause = code + ": " + detail;
-  const bool known = std::find(demo_fault_causes_.begin(), demo_fault_causes_.end(), cause) !=
-                     demo_fault_causes_.end();
-  if (!known) demo_fault_causes_.push_back(cause);
-  if (!demo_faulted_) {
-    demo_fault_code_ = code;
-    demo_fault_detail_ = detail;
-    RCLCPP_ERROR(node_.get_logger(), "Fault latched: %s", cause.c_str());
-  } else if (!known) {
-    // The first cause stays the reported code; a later one (an unconfirmed stop) is appended.
-    demo_fault_detail_ += "; then " + cause;
-    RCLCPP_ERROR(node_.get_logger(), "Further fault while %s is latched: %s",
-        demo_fault_code_.c_str(), cause.c_str());
-  }
-  demo_faulted_ = true;
-}
-
 void TaskManager::stop_demo_for_fault() {
-  if (!demo_goal_ || !demo_faulted_ || demo_cancel_requested_) return;
+  if (!demo_goal_ || !fault_.latched() || demo_cancel_requested_) return;
   RCLCPP_ERROR(node_.get_logger(), "Demo stops at %s for the fault %s", to_string(run_.stage).c_str(),
-      demo_fault_code_.c_str());
+      fault_.code().c_str());
   demo_cancel_requested_ = true;
   side_.left_deferred = false;
   cancel_demo_motion();
@@ -55,7 +36,7 @@ void TaskManager::stop_demo_for_fault() {
 }
 
 bool TaskManager::demo_busy() const {
-  return demo_goal_ || pick_client_->unsettled() || demo_faulted_;
+  return demo_goal_ || pick_client_->unsettled() || fault_.latched();
 }
 
 CupMotion * TaskManager::demo_cup_module(const std::string & action) {
@@ -71,7 +52,7 @@ void TaskManager::cancel_demo_motion() {
   if (run_.stage == Stage::Handover) motion_.cancel();
   if ((run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) && initial_motion_)
     initial_motion_->cancel();
-  if (active_cup_motion_ && demo_goal_) active_cup_motion_->cancel();
+  if (demo_cup_motion_ && demo_goal_) demo_cup_motion_->cancel();
   head_->cancel();
 }
 
@@ -137,20 +118,21 @@ void TaskManager::start_demo_stage() {
       {Stage::HandoverCup, {"/handover_cup", "left"}}, {Stage::PourCup, {"/pour_cup", "right"}},
       {Stage::HandoverCupBack, {"/handover_cup_back", "right"}}, {Stage::PlaceCup, {"/place_cup", "left"}}};
   const auto stage = cup_stages.find(run_.stage);
-  active_cup_motion_ = stage == cup_stages.end() ? nullptr : demo_cup_module(stage->second.first);
+  demo_cup_motion_ = stage == cup_stages.end() ? nullptr : demo_cup_module(stage->second.first);
   const auto arm = stage == cup_stages.end() ? std::string() : stage->second.second;
   if (demo_independent_return_ &&
       (run_.stage == Stage::HandoverCupBack || run_.stage == Stage::PlaceCup) &&
-      !b2_return_ready(reason, run_.stage == Stage::HandoverCupBack ? active_cup_motion_ : nullptr)) {
+      !side_.cup_return_ready(reason, run_.stage == Stage::HandoverCupBack && demo_cup_motion_ ?
+          std::optional(demo_cup_motion_->side_return_sequence()) : std::nullopt)) {
     finish_demo(false, "NOT_READY", reason, false);
     return;
   }
-  if (!active_cup_motion_ || !active_cup_motion_->start(arm, demo_cup_id_, reason, true)) {
+  if (!demo_cup_motion_ || !demo_cup_motion_->start(arm, demo_cup_id_, reason, true)) {
     finish_demo(false, "NOT_READY", reason.empty() ? "Cup module missing" : reason, true);
     return;
   }
   // Recovery: the cup saved before the left arm went home is never used.
-  if (run_.stage == Stage::ApproachCup) active_cup_motion_->require_cup_after(cup_fresh_after_);
+  if (run_.stage == Stage::ApproachCup) demo_cup_motion_->require_cup_after(cup_fresh_after_);
   if (run_.stage == Stage::PickCup) {
     demo_cup_inserted_ = false;
     if (demo_blend_cup_) blend_cup_pick();
@@ -158,11 +140,11 @@ void TaskManager::start_demo_stage() {
   if (run_.stage == Stage::HandoverCup && demo_cup_inserted_) {
     RCLCPP_INFO(node_.get_logger(), "HANDOVER_CUP starts at the grasp: PICK_CUP already "
         "inserted the right hand");
-    active_cup_motion_->begin_after_insert();
+    demo_cup_motion_->begin_after_insert();
   }
   if (run_.stage == Stage::PlaceCup && demo_independent_return_ &&
-      !start_place_return(reason)) {
-    active_cup_motion_->cancel();
+      !side_.start_place(reason)) {
+    demo_cup_motion_->cancel();
     fail_demo_stage("SIDE_BEFORE_MOTION", reason, false);
     return;
   }
@@ -179,15 +161,15 @@ void TaskManager::blend_cup_pick() {
   auto steps = next ? next->continuous_steps(why) : std::vector<Step>{};
   if (!next) why = "handover module missing";
   const bool have_steps = !steps.empty();
-  if (have_steps && active_cup_motion_->continue_into(std::move(steps), "right")) return;
+  if (have_steps && demo_cup_motion_->continue_into(std::move(steps), "right")) return;
   RCLCPP_INFO(node_.get_logger(), "Cup lift does not blend into the handover: %s",
       have_steps ? "the pick module does not support it" : why.c_str());
 }
 
 std::string TaskManager::send_pick_goal(bool hold, bool recover, bool skip_last) {
   if (pick_client_->release_pending()) return "An earlier pick release has no processing confirmation";
-  if (demo_faulted_ || pick_client_->unsettled()) {
-    latch_fault("STOP_UNCONFIRMED", "An earlier pick request has no confirmed final stop");
+  if (fault_.latched() || pick_client_->unsettled()) {
+    fault_.latch("STOP_UNCONFIRMED", "An earlier pick request has no confirmed final stop");
     return "An earlier pick request has no confirmed final stop";
   }
   grasp_->drop(); // A new pick: the old grasp no longer matters.
@@ -211,7 +193,7 @@ std::string TaskManager::send_pick_goal(bool hold, bool recover, bool skip_last)
 
 bool TaskManager::pick_wanted(const PickClient::RequestPtr & request) const {
   return request->id.run == demo_run_id_ && demo_goal_ && !demo_cancel_requested_ &&
-         !demo_faulted_;
+         !fault_.latched();
 }
 
 // Inside the feedback callback, so the handover planning starts with the lift itself.
@@ -223,7 +205,7 @@ void TaskManager::on_pick_feedback(const PickRequest & request,
   const auto & names = feedback.end_joint_names;
   if (request == pick() && request->owned && !request->handover_prepared &&
       request->id.run == demo_run_id_ && demo_goal_ && run_.stage == Stage::PickDynamixel &&
-      !run_.pick_only && !run_.initial_only && !demo_cancel_requested_ && !demo_faulted_ &&
+      !run_.pick_only && !run_.initial_only && !demo_cancel_requested_ && !fault_.latched() &&
       !request->cancel_wanted && feedback.phase == "LIFT" && !names.empty() &&
       names.size() == feedback.end_positions.size()) {
     request->handover_prepared = true;
@@ -247,7 +229,7 @@ void TaskManager::prepare_pick() {
     reason = "this round reaches demo.cells_per_basket";
   } else if (pick_client_->unsettled()) {
     reason = "an earlier pick request is still ending";
-  } else if (demo_cancel_requested_ || demo_faulted_) {
+  } else if (demo_cancel_requested_ || fault_.latched()) {
     reason = "demo stopping";
   } else if (!pick_client_->action_ready() || !pick_client_->release_ready()) {
     reason = "pick backend or /dynamixel_pick/release unavailable";
@@ -263,7 +245,7 @@ void TaskManager::prepare_pick() {
   const auto error = send_pick_goal(true);
   if (!error.empty()) {
     RCLCPP_ERROR(node_.get_logger(), "Prepared pick: dispatch failed: %s", error.c_str());
-    demo_cancel_requested_ = true; // demo_faulted_ is set: REFINE_CUP stops, the demo ends faulted.
+    demo_cancel_requested_ = true; // The fault is latched: REFINE_CUP stops, the demo ends faulted.
     cancel_demo_motion();
   }
 }
@@ -284,15 +266,15 @@ void TaskManager::finish_demo_now(bool success, const std::string & stage_code,
     const std::string & stage_detail, bool resumable) {
   if (!demo_goal_) return;
   std::string code = stage_code, detail = stage_detail;
-  if (demo_faulted_ && (success || (code != "STOP_UNCONFIRMED" && code != "SCENE_UNCONFIRMED" &&
+  if (fault_.latched() && (success || (code != "STOP_UNCONFIRMED" && code != "SCENE_UNCONFIRMED" &&
                                        code != "PICK_RELEASE_FAILED"))) {
     // A latched fault is never reported as a success or an ordinary stop.
     success = false;
-    code = demo_fault_code_;
-    detail = demo_fault_detail_ + (detail.empty() ? "" : "; " + detail);
+    code = fault_.code();
+    detail = fault_.detail() + (detail.empty() ? "" : "; " + detail);
   }
   motion_.discard_prepared(); // Nothing follows the last stage.
-  demo_resumable_ = resumable && !demo_faulted_ && !demo_cancel_requested_;
+  demo_resumable_ = resumable && !fault_.latched() && !demo_cancel_requested_;
   auto result = std::make_shared<DemoAction::Result>();
   result->success = success;
   result->error_code = code;
@@ -308,7 +290,7 @@ void TaskManager::finish_demo_now(bool success, const std::string & stage_code,
   RCLCPP_INFO(node_.get_logger(), "Demo %s: %s", success ? "SUCCEEDED" : "STOPPED", detail.c_str());
   if (!run_.pick_only && !run_.initial_only) log_demo_summary();
   demo_goal_.reset();
-  active_cup_motion_ = nullptr;
+  demo_cup_motion_ = nullptr;
   progress_ = BetweenStages{}; // Also ends Finishing, a retry wait or a cup recovery.
   publish_status();
 }
@@ -382,9 +364,9 @@ void TaskManager::start_next_cycle() {
 
 void TaskManager::fail_demo_stage(const std::string & code,
     const std::string & detail, bool retryable) {
-  if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") latch_fault(code, detail);
+  if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") fault_.latch(code, detail);
   const bool operator_only = demo_operator_only(to_string(run_.stage), code);
-  retryable = (retryable || operator_only) && !demo_faulted_ && !demo_cancel_requested_ &&
+  retryable = (retryable || operator_only) && !fault_.latched() && !demo_cancel_requested_ &&
               !cup_motion_blocked();
   if (retryable && !operator_only && demo_retries_ < demo_max_retries_) {
     if (pick_client_->in_flight() && (!pick() || !pick()->owned)) pick_client_->cancel_all(); // REFINE_CUP retry.
@@ -419,7 +401,7 @@ void TaskManager::start_cup_recovery(const std::string & detail) {
       count.c_str(), detail.c_str());
   if (pick_client_->in_flight() && (!pick() || !pick()->owned)) pick_client_->cancel_all(); // As the REFINE_CUP retry.
   demo_prepare_deferred_ = false;
-  active_cup_motion_ = nullptr;
+  demo_cup_motion_ = nullptr;
   std::string reason;
   const auto saved = context_.tracked_head_cup(demo_cup_id_, 3600.0, reason);
   progress_ = CupRecovery{number,
@@ -636,13 +618,13 @@ void TaskManager::finish_deferred_demo() {
   if (pick_client_->in_flight()) {
     if (Clock::now() < deadline) return;
     // No final result after cancel: the backend stop is unknown.
-    latch_fault("STOP_UNCONFIRMED", "Prepared pick request did not end after cancel");
+    fault_.latch("STOP_UNCONFIRMED", "Prepared pick request did not end after cancel");
     finish_demo_now(false, "STOP_UNCONFIRMED",
         "Prepared pick request did not end after cancel; " + finish.detail, false);
     return;
   }
   if (pick_client_->action_unsettled()) {
-    latch_fault("STOP_UNCONFIRMED", "Prepared pick request has no confirmed final stop");
+    fault_.latch("STOP_UNCONFIRMED", "Prepared pick request has no confirmed final stop");
     finish = {false, "STOP_UNCONFIRMED", finish.detail, false};
   }
   finish_demo_now(finish.success, finish.code, finish.detail, finish.resumable);
@@ -650,7 +632,7 @@ void TaskManager::finish_deferred_demo() {
 
 bool TaskManager::finish_between_stages() {
   if (demo_cancel_requested_ && !in<StageRunning>()) {
-    finish_demo(false, "CANCELLED", demo_faulted_ ? "Stopped between stages; grippers unchanged" :
+    finish_demo(false, "CANCELLED", fault_.latched() ? "Stopped between stages; grippers unchanged" :
         "Cancelled between stages; grippers unchanged");
     return true;
   }
@@ -666,11 +648,11 @@ bool TaskManager::finish_between_stages() {
 void TaskManager::stop_stage_for_side_failure() {
   const bool handover_fallback = side_.failure && side_.failure->before_motion &&
       ((run_.stage == Stage::Handover && motion_.side_return_started()) ||
-          (run_.stage == Stage::HandoverCupBack && active_cup_motion_ &&
-              active_cup_motion_->side_return_started()));
+          (run_.stage == Stage::HandoverCupBack && demo_cup_motion_ &&
+              demo_cup_motion_->side_return_started()));
   if (side_.failure && !handover_fallback && !demo_cancel_requested_ && !side_.stage_stop_sent) {
     side_.stage_stop_sent = true; // The stage stops; its end reports the side failure.
-    if (active_cup_motion_) active_cup_motion_->cancel();
+    if (demo_cup_motion_) demo_cup_motion_->cancel();
     if (run_.stage == Stage::PickDynamixel) pick_client_->cancel_all(); // Runs beside the left return.
   }
 }
@@ -701,7 +683,7 @@ bool TaskManager::wait_or_start_stage() {
     demo_detail_ = "Waiting for the " + side_.port()->active_arm() + " arm return before " + to_string(run_.stage);
   } else if (run_.stage == Stage::PickDynamixel && (!pick() || !pick()->early) &&
       pick_client_->release_pending()) {
-    if (demo_faulted_) {
+    if (fault_.latched()) {
       finish_demo(false, "PICK_RELEASE_FAILED", "Previous pick release processing is unconfirmed");
       return true;
     }
@@ -709,7 +691,7 @@ bool TaskManager::wait_or_start_stage() {
   } else if (run_.stage == Stage::PickDynamixel && (!pick() || !pick()->early) && pick_client_->in_flight()) {
     // A cancelled prepared request is still ending; the backend takes one request at a time.
     if (elapsed(run_.stage_entered) > 10.0) {
-      latch_fault("STOP_UNCONFIRMED", "Cancelled prepared pick request did not end");
+      fault_.latch("STOP_UNCONFIRMED", "Cancelled prepared pick request did not end");
       finish_demo_now(false, "STOP_UNCONFIRMED", "Cancelled prepared pick request did not end",
           false);
       return true;
@@ -748,7 +730,7 @@ bool TaskManager::poll_pick_stage(StageOutcome & outcome) {
     const std::string reason = elapsed(pick()->stage_started_at) > demo_pick_timeout_ ?
         "Pick backend timed out without a final stop result" :
         "Pick backend sent no final stop result within 10 s of the cancel";
-    latch_fault("STOP_UNCONFIRMED", reason);
+    fault_.latch("STOP_UNCONFIRMED", reason);
     finish_demo(false, "STOP_UNCONFIRMED", reason);
     return true;
   }
@@ -794,14 +776,14 @@ void TaskManager::poll_motion_stage(StageOutcome & outcome) {
     motion_.tick();
     watch_side();
     if (!motion_.running()) result = &motion_.result();
-  } else if (active_cup_motion_) {
-    active_cup_motion_->tick();
+  } else if (demo_cup_motion_) {
+    demo_cup_motion_->tick();
     watch_side();
-    head_->command_at_phase(run_.stage, active_cup_motion_->current_phase());
-    if (elapsed(last_publish_) >= .2) publish_cup_target();
-    if (!active_cup_motion_->running()) result = &active_cup_motion_->result();
+    head_->command_at_phase(run_.stage, demo_cup_motion_->current_phase());
+    if (elapsed(last_publish_) >= .2) publish_cup_target(*demo_cup_motion_);
+    if (!demo_cup_motion_->running()) result = &demo_cup_motion_->result();
   }
-  if (!result && active_cup_motion_) demo_detail_ = active_cup_motion_->result().detail;
+  if (!result && demo_cup_motion_) demo_detail_ = demo_cup_motion_->result().detail;
   if (!result) return;
   outcome.done = true;
   outcome.success = result->sequence_completed;
@@ -824,9 +806,9 @@ bool TaskManager::apply_stage_outcome(const StageOutcome & outcome) {
     return true;
   }
   if (demo_cancel_requested_) {
-    if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") latch_fault(code, detail);
+    if (code == "STOP_UNCONFIRMED" || code == "SCENE_UNCONFIRMED") fault_.latch(code, detail);
     // Other codes become the latched fault's code in finish_demo_now.
-    finish_demo(false, demo_faulted_ && code == demo_fault_code_ ? code : "CANCELLED",
+    finish_demo(false, fault_.latched() && code == fault_.code() ? code : "CANCELLED",
         detail.empty() ? "Stopped; grippers unchanged" : detail);
     return true;
   }
@@ -849,10 +831,10 @@ void TaskManager::record_stage_success() {
   progress_ = BetweenStages{};
   demo_retries_ = 0;
   if (run_.stage == Stage::PickCup || run_.stage == Stage::HandoverCup) {
-    demo_cup_inserted_ = run_.stage == Stage::PickCup && active_cup_motion_ &&
-                         active_cup_motion_->continued_into_handover();
+    demo_cup_inserted_ = run_.stage == Stage::PickCup && demo_cup_motion_ &&
+                         demo_cup_motion_->continued_into_handover();
   }
-  active_cup_motion_ = nullptr;
+  demo_cup_motion_ = nullptr;
   if (run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) {
     head_->at_pose("look_middle"); // The initial sequence leaves the head there.
   }

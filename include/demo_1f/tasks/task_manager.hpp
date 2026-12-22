@@ -5,6 +5,7 @@
 #include "demo_1f/core/executor_port.hpp"
 #include "demo_1f/core/head_command_port.hpp"
 #include "demo_1f/core/side_motion_port.hpp"
+#include "demo_1f/tasks/fault_latch.hpp"
 #include "demo_1f/tasks/grasp_checker.hpp"
 #include "demo_1f/tasks/demo_run.hpp"
 #include "demo_1f/tasks/head_director.hpp"
@@ -41,21 +42,20 @@ public:
       SideMotionPort * side = nullptr, ExecutorPort * executor = nullptr);
   void request_shutdown();
   bool can_shutdown() const;
-  bool demo_faulted() const { return demo_faulted_; }
-  std::string fault_cause() const { return demo_fault_code_ + ": " + demo_fault_detail_; }
+  bool demo_faulted() const { return fault_.latched(); }
+  std::string fault_cause() const { return fault_.code() + ": " + fault_.detail(); }
 
 private:
   friend class TaskManagerTestAccess;
   using DemoAction = demo_1f::action::RunDemo;
   using DemoHandle = rclcpp_action::ServerGoalHandle<DemoAction>;
   using PickAction = PickClient::Action;
+  FaultLatch fault_;
   HeadCommandPort * head_port_{nullptr};
   std::unique_ptr<HeadDirector> head_; // Created where the head poses were loaded.
   // Independent other-arm return started with APPROACH_CUP or PLACE_CUP (the side slot).
   SideSlot side_;
   static bool waits_for_side(Stage stage);
-  bool b2_return_ready(std::string & reason, const CupMotion * handover_back = nullptr) const;
-  bool start_place_return(std::string & reason);
   void watch_side(); // SideSlot::watch(); a failure after motion with no demo drops the checkpoint.
   SideCallbacks side_callbacks();
   bool start_handover(const std::string & direction, std::string & reason, bool prepare_only = false);
@@ -65,7 +65,6 @@ private:
   bool main_motion_active() const;
   void stop_untracked_motion();
   bool demo_independent_return_{true};
-  std::string place_return_sequence_; // approach.place_return_sequence; empty: the port's default
   bool side_waiting_{false};
   bool handover_fallback_return_started_{false};
   bool demo_prepare_deferred_{false}; // REFINE_CUP early pick waits for the side to arrive.
@@ -137,6 +136,7 @@ private:
   void prepare_pick();
   void fail_demo_stage(const std::string & code, const std::string & detail, bool retryable);
   CupMotion * demo_cup_module(const std::string & action);
+  CupMotion * demo_cup_motion_{nullptr}; // The demo's running cup stage.
   bool demo_busy() const;
   rclcpp_action::Server<DemoAction>::SharedPtr demo_server_;
   std::shared_ptr<DemoHandle> demo_goal_;
@@ -145,11 +145,7 @@ private:
   bool demo_blend_cup_{false};    // demo.blend_cup_lift_into_handover
   bool demo_cup_inserted_{false}; // PICK_CUP ran the handover path: HANDOVER_CUP starts at the grasp.
   void blend_cup_pick();          // PICK_CUP just started: hand it the handover's path.
-  bool demo_faulted_{false}, demo_cancel_requested_{false};
-  // The first fault's code and detail; the latch is never cleared in this process.
-  std::string demo_fault_code_, demo_fault_detail_;
-  std::vector<std::string> demo_fault_causes_; // "CODE: detail" of every latched cause, in order.
-  void latch_fault(const std::string & code, const std::string & detail);
+  bool demo_cancel_requested_{false};
   // A latched fault stops a running demo like an operator cancel (once); nothing new starts.
   void stop_demo_for_fault();
   DemoRun run_; // Stage, command mode, round and cycle counters, stage times.
@@ -225,7 +221,7 @@ private:
   rclcpp_action::Server<ApproachAction>::SharedPtr make_cup_server(
       const std::string & name, CupMotion & module);
   void tick_cup_action();
-  void publish_cup_target();
+  void publish_cup_target(const CupMotion & motion);
   void tick();
   void publish_status();
   rclcpp::Node & node_;
@@ -233,7 +229,7 @@ private:
   HandoverMotion & motion_;
   InitialPoseMotion * initial_motion_;
   std::vector<CupMotionRegistration> cup_motions_;
-  CupMotion * active_cup_motion_{nullptr};
+  CupMotion * active_cup_motion_{nullptr}; // The standalone cup action's module.
   bool cup_motion_blocked() const;
   std::vector<rclcpp_action::Server<ApproachAction>::SharedPtr> cup_servers_;
   std::shared_ptr<ApproachGoalHandle> cup_goal_;
