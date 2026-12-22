@@ -29,7 +29,7 @@
 
 ## Connection in phases 2-B and 2-C
 
-Current `TaskManager` stages in `src/tasks/demo_actions.cpp` execute sequentially, with an optional prepared pick using hold/release. Future independent execution would overlap the next right pick with left placement and join their completion.
+Current `DemoRunner` stages in `src/tasks/demo_runner.cpp` execute sequentially, with an optional prepared pick using hold/release. Future independent execution would overlap the next right pick with left placement and join their completion.
 
 2-B1 implements request identity and callback context only, as detailed below. Remaining 2-B work must map those IDs to policy round/operation attempts, resolve preparation versus execution permission, and translate stop evidence without changing the Python path. Route results before permission to `finish_before_execution` and translate `stop_requested` into the existing stop procedure. Map INITIALIZE_ROBOT, HANDOVER, APPROACH_CUP, and REFINE_CUP completion in `start_demo_stage`/`tick_demo` to policy evidence; define the complete left placement boundary and carry operation attempts through placement callbacks.
 

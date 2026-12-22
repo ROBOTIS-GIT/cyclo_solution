@@ -67,7 +67,7 @@
 
 ## 3단계 자동 복구
 
-`on` 모드에서 `REFINE_CUP`이 `CUP_MOVED`로 끝나면 운영자를 기다리지 않고 복구한다(`demo_actions.cpp`). `off`/`log`는 `CUP_MOVED`가 나오지 않으므로 바뀌지 않는다.
+`on` 모드에서 `REFINE_CUP`이 `CUP_MOVED`로 끝나면 운영자를 기다리지 않고 복구한다(`demo_runner.cpp`). `off`/`log`는 `CUP_MOVED`가 나오지 않으므로 바뀌지 않는다.
 
 1. WARN `Cup recovery k/N: ...; left arm to the initial pose holding the cell`. 미리 보낸 픽은 `REFINE_CUP` 재시도처럼 취소한다.
 2. `left_return`(관절 단계 `left_home_via`, `left_home`만, 그리퍼 단계 없음)으로 왼팔을 초기 자세로 보낸다. 셀은 쥔 채다. 오른팔 복귀가 아직 돌면 끝난 뒤 시작한다.

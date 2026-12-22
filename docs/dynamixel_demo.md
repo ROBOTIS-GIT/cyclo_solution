@@ -5,7 +5,7 @@ The existing per-motion actions remain available for debugging.
 
 ## Software layout
 
-- `src/tasks/demo_actions.cpp`: `/run_demo`, stage progression, bounded retries, cancellation and checkpoints.
+- `src/tasks/demo_runner.cpp`: `/run_demo`, stage progression, bounded retries, cancellation and checkpoints.
 - `include/demo_1f/tasks/demo_recovery.hpp`: retry policy.
 - `modules/dynamixel_pick/ffw_vision`: upstream YOLO11 segmentation + aligned depth measurement.
 - `modules/dynamixel_pick/ffw_grasp`: upstream multi-frame fusion, basket geometry and grasp candidates.
@@ -30,7 +30,7 @@ BT(Behavior Tree)는 도입 후보이며, 아래 내용은 현재 구현과 구�
 ### 현재 기반
 
 지금도 `TaskManager`가 전체 데모의 순서, 실행 소유권, 제한된 재시도·취소·재개를 관리한다.
-개별 메뉴는 모션을 따로 검증하는 수단이며, 전체 데모는 `src/tasks/demo_actions.cpp`의
+개별 메뉴는 모션을 따로 검증하는 수단이며, 전체 데모는 `src/tasks/demo_runner.cpp`의
 상태 전이로 진행한다. 모션은 `start()` → `tick()` → `result()`와 취소 인터페이스를 제공한다.
 따라서 중앙 관리를 처음부터 새로 만드는 것이 아니라, 기존 중앙 실행기에 상태 판단과
 복구 정책을 보강하는 방향이다. 현재 중앙 실행기는 BT로 구현되어 있지 않다.

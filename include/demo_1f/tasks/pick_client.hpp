@@ -17,7 +17,7 @@ class PickClientTestAccess;
 // The dynamixel pick backend (/dynamixel_pick/execute and /release) seen from the demo: one
 // request per goal, with its own identity, callbacks, cancel, hold/release and stop
 // confirmation. Old requests stay until their final stop and release answer have arrived.
-// Whether the demo still wants a request and what a pick means next stay with TaskManager.
+// Whether the demo still wants a request and what a pick means next stay with DemoRunner.
 class PickClient {
 public:
   using Action = ffw_vision_msgs::action::PickDynamixel;

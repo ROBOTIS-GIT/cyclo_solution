@@ -102,7 +102,7 @@ add_library(
   src/motions/pick/pick_cup_motion.cpp
 )
 # TaskManager owns action routing, arbitration and status reporting.
-add_library(demo_tasks SHARED src/tasks/task_manager.cpp src/tasks/cup_actions.cpp src/tasks/demo_actions.cpp src/tasks/demo_server.cpp
+add_library(demo_tasks SHARED src/tasks/task_manager.cpp src/tasks/cup_actions.cpp src/tasks/demo_runner.cpp src/tasks/demo_server.cpp
   src/tasks/grasp_check.cpp src/tasks/pick_client.cpp src/tasks/demo_flow.cpp src/tasks/demo_run.cpp
   src/tasks/head_director.cpp src/tasks/grasp_checker.cpp
   src/tasks/side_slot.cpp src/tasks/fault_latch.cpp)

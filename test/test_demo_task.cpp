@@ -12,23 +12,23 @@ namespace demo_1f {
 // Replay transport responses without exposing execution controls on TaskManager.
 class TaskManagerTestAccess {
 public:
-  using Request = TaskManager::PickRequest;
+  using Request = DemoRunner::PickRequest;
   static void remove_side(TaskManager & manager) { manager.side_.port_ = nullptr; }
   static bool waits_for_side(const std::string & name) {
     for (const auto stage : kStages) {
-      if (to_string(stage) == name) return TaskManager::waits_for_side(stage);
+      if (to_string(stage) == name) return DemoRunner::waits_for_side(stage);
     }
     ADD_FAILURE() << "No stage named " << name;
     return false;
   }
-  static Request current(const TaskManager & manager) { return manager.pick(); }
-  static std::uint64_t run(const TaskManager & manager) { return manager.demo_run_id_; }
-  static std::string detail(const TaskManager & manager) { return manager.demo_detail_; }
-  static std::string stage(const TaskManager & manager) { return to_string(manager.run_.stage); }
-  static void tick_demo(TaskManager & manager) { manager.tick_demo(); }
+  static Request current(const TaskManager & manager) { return manager.demo_->pick(); }
+  static std::uint64_t run(const TaskManager & manager) { return manager.demo_->demo_run_id_; }
+  static std::string detail(const TaskManager & manager) { return manager.demo_->demo_detail_; }
+  static std::string stage(const TaskManager & manager) { return to_string(manager.demo_->run_.stage); }
+  static void tick_demo(TaskManager & manager) { manager.demo_->tick_demo(); }
   static double side_seconds(const TaskManager & manager) { return manager.side_.right_seconds; }
   static double left_seconds(const TaskManager & manager) { return manager.side_.left_seconds; }
-  static std::optional<GraspState> grasp(const TaskManager & manager) { return manager.grasp_->last(); }
+  static std::optional<GraspState> grasp(const TaskManager & manager) { return manager.demo_->grasp_->last(); }
   static bool side_failed(const TaskManager & manager) { return manager.side_.failure.has_value(); }
   static void start_right_return(TaskManager & manager, const std::string & last_left_sequence) {
     manager.side_.left_sequence = last_left_sequence; // What an earlier demo left behind.
@@ -42,28 +42,28 @@ public:
   }
   // Cup recovery: the left arm has arrived and a new cup estimate is awaited.
   static bool cup_waiting(const TaskManager & manager) {
-    const auto * recovery = std::get_if<TaskManager::CupRecovery>(&manager.progress_);
+    const auto * recovery = std::get_if<DemoRunner::CupRecovery>(&manager.demo_->progress_);
     return recovery && recovery->arrived.has_value();
   }
   // The same entry points the pick action and release callbacks call.
   static void feedback(TaskManager & manager, const Request & request,
       ffw_vision_msgs::action::PickDynamixel::Feedback::ConstSharedPtr feedback) {
-    manager.pick_client_->on_feedback(request, feedback);
+    manager.demo_->pick_client_->on_feedback(request, feedback);
   }
   static void goal_response(TaskManager & manager, const Request & request,
       PickClient::Handle::SharedPtr handle) {
-    manager.pick_client_->on_goal_response(request, handle);
+    manager.demo_->pick_client_->on_goal_response(request, handle);
   }
   static void result(TaskManager & manager, const Request & request,
       const rclcpp_action::ClientGoalHandle<ffw_vision_msgs::action::PickDynamixel>::WrappedResult & result) {
-    manager.pick_client_->on_result(request, result);
+    manager.demo_->pick_client_->on_result(request, result);
   }
   static void latch(TaskManager & manager, const std::string & code, const std::string & detail) {
     manager.fault_.latch(code, detail);
   }
   static void release(TaskManager & manager, const Request & request,
       std_srvs::srv::Trigger::Response::SharedPtr response) {
-    manager.pick_client_->on_release_response(request, response);
+    manager.demo_->pick_client_->on_release_response(request, response);
   }
 };
 
