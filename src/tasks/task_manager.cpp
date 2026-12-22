@@ -148,7 +148,7 @@ void TaskManager::request_shutdown() {
   demo_->request_stop();
   head_->cancel();
   side_.cancel();
-  side_.left_deferred = false;
+  side_.cancel_deferred_left();
   motion_.cancel();
   for (const auto & module : cup_motions_) {
     module.motion.cancel();

@@ -32,7 +32,7 @@ public:
   static std::optional<GraspState> grasp(const TaskManager & manager) { return manager.demo_->grasp_->last(); }
   static bool side_failed(const TaskManager & manager) { return manager.side_.failure.has_value(); }
   static void start_right_return(TaskManager & manager, const std::string & last_left_sequence) {
-    manager.side_.left_sequence = last_left_sequence; // What an earlier demo left behind.
+    manager.side_.left_sequence_ = last_left_sequence; // What an earlier demo left behind.
     std::string reason;
     EXPECT_TRUE(manager.side_.start(reason)) << reason;
   }
@@ -4996,6 +4996,38 @@ TEST_F(DemoProgressPreparedPickTest, ThePlaceGatesWayToReturnInitialCancelsIt) {
   ASSERT_EQ(TaskManagerTestAccess::stage(*manager), "RETURN_INITIAL");
   EXPECT_TRUE(observed_requests[2]->cancel_wanted);
   EXPECT_FALSE(observed_requests[2]->owned);
+}
+
+// The right return may still arrive after the cancel; the left one queued behind it must not follow.
+TEST_F(DemoProgressTest, AnOperatorCancelDropsTheDeferredLeftReturn) {
+  side.left_supported = side.stall = side.ignore_cancel = true;
+  stall_pick_at = 2;
+  auto goal = send(); ASSERT_TRUE(goal);
+  for (int i = 0; i < 1000 && refine->runs == 0; ++i) pump();
+  ASSERT_EQ(refine->runs, 1);
+  for (int i = 0; i < 50; ++i) pump();
+  ASSERT_EQ(side.left_starts, 0); // Deferred behind the right return.
+  auto cancel = client->async_cancel_goal(goal); wait(cancel);
+  auto result = client->async_get_result(goal); wait(result);
+  EXPECT_EQ(result.get().result->error_code, "CANCELLED");
+  side.stall = false; // The right arm arrives after the demo has ended.
+  for (int i = 0; i < 100; ++i) pump();
+  EXPECT_EQ(side.state.state, ExecutionState::Succeeded);
+  EXPECT_EQ(side.left_starts, 0);
+}
+
+TEST_F(DemoProgressTest, ARefusedPlaceLeftReturnSkipsThePlaceGate) {
+  side.left_supported = true;
+  side.refuse_only = "place_left_return";
+  pour->may_finish = [this] { cell_picks = 0; return true; };
+  ::testing::internal::CaptureStderr();
+  auto goal = send("loop");
+  for (int i = 0; goal && i < 1500 && TaskManagerTestAccess::stage(*manager) != "RETURN_INITIAL"; ++i) pump();
+  const auto log = ::testing::internal::GetCapturedStderr();
+  ASSERT_TRUE(goal);
+  EXPECT_EQ(TaskManagerTestAccess::stage(*manager), "RETURN_INITIAL");
+  EXPECT_NE(log.find("Left arm return place_left_return skipped"), std::string::npos) << log;
+  EXPECT_EQ(log.find("Loop: "), std::string::npos) << log; // The gate's own way out.
 }
 } // namespace
 } // namespace demo_1f

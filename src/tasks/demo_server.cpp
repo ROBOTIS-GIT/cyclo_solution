@@ -121,7 +121,7 @@ rclcpp_action::CancelResponse DemoRunner::cancel_demo_goal(
   demo_cancel_requested_ = true;
   cancel_demo_motion();
   side_.cancel(); // Operator cancel stops the side return too.
-  side_.left_deferred = false;
+  side_.cancel_deferred_left();
   return rclcpp_action::CancelResponse::ACCEPT;
 }
 

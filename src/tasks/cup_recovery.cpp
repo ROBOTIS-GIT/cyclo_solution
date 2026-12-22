@@ -25,9 +25,7 @@ void DemoRunner::start_cup_recovery(const std::string & detail) {
   demo_detail_ = "CUP_RECOVERY " + count + ": left arm to the initial pose holding the cell";
   context_.set_phase("CUP_RECOVERY", to_string(run_.completed));
   // left_return has joint steps only: the gripper stays closed on the cell.
-  side_.left_sequence = "left_return";
-  side_.left_deferred = side_.active(); // A running right return keeps the slot first.
-  if (!side_.left_deferred && !side_.start_left(side_.left_sequence)) {
+  if (!side_.request_left_return("left_return")) {
     finish_demo(false, "SIDE_BEFORE_MOTION", "Cup recovery " + count +
         ": left arm return not started; the left hand still holds the cell above the moved cup",
         true);
@@ -45,9 +43,7 @@ void DemoRunner::start_cup_via() {
   demo_detail_ = "CUP_RECOVERY " + count + ": left arm to left_home_via holding the cell";
   context_.set_phase("CUP_RECOVERY", to_string(run_.completed));
   // Joint steps only: the gripper stays closed on the cell.
-  side_.left_sequence = kCupRecoverVia;
-  side_.left_deferred = side_.active(); // A running return keeps the slot first.
-  if (!side_.left_deferred && !side_.start_left(side_.left_sequence)) {
+  if (!side_.request_left_return(kCupRecoverVia)) {
     finish_demo(false, "SIDE_BEFORE_MOTION", "Cup recovery " + count +
         ": left arm move to left_home_via not started; the left hand still holds the cell at "
         "the initial pose", true);
@@ -58,7 +54,7 @@ void DemoRunner::tick_cup_recovery() {
   auto & recovery = std::get<CupRecovery>(progress_);
   const auto count = cup_recovery_count(recovery.number);
   if (recovery.via) {
-    if (side_.left_deferred) {
+    if (side_.left_deferred()) {
       demo_detail_ = "CUP_RECOVERY " + count + ": waiting for the other arm return first";
       return;
     }
@@ -82,7 +78,7 @@ void DemoRunner::tick_cup_recovery() {
     return;
   }
   if (!recovery.arrived) {
-    if (side_.left_deferred) {
+    if (side_.left_deferred()) {
       demo_detail_ = "CUP_RECOVERY " + count + ": waiting for the right arm return first";
       return;
     }

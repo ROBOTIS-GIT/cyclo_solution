@@ -60,12 +60,19 @@ bool SideSlot::start_left(const std::string & sequence) {
   return false;
 }
 
+bool SideSlot::request_left_return(const std::string & sequence) {
+  left_deferred_ = active(); // The running return keeps the slot first.
+  if (!left_deferred_) return start_left(sequence);
+  left_sequence_ = sequence;
+  return true;
+}
+
 void SideSlot::start_deferred_left(bool may_start) {
-  if (!left_deferred || active()) return;
+  if (!left_deferred_ || active()) return;
   // Before tick_demo: a waiting stage must not start in the gap between the two returns.
-  left_deferred = false;
+  left_deferred_ = false;
   if (port_->result().state == ExecutionState::Succeeded && !hooks_.faulted() && may_start) {
-    start_left(left_sequence);
+    start_left(left_sequence_);
   } else {
     RCLCPP_WARN(node_.get_logger(), "Left arm return skipped: the right arm return did not "
         "succeed or the demo is stopping");
@@ -120,7 +127,7 @@ bool SideSlot::blocks_cup(const std::string & name, const std::string & arm) con
   const bool one_arm = name == "/approach_cup" || name == "/refine_cup" || name == "/pick_cup" ||
                        name == "/place_cup";
   // A deferred left return owns the left arm, also in the gap after the right one has arrived.
-  if (left_deferred && (!one_arm || arm != "right")) return true;
+  if (left_deferred_ && (!one_arm || arm != "right")) return true;
   if (!active()) return false;
   return !one_arm || arm == "both" || arm == port_->active_arm();
 }

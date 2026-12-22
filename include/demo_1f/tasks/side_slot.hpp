@@ -28,11 +28,13 @@ public:
   // Empty sequence: the port's configured return; otherwise that sequence in the same slot.
   // Its arm (not the name) decides the left or right return rules.
   bool start(std::string & reason, const std::string & sequence = {});
-  // After REFINE_CUP (left_return) or a loop PLACE_CUP (place_left_return); false: not started.
-  bool start_left(const std::string & sequence = "left_return");
-  // A left return queued behind a running right return: starts once that one succeeded.
+  // A left return now, or once the return already running has succeeded (deferred).
+  // false: it was refused now; true: started or deferred.
+  bool request_left_return(const std::string & sequence);
+  bool left_deferred() const { return left_deferred_; }
+  void cancel_deferred_left() { left_deferred_ = false; }
   void start_deferred_left(bool may_start);
-  void cancel(); // Request only.
+  void cancel(); // Request only; a deferred left return stays (cancel_deferred_left()).
   // Records the end of a watched return; true: a failure was recorded just now.
   bool watch();
   bool passed_step(const std::string & step); // Notes cup_exit of cup_back_right_return.
@@ -52,12 +54,11 @@ public:
   bool stage_stop_sent{false}; // The stage or action was stopped once for this failure.
   double right_seconds{-1}; // Last right return, for the round summary.
   double left_seconds{-1};  // Last left return, reported in the next round summary.
-  bool left_deferred{false}; // Starts once the running right return has arrived.
-  std::string left_sequence{"left_return"}; // The deferred left return.
   std::string place_sequence; // approach.place_return_sequence; empty: the port's default.
 
 private:
   friend class TaskManagerTestAccess;
+  bool start_left(const std::string & sequence); // Logs a refusal.
   rclcpp::Node & node_;
   SideMotionPort * port_;
   Hooks hooks_;
@@ -65,6 +66,8 @@ private:
   bool exit_confirmed_{false};
   bool watching_{false}, cancel_requested_{false};
   bool left_{false};
+  bool left_deferred_{false};
+  std::string left_sequence_; // The deferred left return; set with left_deferred_.
   TimePoint started_at_{};
 };
 } // namespace demo_1f

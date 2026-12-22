@@ -192,9 +192,7 @@ void TaskManager::tick_cup_action() {
   }
   // Standalone menu 5: the result does not wait for the left return.
   if (refined && demo_->left_return() && side_.port() && !shutdown_requested_) {
-    side_.left_sequence = "left_return"; // A deferred start must not reuse a demo's last one.
-    side_.left_deferred = side_.active();
-    if (!side_.left_deferred) side_.start_left();
+    side_.request_left_return("left_return");
   }
   publish_cup_target(*active_cup_motion_);
   RCLCPP_INFO(

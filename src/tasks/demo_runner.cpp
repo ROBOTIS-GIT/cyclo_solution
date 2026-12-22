@@ -44,7 +44,7 @@ void DemoRunner::stop_demo_for_fault() {
   RCLCPP_ERROR(node_.get_logger(), "Demo stops at %s for the fault %s", to_string(run_.stage).c_str(),
       fault_.code().c_str());
   demo_cancel_requested_ = true;
-  side_.left_deferred = false;
+  side_.cancel_deferred_left();
   cancel_demo_motion();
   side_.cancel();
 }
@@ -358,7 +358,7 @@ void DemoRunner::tick_place_return_gate() {
     fallback("stop after this cycle requested");
     return;
   }
-  if (side_.left_deferred) {
+  if (side_.left_deferred()) {
     demo_detail_ = "Waiting for the right arm return before place_left_return";
     return;
   }
@@ -768,17 +768,10 @@ void DemoRunner::finish_stage_steps(Stage done) {
     forget_empty_grasps();
   } else if (done == Stage::RefineCup) {
     finish_cell_round(); // Next round picks again; the cup section waits for an empty basket.
-    if (demo_left_return_ && side_.port()) {
-      // A running right return keeps the slot: the left return follows its arrival.
-      side_.left_sequence = "left_return";
-      side_.left_deferred = side_.active();
-      if (!side_.left_deferred) side_.start_left(side_.left_sequence);
-    }
+    if (demo_left_return_ && side_.port()) side_.request_left_return("left_return");
   } else if (done == Stage::PlaceCup && run_.loop_continues() && side_.port()) {
     // Next cycle without RETURN_INITIAL: the left arm returns beside the next pick.
-    side_.left_sequence = "place_left_return";
-    side_.left_deferred = side_.active(); // The right return still running.
-    if (side_.left_deferred || side_.start_left(side_.left_sequence)) progress_ = PlaceGate{};
+    if (side_.request_left_return("place_left_return")) progress_ = PlaceGate{};
   }
 }
 

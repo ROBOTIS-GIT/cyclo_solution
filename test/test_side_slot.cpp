@@ -175,18 +175,60 @@ TEST_F(SideSlotTest, ARefusedStartLeavesNoReturnToWatch) {
   EXPECT_EQ(last_reason, "refused");
   EXPECT_FALSE(slot->active());
   EXPECT_FALSE(slot->watch());
-  EXPECT_FALSE(slot->start_left());
+  EXPECT_FALSE(slot->request_left_return("left_return"));
+}
+
+TEST_F(SideSlotTest, ALeftReturnRequestStartsAtOnceOnAFreeSlot) {
+  EXPECT_TRUE(slot->request_left_return("place_left_return"));
+  EXPECT_FALSE(slot->left_deferred());
+  EXPECT_EQ(port.started, (std::vector<std::string>{"place_left_return"}));
+  EXPECT_TRUE(slot->left());
+}
+
+TEST_F(SideSlotTest, ALeftReturnRequestIsDeferredOnABusySlot) {
+  ASSERT_TRUE(start());
+  EXPECT_TRUE(slot->request_left_return("left_return"));
+  EXPECT_TRUE(slot->left_deferred());
+  EXPECT_EQ(port.started, (std::vector<std::string>{""})); // Not yet.
+  slot->cancel(); // Stops the running return only.
+  EXPECT_TRUE(slot->left_deferred());
+  slot->cancel_deferred_left();
+  EXPECT_FALSE(slot->left_deferred());
+}
+
+TEST_F(SideSlotTest, ARefusedLeftReturnRequestIsNotDeferred) {
+  port.refuse = true;
+  EXPECT_FALSE(slot->request_left_return("left_return"));
+  EXPECT_FALSE(slot->left_deferred());
+  port.refuse = false;
+  slot->start_deferred_left(true); // Nothing left to start later.
+  EXPECT_TRUE(port.started.empty());
+}
+
+TEST_F(SideSlotTest, ADeferredLeftReturnNeverReusesAnEarlierSequence) {
+  ASSERT_TRUE(start());
+  ASSERT_TRUE(slot->request_left_return("place_left_return")); // Dropped before it started.
+  slot->cancel_deferred_left();
+  ASSERT_TRUE(slot->request_left_return("left_return"));
+  port.end(ExecutionState::Succeeded);
+  slot->start_deferred_left(true);
+  EXPECT_EQ(port.started, (std::vector<std::string>{"", "left_return"}));
+  port.end(ExecutionState::Succeeded);
+  ASSERT_TRUE(start());
+  ASSERT_TRUE(slot->request_left_return("place_left_return")); // The other way round.
+  port.end(ExecutionState::Succeeded);
+  slot->start_deferred_left(true);
+  EXPECT_EQ(port.started, (std::vector<std::string>{"", "left_return", "", "place_left_return"}));
 }
 
 TEST_F(SideSlotTest, ADeferredLeftReturnStartsOnlyAfterTheRightOneSucceeded) {
   ASSERT_TRUE(start());
-  slot->left_deferred = true;
-  slot->left_sequence = "place_left_return";
+  ASSERT_TRUE(slot->request_left_return("place_left_return"));
   slot->start_deferred_left(true); // Still running: waits.
-  EXPECT_TRUE(slot->left_deferred);
+  EXPECT_TRUE(slot->left_deferred());
   port.end(ExecutionState::Succeeded);
   slot->start_deferred_left(true);
-  EXPECT_FALSE(slot->left_deferred);
+  EXPECT_FALSE(slot->left_deferred());
   EXPECT_EQ(port.started, (std::vector<std::string>{"", "place_left_return"}));
   EXPECT_TRUE(slot->left());
 }
@@ -194,11 +236,11 @@ TEST_F(SideSlotTest, ADeferredLeftReturnStartsOnlyAfterTheRightOneSucceeded) {
 TEST_F(SideSlotTest, ADeferredLeftReturnIsDroppedAfterAFailureAFaultOrAStop) {
   for (const int reason : {0, 1, 2}) {
     ASSERT_TRUE(start());
-    slot->left_deferred = true;
+    ASSERT_TRUE(slot->request_left_return("left_return"));
     port.end(reason == 0 ? ExecutionState::Failed : ExecutionState::Succeeded);
     faulted = reason == 1;
     slot->start_deferred_left(reason != 2);
-    EXPECT_FALSE(slot->left_deferred) << reason;
+    EXPECT_FALSE(slot->left_deferred()) << reason;
     faulted = false;
   }
   EXPECT_EQ(port.started, (std::vector<std::string>{"", "", ""}));
@@ -230,7 +272,7 @@ TEST_F(SideSlotTest, OnlyOneArmCupActionsOnTheOtherArmRunBesideAReturn) {
 
 TEST_F(SideSlotTest, ADeferredLeftReturnKeepsTheLeftArmFromCupActions) {
   ASSERT_TRUE(start()); // Right return.
-  slot->left_deferred = true;
+  ASSERT_TRUE(slot->request_left_return("left_return"));
   for (const bool arrived : {false, true}) { // true: before the tick that starts the left return.
     SCOPED_TRACE(arrived);
     if (arrived) port.end(ExecutionState::Succeeded);
@@ -241,7 +283,7 @@ TEST_F(SideSlotTest, ADeferredLeftReturnKeepsTheLeftArmFromCupActions) {
     EXPECT_EQ(slot->blocks_cup("/pick_cup", "right"), !arrived); // As without a deferred return.
   }
   slot->watch();
-  slot->left_deferred = false;
+  slot->cancel_deferred_left();
   EXPECT_FALSE(slot->blocks_cup("/approach_cup", "left"));
 }
 
