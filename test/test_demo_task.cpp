@@ -26,6 +26,7 @@ public:
   static std::string detail(const TaskManager & manager) { return manager.demo_->demo_detail_; }
   static std::string stage(const TaskManager & manager) { return to_string(manager.demo_->run_.stage); }
   static void tick_demo(TaskManager & manager) { manager.demo_->tick_demo(); }
+  static void tick(TaskManager & manager) { manager.tick(); }
   static double side_seconds(const TaskManager & manager) { return manager.side_.right_seconds; }
   static double left_seconds(const TaskManager & manager) { return manager.side_.left_seconds; }
   static std::optional<GraspState> grasp(const TaskManager & manager) { return manager.demo_->grasp_->last(); }
@@ -4739,6 +4740,46 @@ TEST_F(DemoProgressTest, TheTickThatEndsARetryWaitDoesNotStartTheStage) {
   EXPECT_EQ(approach->runs, 2);
   auto result = client->async_get_result(goal); wait(result);
   EXPECT_TRUE(result.get().result->success) << result.get().result->message;
+}
+
+// Standalone menu 5 beside a running right return: the left return is deferred.
+class DemoBoundaryDeferredTest : public DemoBoundaryTest {
+protected:
+  void SetUp() override {
+    DemoBoundaryTest::SetUp();
+    side.left_supported = side.stall = true;
+    TaskManagerTestAccess::start_right_return(*manager, "left_return");
+    auto running = send_refine(); ASSERT_TRUE(running);
+    auto result = refine_client->async_get_result(running); wait(result);
+    ASSERT_TRUE(result.get().result->success);
+    ASSERT_EQ(side.left_starts, 0);
+  }
+  bool accepts(const std::string & name, const std::string & arm) {
+    auto cup = rclcpp_action::create_client<action::ApproachCup>(node, name);
+    EXPECT_TRUE(cup->wait_for_action_server(2s));
+    action::ApproachCup::Goal request;
+    request.arm = arm;
+    request.cup_id = "cup";
+    request.execute = true;
+    auto accepted = cup->async_send_goal(request); wait(accepted);
+    return accepted.get() != nullptr;
+  }
+};
+
+TEST_F(DemoBoundaryDeferredTest, LeftAndTwoArmCupActionsWaitForTheDeferredLeftReturn) {
+  EXPECT_FALSE(accepts("/approach_cup", "left"));
+  EXPECT_FALSE(accepts("/handover_cup", "left"));
+  // The right return has arrived; no tick has started the left one yet.
+  TaskManagerTestAccess::stop_timer(*manager);
+  side.state.state = ExecutionState::Succeeded;
+  EXPECT_FALSE(accepts("/approach_cup", "left"));
+  EXPECT_FALSE(accepts("/handover_cup", "left"));
+  EXPECT_EQ(side.left_starts, 0);
+  EXPECT_EQ(approach->runs + handover_cup->runs, 0);
+  TaskManagerTestAccess::tick(*manager); // The left return starts, and has arrived a tick later.
+  EXPECT_EQ(side.left_starts, 1);
+  TaskManagerTestAccess::tick(*manager);
+  EXPECT_TRUE(accepts("/approach_cup", "left"));
 }
 } // namespace
 } // namespace demo_1f

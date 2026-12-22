@@ -228,6 +228,23 @@ TEST_F(SideSlotTest, OnlyOneArmCupActionsOnTheOtherArmRunBesideAReturn) {
   EXPECT_TRUE(slot->blocks_cup("/pour_cup", "left"));
 }
 
+TEST_F(SideSlotTest, ADeferredLeftReturnKeepsTheLeftArmFromCupActions) {
+  ASSERT_TRUE(start()); // Right return.
+  slot->left_deferred = true;
+  for (const bool arrived : {false, true}) { // true: before the tick that starts the left return.
+    SCOPED_TRACE(arrived);
+    if (arrived) port.end(ExecutionState::Succeeded);
+    EXPECT_TRUE(slot->blocks_cup("/approach_cup", "left"));
+    EXPECT_TRUE(slot->blocks_cup("/place_cup", "both"));
+    EXPECT_TRUE(slot->blocks_cup("/handover_cup", "left"));
+    EXPECT_TRUE(slot->blocks_cup("/pour_cup", "right")); // Not a one-arm action.
+    EXPECT_EQ(slot->blocks_cup("/pick_cup", "right"), !arrived); // As without a deferred return.
+  }
+  slot->watch();
+  slot->left_deferred = false;
+  EXPECT_FALSE(slot->blocks_cup("/approach_cup", "left"));
+}
+
 TEST_F(SideSlotTest, ACupReturnNeedsARightArmSequence) {
   std::string reason;
   EXPECT_TRUE(slot->cup_return_ready(reason)) << reason; // The port's default return.

@@ -116,10 +116,12 @@ bool SideSlot::passed_step(const std::string & step) {
 }
 
 bool SideSlot::blocks_cup(const std::string & name, const std::string & arm) const {
-  if (!active()) return false;
   // Only one-arm cup actions on the other arm may run beside the side return.
   const bool one_arm = name == "/approach_cup" || name == "/refine_cup" || name == "/pick_cup" ||
                        name == "/place_cup";
+  // A deferred left return owns the left arm, also in the gap after the right one has arrived.
+  if (left_deferred && (!one_arm || arm != "right")) return true;
+  if (!active()) return false;
   return !one_arm || arm == "both" || arm == port_->active_arm();
 }
 
