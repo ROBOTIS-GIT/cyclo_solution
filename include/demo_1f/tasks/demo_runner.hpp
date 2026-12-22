@@ -163,7 +163,7 @@ private:
   double demo_retry_delay_{1.0}, demo_pick_timeout_{180.0};
   TimePoint demo_stage_started_{};
 
-  // REFINE_CUP CUP_MOVED: left arm home holding the cell, new cup, APPROACH_CUP again.
+  // cup_recovery.cpp: REFINE_CUP CUP_MOVED: left arm home holding the cell, new cup, APPROACH_CUP again.
   struct CupRecovery {
     int number{0};
     std::optional<geometry_msgs::msg::Point> previous; // Saved cup that moved.
