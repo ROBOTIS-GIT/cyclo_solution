@@ -98,7 +98,8 @@ void DemoRunner::tick_cup_recovery() {
     recovery.arrived = Clock::now();
     side_.left_seconds = recovery.previous_left_seconds; // The round summary keeps its own.
     RCLCPP_INFO(node_.get_logger(), "Cup recovery %s: left arm at the initial pose; waiting up "
-        "to %.1f s for a new cup estimate", count.c_str(), demo_cup_recover_timeout_);
+        "to %.1f s for a new cup estimate%s", count.c_str(), demo_cup_recover_timeout_,
+        run_.loop ? " (loop: no limit)" : "");
     demo_detail_ = "CUP_RECOVERY " + count + ": waiting for a new cup estimate";
   }
   const TimePoint arrived = *recovery.arrived;
@@ -107,7 +108,7 @@ void DemoRunner::tick_cup_recovery() {
       context_.tracked_head_cup(demo_cup_id_, demo_cup_recover_timeout_ + 5.0, reason);
   // Fresh: received and image-stamped after the arrival; the saved cup never counts.
   const bool fresh = cup && cup->received >= arrived && context_.cup_acquired_after(*cup, arrived);
-  if (!fresh && elapsed(arrived) <= demo_cup_recover_timeout_) return;
+  if (!fresh && (run_.loop || elapsed(arrived) <= demo_cup_recover_timeout_)) return;
   const auto previous = recovery.previous;
   // Inside the round, under the stage that failed (REFINE_CUP, or APPROACH_CUP for a cup view).
   run_.add_round_time(Clock::now());

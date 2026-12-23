@@ -40,7 +40,7 @@ demo_manager:
       cup_view_wait: 3.0 # s for one VALID_VIEW frame (wrist_cup_init: 3 stable fits, >= 0.4 s)
       cup_view_max_shift: 0.15 # m; a farther new cup goes to the initial-pose recovery
       cup_moved_recoveries: 2 # CUP_MOVED (on mode): left arm home holding the cell, new cup, approach again; 0 = operator wait.
-      cup_recover_timeout: 5.0 # Seconds at the initial pose for a new cup estimate; none: CUP_NOT_FOUND, operator resume.
+      cup_recover_timeout: 5.0 # Seconds at the initial pose for a new cup estimate; none: CUP_NOT_FOUND, operator resume. A loop waits without a limit.
       # Wrist refinement action, separate from coarse approach.
       refine_observe: false # false: open at the approach pose; the saved wrist rim is accurate enough.
       refine_gripper_open: 0.3
