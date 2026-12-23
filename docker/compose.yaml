@@ -1,13 +1,14 @@
 services:
   demo_1f:
-    image: demo-1f:local
+    image: robotis/cyclo-solution:1f-demo
+    pull_policy: missing  # with a build section Compose would build without trying to pull
     build:
       context: ..
       dockerfile: docker/Dockerfile
       # Python setup downloads packages; compilation itself remains offline.
       network: host
       args:
-        BASE_IMAGE: ${DEMO_BASE_IMAGE:-robotis/ai-worker:2.2.7}
+        BASE_IMAGE: ${DEMO_BASE_IMAGE:-robotis/ai-worker:2.3.0}
     network_mode: host
     ipc: host
     runtime: ${DEMO_RUNTIME:-nvidia}

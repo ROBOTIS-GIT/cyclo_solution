@@ -1,6 +1,4 @@
-# SG2 handover: 45 mm extended TCPs; receiver advances 20 mm deeper at transfer.
-# After release, each TCP retreats 50 mm outward, preserving its transfer orientation.
-handover_demo:
+demo_manager:
   ros__parameters:
     planning_frame: base_link
     joint_states_topic: /joint_states
@@ -11,28 +9,34 @@ handover_demo:
     coordinated_pipeline: ompl
     coordinated_planner: RRTConnectkConfigDefault
     gripper_transport: action
-    velocity_scale: 0.15
-    acceleration_scale: 0.15
     planning_time: 5.0
     ompl_planning_attempts: 3
     state_max_age: 1.0
     tf_max_age: 1.0
     require_tcp_tf: true
-    settle_time: 0.25
-    stopped_velocity: 0.03
+    tf_spin_thread: true  # true: /tf on tf2_ros's own thread, not behind the spin_some loop
+    settle_time: 0.25  # stop/cancel confirmation, gripper goal time tolerance
+    arm_settle_time: 0.1  # normal arm step completion
+    stopped_velocity: 0.05  # the wrist read 0.031-0.032 rad/s after PICK_DYNAMIXEL and HANDOVER refused to start
     cancel_timeout: 5.0
     gripper_stop_mode: position_window
     require_passive_gripper_stationary: false
     gripper_stop_window: 0.5
-    gripper_completion_window: 0.25
-    gripper_settle_time: 0.1
+    gripper_completion_window: 0.15
+    gripper_settle_time: 0.05
     gripper_stop_position_tolerance: 0.004
     gripper_stop_max_gap: 0.1
     gripper_goal_tolerance: 0.004
     smooth_motion: true
+    handover_return_sequence: handover_right_return  # "" restores the two-arm retreat.
+    cup_back_return_sequence: cup_back_right_return  # "" restores the separate LIN retreat.
     path_simplification_tolerance: 0.002
     trajectory_sample_period: 0.01
     continuous_start_tolerance: 0.01
+    cup_handover_continuous: true  # Menu 7: no stop at cup_ready; false = separate steps
+    cup_handover_insert_line_tolerance: 0.006  # m, receiver TCP off the straight insert
+    collision_check_step: 0.005  # rad between collision-checked samples (0 = every 2 ms sample)
+    held_gripper_start_tolerance: 0.05  # a gripper squeezing an object creeps; arms keep 0.01
     motion_sequences:
       left_to_right:
         steps:
@@ -43,9 +47,9 @@ handover_demo:
         - retreat_together
         face_each_other:
           type: dual_joint
+          joint_line: true # Straight joint path; OMPL once if its smoothed path collides.
+          joint_line_replan: true
           blend_with_next: true
-          velocity_scale: 0.4
-          acceleration_scale: 0.4
           left_target:
           - -0.18441049
           - 0.83519439
@@ -65,8 +69,8 @@ handover_demo:
           timeout: 45.0
         open_approach:
           type: dual_joint_gripper
-          velocity_scale: 0.4
-          acceleration_scale: 0.4
+          joint_line: true
+          joint_line_replan: true
           arm: receiver
           left_target:
           - -0.15855931
@@ -96,8 +100,6 @@ handover_demo:
           target:
           - 0.8
           duration: 0.6
-          velocity_scale: 1.0
-          acceleration_scale: 1.0
           timeout: 12.0
         giver_release:
           type: gripper
@@ -105,14 +107,12 @@ handover_demo:
           target:
           - 0.0
           duration: 0.6
-          velocity_scale: 1.0
-          acceleration_scale: 1.0
           timeout: 12.0
         retreat_together:
           type: dual_joint
+          joint_line: true
+          joint_line_replan: true
           timeout: 45.0
-          velocity_scale: 0.4
-          acceleration_scale: 0.4
           left_target:
           - -0.15602401
           - 0.65717678
@@ -138,9 +138,9 @@ handover_demo:
         - retreat_together
         face_each_other:
           type: dual_joint
+          joint_line: true
+          joint_line_replan: true
           blend_with_next: true
-          velocity_scale: 0.4
-          acceleration_scale: 0.4
           left_target:
           - 0.13507745
           - 0.91394382
@@ -160,8 +160,8 @@ handover_demo:
           timeout: 45.0
         open_approach:
           type: dual_joint_gripper
-          velocity_scale: 0.4
-          acceleration_scale: 0.4
+          joint_line: true
+          joint_line_replan: true
           arm: receiver
           left_target:
           - -0.00923237
@@ -187,27 +187,29 @@ handover_demo:
         receiver_close:
           type: gripper
           gripper_wait_only: true
+          collision_check: false  # menu 3 only: finger contact not checked
           arm: receiver
           target:
           - 0.8
           duration: 0.6
-          velocity_scale: 1.0
-          acceleration_scale: 1.0
           timeout: 12.0
         giver_release:
           type: gripper
           arm: giver
+          collision_check: false  # menu 3 only: finger contact not checked
           target:
-          - 0.0
+          - 0.0  # full open: menu 7 inserts the right hand around the cup without reopening it
+          # left squeezes past receiver_close 0.8 (22 mm) while the right opens, one
+          # profile; 1.0 in receiver_close failed the gripper collision check (right still closed)
+          other_gripper_target:
+          - 1.0
           duration: 0.6
-          velocity_scale: 1.0
-          acceleration_scale: 1.0
           timeout: 12.0
         retreat_together:
           type: dual_joint
+          joint_line: true
+          joint_line_replan: true
           timeout: 45.0
-          velocity_scale: 0.4
-          acceleration_scale: 0.4
           left_target:
           - 0.04107157
           - 0.79646953
@@ -224,6 +226,380 @@ handover_demo:
           - -1.9681034
           - 1.43097349
           - 0.27834375
+      # approach.other_arm_return_sequence target: the right arm returns to the initial pose through one via.
+      right_return:
+        steps:
+        - giver_home_via
+        - giver_home
+        giver_home_via:
+          type: joint
+          arm: giver
+          fallback_pipeline: ompl
+          fallback_planner: RRTConnectkConfigDefault
+          fallback_attempts: 3
+          tolerance: 0.05
+          timeout: 45.0
+          # retreat + (.95,.5,.5,.95,.5,.5,.5) of the way home: no joint reverses, ~60 mm from demo_table
+          target:
+          - 0.9897
+          - -0.3286
+          - 0.1128
+          - -2.2315
+          - -0.9841
+          - 0.8905
+          - 0.1392
+        giver_home:
+          type: joint
+          arm: giver
+          fallback_pipeline: ompl
+          fallback_planner: RRTConnectkConfigDefault
+          fallback_attempts: 3
+          tolerance: 0.01
+          timeout: 45.0
+          target:
+          - 1.05
+          - 0.0
+          - 0.0
+          - -2.27
+          - 0.0
+          - 0.35
+          - 0.0
+      handover_right_return:
+        steps: [right_retreat, giver_home_via, giver_home]
+        right_retreat:
+          type: joint
+          arm: giver
+          exit_along_line: true
+          timeout: 45.0
+          target: [-0.15602401, -0.65717678, 0.2256597, -1.50082468, -1.9681034, 1.43097349, 0.27834375]
+        giver_home_via:
+          type: joint
+          arm: giver
+          tolerance: 0.05
+          timeout: 45.0
+          target: [0.9294, -0.1972, 0.0677, -2.1931, -0.5904, 0.6743, 0.0835]
+        giver_home:
+          type: joint
+          arm: giver
+          tolerance: 0.01
+          timeout: 45.0
+          target: [1.05, 0.0, 0.0, -2.27, 0.0, 0.35, 0.0]
+      handover_left_retreat:
+        steps: [left_retreat]
+        left_retreat:
+          type: joint
+          arm: left
+          timeout: 45.0
+          target: [0.04107157, 0.79646953, -0.46556125, -1.81809928, 0.68103996, -0.17637141, -1.06225327]
+      # approach.place_return_sequence target: menu 0 right return from cup_retreat, one joint line (reverse of menu 7).
+      cup_right_return:
+        steps:
+        - giver_home
+        giver_home:
+          type: joint
+          arm: giver
+          tolerance: 0.01
+          timeout: 45.0
+          target:
+          - 1.05
+          - 0.0
+          - 0.0
+          - -2.27
+          - 0.0
+          - 0.35
+          - 0.0
+      # One path, no stop. Passing cup_exit (80 mm) starts PLACE_CARRY, so both arms move together.
+      # cup_clear (150 mm, same line): turning home at 80 mm swept the fingers back through the cup.
+      cup_back_right_return:
+        steps: [cup_exit, cup_clear, giver_home]
+        cup_exit:
+          type: joint
+          arm: giver
+          exit_along_line: true
+          timeout: 45.0
+          target: [-0.16689005, -0.56646028, 0.46308456, -1.40465305, -0.59675961, -0.22609564, 1.27616791]
+        cup_clear:
+          type: joint
+          arm: giver
+          timeout: 45.0
+          target: [-0.1606123, -0.63651937, 0.39528822, -1.30812685, -0.67969575, -0.28565612, 1.41940613]
+        giver_home:
+          type: joint
+          arm: giver
+          strict_objects: [demo_place_cup]  # Meets the cup: refused before motion, cup_retreat LIN instead.
+          tolerance: 0.01
+          timeout: 45.0
+          target: [1.05, 0.0, 0.0, -2.27, 0.0, 0.35, 0.0]
+      # Left arm back to the initial pose after REFINE_CUP (demo.left_return_after_refine).
+      left_return:
+        steps:
+        - left_home_via
+        - left_home
+        # j4 folds to -2.7 to lift the hand off the cup; the other joints sit between every approach
+        # pose (cup up to 5 cm closer) and home, so only j4 reverses (compare_return_paths).
+        left_home_via:
+          type: joint
+          arm: left
+          tolerance: 0.05
+          timeout: 45.0
+          target:
+          - 0.96
+          - 0.49
+          - -0.04
+          - -2.7
+          - 0.37
+          - 0.45
+          - -0.13
+        left_home:
+          type: joint
+          arm: left
+          tolerance: 0.01
+          timeout: 45.0
+          target:
+          - 1.05
+          - 0.0
+          - 0.0
+          - -2.27
+          - 0.0
+          - 0.35
+          - 0.0
+      # Cup recovery (CUP_MOVED): left arm from the initial pose to left_return's via before
+      # APPROACH_CUP, holding the cell; via -> above-cup PTP retraces left_return.
+      left_recover_via:
+        steps: [left_home_via]
+        left_home_via:
+          type: joint
+          arm: left
+          tolerance: 0.01  # last step: settle at the via before the approach PTP plans
+          timeout: 45.0
+          target: [0.96, 0.49, -0.04, -2.7, 0.37, 0.45, -0.13]  # = left_return/left_home_via
+      # Loop demo: left arm back to the initial pose after PLACE_CUP (menu 0), beside the next pick.
+      # Via = TCP 50 mm above the menu 0 retreat pose (compare_return_paths --sequence left_return
+      # --from-current lift_50): 3.16 s, 58 mm from the cup; left_return's via: 4.61 s, 26 mm.
+      place_left_return:
+        steps:
+        - left_lift_via
+        - left_home
+        left_lift_via:
+          type: joint
+          arm: left
+          tolerance: 0.05
+          timeout: 45.0
+          target:
+          - 0.461856
+          - 0.499164
+          - 0.032253
+          - -1.49964
+          - 0.323208
+          - -0.327457
+          - -0.771687
+        left_home:
+          type: joint
+          arm: left
+          tolerance: 0.01
+          timeout: 45.0
+          target:
+          - 1.05
+          - 0.0
+          - 0.0
+          - -2.27
+          - 0.0
+          - 0.35
+          - 0.0
+      # Cup handover (left holds, right receives); see scripts/generate_cup_handover_targets.py.
+      cup_left_to_right:
+        # One joint line for both arms, no right via.
+        steps:
+        - cup_ready
+        cup_ready:
+          type: dual_joint
+          joint_line: true
+          tolerance: 0.017453292519943295
+          planning_tolerance: 0.0005
+          timeout: 60.0
+          left_target:
+          - -0.17049924
+          - 0.36730731
+          - -0.451033
+          - -1.56564692
+          - 0.16320991
+          - 0.09889714
+          - -1.16503274
+          right_target:
+          - -0.16689005
+          - -0.56646028
+          - 0.46308456
+          - -1.40465305
+          - -0.59675961
+          - -0.22609564
+          - 1.27616791
+      # cup_handover_continuous: cup_ready + this insert as one smoothed path (no stop at ready).
+      # Right target: IK of cup_insert's pose; left_target must equal cup_ready's (left holds still).
+      cup_left_to_right_continuous:
+        steps:
+        - cup_insert_joint
+        cup_insert_joint:
+          type: dual_joint
+          joint_line: true
+          hold_arm: left
+          tolerance: 0.017453292519943295
+          planning_tolerance: 0.0005
+          timeout: 30.0
+          left_target:
+          - -0.17049924
+          - 0.36730731
+          - -0.451033
+          - -1.56564692
+          - 0.16320991
+          - 0.09889714
+          - -1.16503274
+          right_target:
+          - -0.2009687
+          - -0.4572138
+          - 0.55094011
+          - -1.44670567
+          - -0.50021233
+          - -0.16550647
+          - 1.14046971
+      cup_left_to_right_grasp:
+        steps:
+        - cup_insert
+        - receiver_close
+        cup_insert:
+          type: linear
+          frame: base_link
+          arm: receiver
+          timeout: 30.0
+          target:
+          - 0.38
+          - 0.04
+          - 0.988  # desk 72 cm, tools/set_desk.py
+          - 0.5
+          - -0.5
+          - 0.5
+          - 0.5
+        receiver_close:
+          type: gripper
+          arm: receiver
+          gripper_wait_only: true
+          target:
+          - 0.8
+          duration: 1.0
+          timeout: 12.0
+      cup_left_to_right_release:
+        steps:
+        - giver_release
+        - cup_retreat
+        giver_release:
+          type: gripper
+          arm: giver
+          target:
+          - 0.0
+          duration: 0.6
+          timeout: 12.0
+        cup_retreat:
+          type: linear
+          frame: base_link
+          timeout: 30.0
+          arm: giver
+          target:
+          - 0.384
+          - 0.066022
+          - 0.939235  # desk 72 cm, tools/set_desk.py
+          - -0.430459
+          - -0.430459
+          - -0.560986
+          - 0.560986
+      # Cup handover back (right holds after the pour, left receives): the forward handover
+      # reversed. Left inserts from its cup_retreat pose to its old hold pose; right retreats
+      # LIN to the cup_ready pose, then cup_ready_via and the initial pose in reverse.
+      cup_right_to_left:
+        steps:
+        - receiver_open
+        receiver_open:
+          type: gripper
+          arm: receiver
+          target:
+          - 0.0
+          duration: 0.6
+          timeout: 12.0
+      cup_right_to_left_grasp:
+        steps:
+        - cup_insert
+        - receiver_close
+        cup_insert:
+          type: linear
+          frame: base_link
+          arm: receiver
+          timeout: 30.0
+          target:
+          - 0.384
+          - -0.058978  # 5 mm deeper: menu 7 right grip pulls the cup toward -y
+          - 0.939235  # desk 72 cm, tools/set_desk.py
+          - -0.430459
+          - -0.430459
+          - -0.560986
+          - 0.560986
+        receiver_close:
+          type: gripper
+          arm: receiver
+          gripper_wait_only: true
+          target:
+          - 0.8
+          duration: 1.0
+          timeout: 12.0
+      cup_right_to_left_release:
+        steps:
+        - giver_release
+        - cup_retreat
+        - giver_via
+        - giver_home
+        giver_release:
+          type: gripper
+          arm: giver
+          target:
+          - 0.0
+          duration: 0.6
+          timeout: 12.0
+        cup_retreat:
+          type: linear
+          frame: base_link
+          arm: giver
+          timeout: 30.0
+          target:
+          - 0.38
+          - -0.16
+          - 0.988  # desk 72 cm, tools/set_desk.py
+          - 0.5
+          - -0.5
+          - 0.5
+          - 0.5
+        giver_via:
+          type: joint
+          arm: giver
+          tolerance: 0.05
+          timeout: 60.0
+          target:
+          - -0.15991552
+          - 0.0
+          - 0.0
+          - -2.27
+          - 0.0
+          - 0.35
+          - 0.0
+        giver_home:
+          type: joint
+          arm: giver
+          tolerance: 0.01
+          timeout: 60.0
+          target:
+          - 1.05
+          - 0.0
+          - 0.0
+          - -2.27
+          - 0.0
+          - 0.35
+          - 0.0
     arms:
       left:
         tcp: gripper_l_tcp

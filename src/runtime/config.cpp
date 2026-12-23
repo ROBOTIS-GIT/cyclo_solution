@@ -1,4 +1,5 @@
 #include "demo_1f/runtime/config.hpp"
+#include <algorithm>
 #include <cmath>
 #include <set>
 #include <stdexcept>
@@ -52,8 +53,29 @@ std::string validate_motion_sequence(const MotionSequence & sequence, const Conf
       return prefix +
              "Planning tolerance must be zero (inherit) or no larger than completion tolerance";
     }
+    if (step.pipeline.empty() != step.planner.empty()) {
+      return prefix + "Planner override needs both pipeline and planner";
+    }
+    const bool fallback_named = !step.fallback_pipeline.empty() || !step.fallback_planner.empty();
+    if (step.fallback_attempts < 0 || step.fallback_attempts > 5) {
+      return prefix + "Fallback attempts must be in [0, 5]";
+    }
+    if ((fallback_named || step.fallback_attempts > 0) &&
+        (step.type != "joint" || step.fallback_pipeline.empty() ||
+            step.fallback_planner.empty() || step.fallback_attempts == 0)) {
+      return prefix + "Planner fallback needs a joint step, pipeline, planner and attempts";
+    }
     if (step.gripper_wait_only && step.type != "gripper") {
       return prefix + "Gripper wait-only completion requires a gripper step";
+    }
+    if (!step.other_gripper_target.empty() &&
+        (step.type != "gripper" || step.gripper_wait_only || config.arms.size() != 2 ||
+            step.other_gripper_target.size() != 1 ||
+            !std::isfinite(step.other_gripper_target[0]))) {
+      return prefix + "Other gripper target needs one finite value on a non-wait-only gripper step";
+    }
+    if (!step.collision_check && step.type != "gripper") {
+      return prefix + "collision_check: false requires a gripper step";
     }
     if (step.position_only && step.type != "pose") {
       return prefix + "Position-only goals require a pose step";
@@ -83,6 +105,23 @@ std::string validate_motion_sequence(const MotionSequence & sequence, const Conf
     if (step.tcp_yaw_inward_only &&
         (!step.position_only || (step.arm != "left" && step.arm != "right"))) {
       return "Inward TCP yaw requires a left/right position-only pose step";
+    }
+    if (!step.hold_arm.empty() &&
+        (step.type != "dual_joint" || !config.arms.count(step.hold_arm) ||
+            (step.hold_arm != "left" && step.hold_arm != "right") ||
+            !std::isfinite(step.hold_tolerance) || step.hold_tolerance <= 0 ||
+            step.hold_tolerance > 0.01)) {
+      return prefix + "Held arm requires dual_joint, a known arm and tolerance in (0, 0.01] rad";
+    }
+    if (step.joint_line_replan && !step.joint_line) {
+      return prefix + "Joint line replan requires joint_line";
+    }
+    if (step.joint_line && ((step.type != "dual_joint" && step.type != "dual_joint_gripper") ||
+                               !step.pipeline.empty() ||
+                               !step.planner.empty() || fallback_named ||
+                               step.fallback_attempts != 0)) {
+      return prefix +
+             "Joint line requires dual_joint(_gripper) without planner or fallback settings";
     }
     if (step.type == "wait") {
       if (step.timeout < step.duration) {
@@ -168,22 +207,127 @@ std::string validate_motion_sequence(const MotionSequence & sequence, const Conf
       return prefix + "Timeout must allow motion and settling";
     }
   }
-  for (size_t i = 0; i < sequence.steps.size(); ++i) {
-    if (!sequence.steps[i].blend_with_next) {
+  const auto & steps = sequence.steps;
+  const auto coordinated = [](const Step & step) {
+    return step.type == "dual_joint" || step.type == "dual_joint_gripper";
+  };
+  const char * blend_error = "Only adjacent coordinated arm moves (or one straight pose step into "
+                             "joint lines) can be blended with smooth_motion enabled";
+  // Blended bundle: coordinated moves only, or the executor's mixed path (straight pose, joint lines).
+  for (size_t first = 0; first < steps.size();) {
+    size_t last = first;
+    while (last < steps.size() && steps[last].blend_with_next) ++last;
+    if (last == first) {
+      ++first;
       continue;
     }
-    const auto coordinated = [](const Step & step) {
-      return step.type == "dual_joint" || step.type == "dual_joint_gripper";
-    };
-    if (!config.smooth_motion || i + 1 == sequence.steps.size() ||
-        !coordinated(sequence.steps[i]) || !coordinated(sequence.steps[i + 1])) {
-      return "Only adjacent coordinated arm moves can be blended with smooth_motion enabled";
+    if (!config.smooth_motion || last == steps.size()) {
+      return blend_error;
     }
+    const auto begin = steps.begin() + first, end = steps.begin() + last + 1;
+    const bool all_coordinated = std::all_of(begin, end, coordinated);
+    const bool mixed = begin->type == "pose" && begin->endpoints_only &&
+        begin->tcp_path_margin <= 0 && std::all_of(begin + 1, end, [&](const Step & step) {
+          return coordinated(step) && step.joint_line;
+        });
+    if (!all_coordinated && !mixed) {
+      return blend_error;
+    }
+    first = last + 1;
   }
   return {};
 }
 
-Config load_config(rclcpp::Node & node) {
+namespace {
+std::string handover_line_error(const MotionSequence & sequence) {
+  const auto & steps = sequence.steps;
+  for (auto step = steps.begin(); step != steps.end(); ++step) {
+    if (!step->exit_along_line) continue;
+    const auto next = step + 1;
+    if (step->type != "joint" || next == steps.end() || next->type != "joint" ||
+        next->arm != step->arm) {
+      return step->name + ": exit_along_line requires two adjacent joint steps of the same arm";
+    }
+  }
+  return {};
+}
+} // namespace
+
+std::string handover_return_error(const Config & config, bool independent_return) {
+  const auto & name = config.handover_return_sequence;
+  if (name.empty()) return {};
+  if (name != "handover_right_return") return "expected handover_right_return";
+  if (!config.smooth_motion || !independent_return) {
+    return "requires smooth_motion and demo.independent_return";
+  }
+  const auto check = [&](const std::string & key, const std::string & arm) -> std::string {
+    const auto found = config.motion_sequences.find(key);
+    if (found == config.motion_sequences.end()) return key + " is not loaded";
+    const auto & sequence = found->second;
+    auto error = sequence.validation_error;
+    if (error.empty()) error = validate_motion_sequence(sequence, config);
+    if (error.empty()) error = handover_line_error(sequence);
+    if (!error.empty()) return key + ": " + error;
+    if (!std::all_of(sequence.steps.begin(), sequence.steps.end(), [&](const Step & step) {
+          return step.type == "joint" && step.arm == arm;
+        })) {
+      return key + " requires " + arm + "-arm joint steps";
+    }
+    if (arm == "right" && !sequence.steps.front().exit_along_line) {
+      return key + " requires exit_along_line on its first step";
+    }
+    if (arm == "left" &&
+        (sequence.steps.size() != 1 || sequence.steps.front().name != "left_retreat")) {
+      return key + " requires one left_retreat step";
+    }
+    return {};
+  };
+  auto error = check(name, "right");
+  return error.empty() ? check("handover_left_retreat", "left") : error;
+}
+
+std::string cup_back_return_error(const Config & config, bool independent_return) {
+  const auto & name = config.cup_back_return_sequence;
+  if (name.empty()) return {};
+  if (name != "cup_back_right_return") return "expected cup_back_right_return";
+  if (!config.smooth_motion || !independent_return) {
+    return "requires smooth_motion and demo.independent_return";
+  }
+  const auto release = config.motion_sequences.find("cup_right_to_left_release");
+  if (release == config.motion_sequences.end() || !release->second.validation_error.empty() ||
+      !validate_motion_sequence(release->second, config).empty()) {
+    return "cup_right_to_left_release is missing or invalid";
+  }
+  const auto & release_steps = release->second.steps;
+  if (release_steps.size() < 2 || release_steps[0].name != "giver_release" ||
+      release_steps[0].type != "gripper" || release_steps[0].arm != "right" ||
+      release_steps[0].gripper_wait_only || release_steps[1].name != "cup_retreat" ||
+      release_steps[1].type != "linear" || release_steps[1].arm != "right" ||
+      std::any_of(release_steps.begin() + 2, release_steps.end(), [](const Step & step) {
+        return step.name != "giver_via" && step.name != "giver_home";
+      })) {
+    return "cup_right_to_left_release must start with right giver_release then right cup_retreat";
+  }
+  const auto it = config.motion_sequences.find(name);
+  if (it == config.motion_sequences.end()) return name + " is not loaded";
+  const auto & sequence = it->second;
+  auto error = sequence.validation_error;
+  if (error.empty()) error = validate_motion_sequence(sequence, config);
+  if (error.empty()) error = handover_line_error(sequence);
+  if (!error.empty()) return name + ": " + error;
+  const auto & steps = sequence.steps;
+  if (steps.size() < 2 || steps.front().name != "cup_exit" || steps.back().name != "giver_home" ||
+      !steps[0].exit_along_line || !steps[0].endpoints_only ||
+      !std::all_of(steps.begin(), steps.end(), [](const Step & step) {
+        return step.type == "joint" && step.arm == "right";
+      })) {
+    return name + " requires right joint cup_exit (exit_along_line) first and right joint giver_home last";
+  }
+  if (!steps[0].strict_objects.empty()) return name + " does not allow strict_objects on cup_exit";
+  return {};
+}
+
+Config load_config(rclcpp::Node & node, const SpeedConfig & speeds) {
   Config c;
   rcl_interfaces::msg::ParameterDescriptor descriptor;
   descriptor.read_only = true;
@@ -212,11 +356,9 @@ Config load_config(rclcpp::Node & node) {
   c.tf_max_age = number("tf_max_age", c.tf_max_age);
   c.settle_time = number("settle_time", c.settle_time);
   c.cancel_timeout = number("cancel_timeout", c.cancel_timeout);
-  c.velocity_scale = number("velocity_scale", c.velocity_scale);
-  c.acceleration_scale = number("acceleration_scale", c.acceleration_scale);
-  if (c.velocity_scale > 1 || c.acceleration_scale > 1) {
-    throw std::invalid_argument("Motion scaling must be in (0, 1]");
-  }
+  const auto defaults = speeds.resolve("default");
+  c.velocity_scale = defaults.velocity;
+  c.acceleration_scale = defaults.acceleration;
   c.planning_time = number("planning_time", c.planning_time);
   c.ompl_planning_attempts = node.declare_parameter<int>(
       "ompl_planning_attempts", c.ompl_planning_attempts, descriptor);
@@ -252,12 +394,37 @@ Config load_config(rclcpp::Node & node) {
       c.gripper_settle_time > c.settle_time) {
     throw std::invalid_argument("Invalid gripper normal completion timing");
   }
+  c.arm_settle_time =
+      node.declare_parameter<double>("arm_settle_time", c.arm_settle_time, descriptor);
+  if (!std::isfinite(c.arm_settle_time) || c.arm_settle_time < 0 ||
+      c.arm_settle_time > c.settle_time) {
+    throw std::invalid_argument("arm_settle_time must be in [0, settle_time]");
+  }
   c.require_tcp_tf = node.declare_parameter<bool>("require_tcp_tf", true, descriptor);
+  c.tf_spin_thread = node.declare_parameter<bool>("tf_spin_thread", c.tf_spin_thread, descriptor);
   c.smooth_motion = node.declare_parameter<bool>("smooth_motion", c.smooth_motion, descriptor);
+  c.handover_return_sequence = text("handover_return_sequence", c.handover_return_sequence);
+  c.cup_back_return_sequence = text("cup_back_return_sequence", c.cup_back_return_sequence);
   c.path_simplification_tolerance =
       number("path_simplification_tolerance", c.path_simplification_tolerance);
   c.trajectory_sample_period = number("trajectory_sample_period", c.trajectory_sample_period);
   c.continuous_start_tolerance = number("continuous_start_tolerance", c.continuous_start_tolerance);
+  c.cup_handover_continuous = node.declare_parameter<bool>(
+      "cup_handover_continuous", c.cup_handover_continuous, descriptor);
+  c.cup_handover_insert_line_tolerance =
+      number("cup_handover_insert_line_tolerance", c.cup_handover_insert_line_tolerance);
+  c.side_pair_step = number("side_pair_step", c.side_pair_step);
+  c.collision_check_step = node.declare_parameter<double>(
+      "collision_check_step", c.collision_check_step, descriptor);
+  if (!std::isfinite(c.collision_check_step) || c.collision_check_step < 0 ||
+      c.collision_check_step > 0.02) {
+    throw std::invalid_argument("collision_check_step must be 0 (every sample) to 0.02 rad");
+  }
+  c.held_gripper_start_tolerance = node.declare_parameter<double>(
+      "held_gripper_start_tolerance", c.held_gripper_start_tolerance, descriptor);
+  if (!std::isfinite(c.held_gripper_start_tolerance) || c.held_gripper_start_tolerance < 0) {
+    throw std::invalid_argument("held_gripper_start_tolerance must be finite and not negative");
+  }
   if (c.trajectory_sample_period > 0.02) {
     throw std::invalid_argument("trajectory_sample_period must not exceed 0.02 s");
   }
@@ -296,11 +463,20 @@ Config load_config(rclcpp::Node & node) {
       c.motion_limits.emplace(joint, limits);
     }
   }
-  for (const std::string direction : {"left_to_right", "right_to_left", "initial_pose"}) {
+  // cup_<giver>_to_<receiver> runs up to the receiver closing; *_release follows the scene swap.
+  for (const std::string direction : {"look_right", "look_left", "look_middle",
+           "left_to_right", "right_to_left", "initial_pose",
+           "cup_left_to_right", "cup_left_to_right_grasp", "cup_left_to_right_release",
+           "cup_left_to_right_continuous",
+           "cup_right_to_left", "cup_right_to_left_grasp",
+           "cup_right_to_left_release", "right_return", "cup_right_return", "left_return",
+           "place_left_return", "handover_right_return", "handover_left_retreat",
+           "cup_back_right_return", "left_recover_via"}) {
     MotionSequence sequence;
     sequence.direction = direction;
-    sequence.giver = direction == "left_to_right" ? "left" : "right";
-    sequence.receiver = direction == "left_to_right" ? "right" : "left";
+    const bool from_left = direction.find("left_to_right") != std::string::npos;
+    sequence.giver = from_left ? "left" : "right";
+    sequence.receiver = from_left ? "right" : "left";
     const std::string p = "motion_sequences." + direction + ".";
     const auto names = node.declare_parameter<std::vector<std::string>>(
         p + "steps", std::vector<std::string>{}, descriptor);
@@ -329,18 +505,41 @@ Config load_config(rclcpp::Node & node) {
           q + "gripper_target", std::vector<double>{}, descriptor);
       step.frame = text(q + "frame", c.planning_frame);
       step.gripper_wait_only = node.declare_parameter<bool>(q + "gripper_wait_only", false, descriptor);
+      step.other_gripper_target = node.declare_parameter<std::vector<double>>(
+          q + "other_gripper_target", std::vector<double>{}, descriptor);
+      step.pipeline = text(q + "pipeline", "");
+      step.planner = text(q + "planner", "");
+      step.fallback_pipeline = text(q + "fallback_pipeline", "");
+      step.fallback_planner = text(q + "fallback_planner", "");
+      step.fallback_attempts =
+          node.declare_parameter<int>(q + "fallback_attempts", 0, descriptor);
       step.duration = node.declare_parameter<double>(q + "duration", 1.0, descriptor);
       step.timeout = node.declare_parameter<double>(q + "timeout", 15.0, descriptor);
       step.tolerance = node.declare_parameter<double>(q + "tolerance", 0.02, descriptor);
       step.planning_tolerance =
           node.declare_parameter<double>(q + "planning_tolerance", 0.0, descriptor);
-      step.velocity_scale = node.declare_parameter<double>(q + "velocity_scale", 0.0, descriptor);
-      step.acceleration_scale =
-          node.declare_parameter<double>(q + "acceleration_scale", 0.0, descriptor);
+      const auto scale = speeds.resolve("sequences." + direction + "." + name);
+      step.velocity_scale = scale.velocity;
+      step.acceleration_scale = scale.acceleration;
       step.blend_with_next = node.declare_parameter<bool>(q + "blend_with_next", false, descriptor);
+      step.hold_arm = text(q + "hold_arm", "");
+      step.hold_tolerance = node.declare_parameter<double>(q + "hold_tolerance", 0.001, descriptor);
+      step.joint_line = node.declare_parameter<bool>(q + "joint_line", false, descriptor);
+      step.joint_line_replan =
+          node.declare_parameter<bool>(q + "joint_line_replan", false, descriptor);
+      step.exit_along_line = node.declare_parameter<bool>(q + "exit_along_line", false, descriptor);
+      if (step.exit_along_line && direction != "handover_right_return" &&
+          direction != "cup_back_right_return") {
+        throw std::invalid_argument(q + "exit_along_line requires a supported side return sequence");
+      }
+      step.endpoints_only = step.exit_along_line;
+      step.strict_objects = node.declare_parameter<std::vector<std::string>>(
+          q + "strict_objects", std::vector<std::string>{}, descriptor);
+      step.collision_check = node.declare_parameter<bool>(q + "collision_check", true, descriptor);
       sequence.steps.push_back(step);
     }
     sequence.validation_error = validate_motion_sequence(sequence, c);
+    if (sequence.validation_error.empty()) sequence.validation_error = handover_line_error(sequence);
     c.motion_sequences.emplace(direction, sequence);
   }
   return c;

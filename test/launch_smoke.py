@@ -34,7 +34,7 @@ def main():
         node = rclpy.create_node("demo_smoke_inspector")
         statuses, commands = [], []
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        node.create_subscription(DemoStatus, "/handover_demo/status", statuses.append, qos)
+        node.create_subscription(DemoStatus, "/demo_manager/status", statuses.append, qos)
         for side in ["left", "right"]:
             node.create_subscription(
                 JointTrajectory,
@@ -47,7 +47,7 @@ def main():
         refine_client = ActionClient(node, ApproachCup, "/refine_cup")
         pick_client = ActionClient(node, ApproachCup, "/pick_cup")
         pick_refine_client = ActionClient(node, ApproachCup, "/pick_cup_refine")
-        capture = node.create_client(Trigger, "/handover_demo/capture_targets")
+        capture = node.create_client(Trigger, "/demo_manager/capture_targets")
 
         def spin_until(condition, timeout=12):
             end = time.monotonic() + timeout
@@ -69,14 +69,16 @@ def main():
                 "Removed pickup refinement server still exposed"
             )
             names = sorted(node.get_node_names())
-            assert names == ["demo_smoke_inspector", "handover_demo"], names
+            assert names == [
+                "demo_gripper_l_tcp", "demo_gripper_r_tcp", "demo_manager", "demo_smoke_inspector"
+            ], names
             for direction in ["left_to_right", "right_to_left"]:
                 goal = Handover.Goal()
                 goal.direction = direction
                 future = client.send_goal_async(goal)
                 spin_until(future.done)
                 assert not future.result().accepted, "Goal without robot feedback was accepted"
-            subscriptions = node.get_subscriber_names_and_types_by_node("handover_demo", "/")
+            subscriptions = node.get_subscriber_names_and_types_by_node("demo_manager", "/")
             assert "/perception_test_head/cup" in dict(subscriptions), subscriptions
             assert "/perception/cup" not in dict(subscriptions), subscriptions
             for execute in (False, True):

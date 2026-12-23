@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SG2 | 그리퍼 충돌 형상</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef2f5;color:#172c3d;font:15px system-ui,sans-serif}
+main{max-width:1250px;margin:auto;padding:24px}header,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+h1{font-size:24px;margin:0}header{margin-bottom:20px}small,p{color:#526777;font-size:13px;line-height:1.6}
+section{display:grid;grid-template-columns:1fr 316px;background:white;border-radius:16px;overflow:hidden;border:1px solid #d7dfe5}
+article{position:relative;min-width:0;background:radial-gradient(#ccd7e0 .8px, transparent .9px) 0 0/22px 22px,#f8fafc}
+canvas{display:block;width:100%;height:clamp(520px,76vh,870px);touch-action:none;cursor:grab}
+nav,footer{position:absolute;left:16px;right:16px}nav{top:14px;justify-content:flex-start}footer{bottom:12px;text-align:center;color:#4a6071;font-size:13px}
+button,select{background:white;color:inherit;border:1px solid #cbd7df;padding:7px 12px;border-radius:7px;font:inherit;cursor:pointer}
+button:hover,button.on{background:#1c465e;color:white}aside{padding:23px;border-left:1px solid #e0e8ed}
+b,output,strong{font-variant-numeric:tabular-nums}strong{font-size:32px;color:#00786c}hr{border:0;border-top:1px solid #e0e8ed;margin:20px 0}
+input{accent-color:#008677}input[type=range]{width:100%;margin:20px 0 6px}label{display:block;margin:11px 0}i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+@media(max-width:780px){section{display:block}main{padding:10px}canvas{height:55vh;min-height:395px}aside{border:0}h1{font-size:20px}button{font-size:13px;padding:6px 10px}}
+</style>
+<main><header><h1>SG2 · 연장 핑거 충돌 형상</h1><small>RH-P12-RN　 /　 오프라인 URDF 뷰어</small></header>
+<section><article><canvas aria-label="그리퍼 3차원 모델"></canvas>
+<nav><button data-view="0,0">정면</button><button data-view="1.570796,0">측면</button><button data-view="0,1.570796">손끝</button><button data-view="0.46,0.26">초기화</button></nav>
+<footer>드래그로 회전　·　휠로 확대 / 축소</footer></article>
+<aside><div class="row"><b>그리퍼</b><select id="hand"><option value="r">오른팔</option><option value="l">왼팔</option></select></div>
+<hr><div class="row"><b>패드 간격</b><strong id="gap"></strong></div>
+<input id="q" type="range" min="0" max="1" step=".001" value="0" aria-label="그리퍼 관절각">
+<div class="row"><small>열림</small><output id="angle"></output><small>닫힘</small></div>
+<p id="sample"></p><div class="row"><button data-q="0">완전 개방</button><button data-q=".4">0.4</button><button data-q=".8">0.8</button></div>
+<hr><b>충돌 모델</b>
+<label><input type="radio" name="mode" value="moveit" checked> MoveIt · 순정 STL</label>
+<label><input type="radio" name="mode" value="box"> 사전 검사 · 링크 외접 박스</label>
+<label><input type="checkbox" id="layers" checked> <i style="background:#00897d"></i>연장 핑거 층 경계</label>
+<label><input type="checkbox" id="tcp" checked> <i style="background:#d84b25"></i>고정 TCP와 손끝 기준선</label>
+<hr><div class="row"><b>TCP 대비 손끝</b><output id="offset"></output></div>
+<p>양수는 TCP보다 더 뻗은 위치입니다. 패드 간격이 음수이면 모델의 두 패드가 겹칩니다.</p>
+<small>표시된 형상은 충돌 검사용 근사 모델입니다. 실제 로봇으로 명령을 보내지 않습니다.</small>
+</aside></section></main>
+<script>
+const model=/*MODEL*/;
+const $=id=>document.getElementById(id),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+let yaw=.46,pitch=.26,zoom=1,drag;
+const apply=(m,p)=>m.map(([x,y,z,d])=>x*p[0]+y*p[1]+z*p[2]+d);
+const faces=[[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]];
+// Depth-test each triangle so overlapping links and layers occlude correctly.
+function render(polygons,dpr){
+ const w=canvas.width,h=canvas.height,img=ctx.createImageData(w,h);
+ const pixels=new Uint32Array(img.data.buffer),depth=new Float32Array(w*h).fill(-Infinity);
+ for(const {ps,col,stroke} of polygons){
+  const [a,b,c]=ps;
+  const ux=b[0]-a[0],uy=b[1]-a[1],vx=c[0]-a[0],vy=c[1]-a[1],det=ux*vy-uy*vx;
+  const sign=Math.sign(det);const edges=ps.map((p,i)=>{
+   const t=ps[(i+1)%ps.length],dx=t[0]-p[0],dy=t[1]-p[1],len=Math.hypot(dx,dy)||1;
+   return [-dy/len,dx/len,(dy*p[0]-dx*p[1])/len];
+  });
+  const x0=Math.max(0,Math.floor(Math.min(...ps.map(p=>p[0]))*dpr)),x1=Math.min(w,Math.ceil(Math.max(...ps.map(p=>p[0]))*dpr));
+  const y0=Math.max(0,Math.floor(Math.min(...ps.map(p=>p[1]))*dpr)),y1=Math.min(h,Math.ceil(Math.max(...ps.map(p=>p[1]))*dpr));
+  for(let j=y0;j<y1;j++)for(let i=x0;i<x1;i++){
+   const x=(i+.5)/dpr,y=(j+.5)/dpr;
+   let dist=Infinity;
+   for(let k=0;k<edges.length;k++){
+    const e=edges[k];
+    const distance=(e[0]*x+e[1]*y+e[2])*sign;if(distance<dist)dist=distance;
+    if(dist<0)break;
+   }
+   if(dist<0)continue;
+   const dx=x-a[0],dy=y-a[1];
+   const z=a[2]+((dx*vy-dy*vx)*(b[2]-a[2])+(ux*dy-uy*dx)*(c[2]-a[2]))/det;
+   const idx=j*w+i;
+   if(z>depth[idx]){depth[idx]=z;pixels[idx]=stroke&&dist<.55?0xff574c13:col;}
+  }
+ }
+ ctx.putImageData(img,0,0);
+}
+function draw(){
+ const w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(2,devicePixelRatio);
+ canvas.width=w*dpr;canvas.height=h*dpr;ctx.scale(dpr,dpr);
+ const hand=model[$('hand').value],q=+$('q').value,boxes=document.querySelector('input[name=mode]:checked').value==='box';
+ const scale=Math.min((w-60)/216,(h-110)/235)*zoom;
+ const a=Math.cos(yaw),b=Math.sin(yaw),c=Math.cos(pitch),d=Math.sin(pitch);
+ function project([x,y,z]){
+  const depth=x*a-y*b;
+  return [w/2+scale*(y*a+x*b),h/2+8+scale*((z-97)*c-depth*d),depth*c+(z-97)*d];
+ }
+ const polygons=[],tips=[];
+ function polygon(ps,color,stroke){
+  const [p,r,t]=ps,u=r.map((v,i)=>v-p[i]),v=t.map((k,i)=>k-p[i]);
+  const nx=u[1]*v[2]-u[2]*v[1],ny=u[2]*v[0]-u[0]*v[2],nz=u[0]*v[1]-u[1]*v[0];
+  if(Math.abs(nz)<1e-7)return;
+  const light=.70+.40*Math.max(0,Math.sign(nz)*(-.4*nx-.6*ny+.68*nz)/Math.hypot(nx,ny,nz));
+  const [red,green,blue]=color.map(x=>Math.round(x*light));
+  polygons.push({ps,col:0xff000000|(blue<<16)|(green<<8)|red,stroke});
+ }
+ for(const link of hand.links){
+  const [fixed,cos,sin]=link.pose;
+  const m=fixed.map((row,i)=>row.map((v,j)=>v+cos[i][j]*Math.cos(q)+sin[i][j]*Math.sin(q)));
+  for(const part of link.parts){
+   const world=p=>apply(m,apply(part.frame,p)),screen=p=>project(world(p));
+   if(part.mesh && (!boxes||link.name==='base')){
+    for(const tri of part.mesh)polygon(tri.map(screen),link.name==='base'?[74,96,116]:[110,132,151],false);
+   }else{
+    const pts=Array.from({length:8},(_,k)=>screen(part.size.map((s,i)=>(part.center?.[i]||0)+(k&(1<<i)?s/2:-s/2))));
+    for(const f of faces)polygon(f.map(i=>pts[i]),part.mesh?[124,143,173]:[12,169,151],part.mesh||$('layers').checked);
+    if(part.tip)tips.push(world([0,(link.name==='r2'?-1:1)*part.size[1]/2,part.size[2]/2]));
+   }
+  }
+ }
+ render(polygons,dpr);
+ const gap=tips[1][1]-tips[0][1],tcp=apply(hand.tcp,[0,0,0]),dz=tips[0][2]-tcp[2];
+ $('gap').textContent=gap.toFixed(1)+' mm';$('angle').textContent=q.toFixed(3)+' rad';
+ $('offset').textContent=(dz>0?'+':'')+dz.toFixed(1)+' mm';
+ const sample=model.table.find(([angle])=>angle===q);
+ $('sample').textContent=sample?'오른팔 실측 '+Math.round(sample[1]*1000)+' mm　·　차이 '+((gap-sample[1]*1000)||0).toFixed(1).replace('-0.0','0.0')+' mm':'해당 각도의 실측 기록 없음';
+ if($('tcp').checked){
+  const [x,y]=project(tcp);ctx.strokeStyle='#d84b25';ctx.lineWidth=2;ctx.setLineDash([5,4]);ctx.beginPath();
+  for(const pt of tips){const [sx,sy]=project(pt);ctx.lineTo(sx,sy)}ctx.stroke();ctx.setLineDash([]);
+  ctx.beginPath();ctx.arc(x,y,6,0,2*Math.PI);ctx.fillStyle='white';ctx.fill();ctx.stroke();
+  ctx.font='bold 14px system-ui';ctx.lineWidth=4;ctx.strokeStyle='white';ctx.strokeText('TCP',x+10,y-9);ctx.fillStyle='#be3916';ctx.fillText('TCP',x+10,y-9);
+ }
+}
+document.querySelectorAll('[data-view]').forEach(el=>el.onclick=()=>{[yaw,pitch]=el.dataset.view.split(',').map(Number);zoom=1;draw()});
+document.querySelectorAll('[data-q]').forEach(el=>el.onclick=()=>{$('q').value=el.dataset.q;draw()});
+document.addEventListener('input',draw);
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch]};
+canvas.onpointermove=e=>{if(drag){yaw=drag[2]+(e.clientX-drag[0])*.01;pitch=drag[3]-(e.clientY-drag[1])*.01;draw()}};
+canvas.onlostpointercapture=()=>drag=null;
+canvas.onwheel=e=>{e.preventDefault();zoom=Math.max(.5,Math.min(3,zoom*Math.exp(-e.deltaY*.001)));draw()};
+new ResizeObserver(draw).observe(canvas);draw();
+</script></html>

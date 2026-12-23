@@ -1,6 +1,26 @@
 """Browser layout; contains no ROS or robot logic."""
 
-HTML = """<!doctype html><html lang="ko"><meta charset="utf-8">
+# /all: initial-pose cup image next to the DYNAMIXEL viewer (dynamixel_port default 8767).
+ALL_HTML = """<!doctype html><html lang="ko"><meta charset="utf-8">
+<title>Demo viewers</title>
+<style>body{background:#151b25;color:#e6edf3;font:16px system-ui;margin:0;display:grid;
+grid-template-columns:1fr 1fr;grid-template-rows:100vh;gap:8px}
+section{display:flex;flex-direction:column;min-width:0;min-height:0}h2{font-size:18px;margin:8px}
+#init_info{margin:0 8px 8px}img{width:100%;min-height:0;object-fit:contain;object-position:top}
+iframe{flex:1;border:0}</style>
+<section><h2>컵 인식 (초기 자세 왼손)</h2><div id="init_info">연결 중…</div>
+<img id="init" alt="초기 자세 컵 위치 대기"></section>
+<section><h2>DYNAMIXEL 인식</h2><iframe id="dxl"></iframe></section>
+<script>
+document.getElementById('dxl').src='http://'+location.hostname+':8767/';
+async function update(){try{
+ const s=(await (await fetch('/status',{cache:'no-store'})).json()).init;
+ document.getElementById('init_info').textContent=s.detail+(s.age!==null && s.age>2?' ⚠ 오래됨':'');
+ if(s.has_image) document.getElementById('init').src='/depth/left_init.jpg?t='+Date.now();
+ }catch(e){document.getElementById('init_info').textContent='뷰어 연결 끊김';}
+ setTimeout(update,500);}update();</script></html>"""
+
+HTML ="""<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cup perception test</title>
 <style>body{background:#151b25;color:#e6edf3;font:18px system-ui;margin:24px}
@@ -9,7 +29,9 @@ img{max-width:100%;border:1px solid #526071}pre{white-space:pre-wrap}
 article{min-width:0}article img{width:100%;object-fit:contain}h2{font-size:19px}small{color:#a9bacb}</style>
 <h1>컵 인식 테스트</h1><p class="note">영상·인식 결과만 표시합니다. 로봇 동작 명령은 없습니다.</p>
 <pre id="status">연결 중…</pre>
-<div class="grid"><article><h2>헤드 컵 인식 RGB</h2><img id="image" alt="RGB 입력을 기다립니다"></article>
+<div class="grid"><article><h2>초기 자세 왼손 컵 위치 (FIND_CUP 입력)</h2><small id="init_info">대기 중</small>
+<img id="init" alt="초기 자세 컵 위치 대기"><p class="note">왼팔이 초기 자세일 때만 계산 · 초록/빨강 윤곽: 탁자 위 컵 높이 영역 ·
+파랑 점: 입구 띠 · 자홍 원/십자: 입구 중심. VALID_INIT 값을 컵 접근에 사용합니다.</p></article>
 <article><h2>헤드 depth</h2><small id="depth_head_info">대기 중</small><img id="depth_head" alt="헤드 depth 입력 대기"></article>
 <article><h2>왼손 depth</h2><small id="depth_left_info">대기 중</small><img id="depth_left" alt="왼손 depth 입력 대기"></article>
 <article><h2>왼손 depth — 거리 필터</h2>
@@ -27,8 +49,7 @@ article{min-width:0}article img{width:100%;object-fit:contain}h2{font-size:19px}
 필터 화면은 선택한 거리 범위만 남기며, 처리 결과의 거리 숫자는 그대로 유지합니다.
 필터 전 화면의 표시 범위는 0.1~2.0m입니다.<br>
 각 depth는 해당 카메라 좌표계의 영상이며 RGB와 픽셀 정렬이 보장되지 않습니다.<br>
-초록 십자는 depth로 계산한 몸체 표면점입니다. 입구나 중심을 측정한 값은 아닙니다.<br>
-WAITING: 입력 없음 · UNSYNCED: RGB/depth 시간 불일치 · INVALID: 인식 조건 미충족</p>
+초록 십자는 depth로 계산한 몸체 표면점입니다. 입구나 중심을 측정한 값은 아닙니다.</p>
 <script>
 async function setFilter(){try{
  const r=await fetch('/filter',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -38,18 +59,16 @@ async function setFilter(){try{
  }catch(e){document.getElementById('filter_info').textContent=e.message;}}
 async function update(){try{
  const s=await (await fetch('/status',{cache:'no-store'})).json();
- document.getElementById('status').textContent=s.status+
- '\\n상태 수신 경과: '+(s.status_age===null?'없음':s.status_age.toFixed(1)+'초')+
- '\\n카메라 영상 경과: '+(s.image_age===null?'없음':s.image_age.toFixed(1)+'초');
- if(s.status_age===null || s.status_age>2 || (s.image_age!==null && s.image_age>2))
-  document.getElementById('status').textContent+='\\n⚠ 입력이 없거나 오래되었습니다.';
- if(s.has_image) document.getElementById('image').src='/image.jpg?t='+Date.now();
+ document.getElementById('status').textContent='연결됨';
  for(const name of ['head','left','right']){
    const d=s.depth[name], age=d.age===null?'없음':d.age.toFixed(1)+'초';
    document.getElementById('depth_'+name+'_info').textContent=
      d.has_image?(d.encoding+' · 수신 '+age+(d.age>2?' ⚠ 오래됨':'')):'수신 대기 · '+d.topic;
    if(d.has_image) document.getElementById('depth_'+name).src='/depth/'+name+'.jpg?t='+Date.now();
  }
+ const ini=s.init;
+ document.getElementById('init_info').textContent=ini.detail+(ini.age!==null && ini.age>2?' ⚠ 오래됨':'');
+ if(ini.has_image) document.getElementById('init').src='/depth/left_init.jpg?t='+Date.now();
  const rim=s.rim;
  document.getElementById('rim_info').textContent=rim.detail+(rim.age!==null && rim.age>2?' ⚠ 오래됨':'');
  if(rim.has_image) document.getElementById('rim').src='/depth/left_rim.jpg?t='+Date.now();

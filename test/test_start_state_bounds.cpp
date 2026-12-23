@@ -101,7 +101,7 @@ TEST_F(StartStateBoundsTest, UsesExplicitStartStateAndPreservesVelocity) {
 }
 
 TEST_F(StartStateBoundsTest, RejectsLargerViolationsWithoutPartialCorrection) {
-  for (const double error : {1.0001e-8, 1e-5, 0.1}) {
+  for (const double error : {0.0100001, 0.1}) {
     for (const bool left_bad : {true, false}) {
       positions(left_bad ? -error : -1e-13, left_bad ? 1e-13 : error);
       auto original = request;
@@ -113,7 +113,7 @@ TEST_F(StartStateBoundsTest, RejectsLargerViolationsWithoutPartialCorrection) {
 }
 
 TEST_F(StartStateBoundsTest, SnapsAtToleranceAndBothOtherBounds) {
-  positions(-1e-8, 1e-8);
+  positions(-0.01, 0.01);
   EXPECT_EQ(adapter.adapt(scene, request).val, moveit_msgs::msg::MoveItErrorCodes::SUCCESS);
   EXPECT_TRUE(requested_state().satisfiesBounds());
   request.start_state = moveit_msgs::msg::RobotState();
@@ -123,6 +123,12 @@ TEST_F(StartStateBoundsTest, SnapsAtToleranceAndBothOtherBounds) {
   auto corrected = requested_state();
   EXPECT_DOUBLE_EQ(corrected.getVariablePosition("left"), 3.14);
   EXPECT_DOUBLE_EQ(corrected.getVariablePosition("right"), -3.14);
+}
+
+TEST_F(StartStateBoundsTest, SnapsARestingMotorJustPastItsBound) {
+  positions(0.3, 1.2e-5); // arm_r_joint2 at the home pose
+  EXPECT_EQ(adapter.adapt(scene, request).val, moveit_msgs::msg::MoveItErrorCodes::SUCCESS);
+  EXPECT_DOUBLE_EQ(requested_state().getVariablePosition("right"), 0.0);
 }
 
 TEST_F(StartStateBoundsTest, RejectsNonFinitePosition) {

@@ -1,6 +1,7 @@
 #pragma once
 #include "demo_1f/core/executor_port.hpp"
 #include "demo_1f/core/motion_result.hpp"
+#include "demo_1f/core/side_motion_port.hpp"
 #include "demo_1f/motions/common/cup_scene.hpp"
 #include "demo_1f/runtime/state/robot_context.hpp"
 
@@ -21,9 +22,32 @@ public:
       std::string & reason,
       bool execute = true);
   virtual ~CupMotion() = default;
+  // Optional action acceptance timestamp; other cup motions keep the default no-op.
+  virtual void request_accepted(TimePoint) {}
   virtual void tick() = 0;
   virtual void cancel();
+
+  // Demo PICK_CUP -> HANDOVER_CUP blend; every hook is a no-op unless a motion overrides it.
+  // Handover side: the steps a pick may run right after its lift (empty: why says).
+  virtual std::vector<Step> continuous_steps(std::string & reason) const {
+    reason = "not a blendable handover";
+    return {};
+  }
+  // Pick side, after start(): run these steps after the lift in one path (false: unsupported).
+  virtual bool continue_into(std::vector<Step>, std::string) { return false; }
+  virtual bool continued_into_handover() const { return false; } // Last pick ran them.
+  // Handover side, after start(): the receiver is already inserted; go straight to the grasp.
+  virtual void begin_after_insert() {}
+  virtual void set_side_callbacks(SideCallbacks) {}
+  virtual std::string side_return_sequence() const { return {}; }
+  virtual bool side_return_started() const { return false; }
+  // A new /run_demo (not a resume): forget what earlier runs left.
+  virtual void begin_demo_run() {}
+  // After start(): use only a cup whose newest image is after this time (nullopt: any).
+  // Set only by a cup recovery approach; the approach then never falls back to OMPL.
+  virtual void require_cup_after(std::optional<TimePoint>) {}
   bool running() const;
+  const std::string & current_phase() const { return phase_; }
 
   virtual bool blocks_other_motion() const {
     return running() || result_.code == "SCENE_UNCONFIRMED" || result_.code == "STOP_UNCONFIRMED";

@@ -1,9 +1,14 @@
 #include "demo_1f/runtime/execution/trajectory_smoother.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <functional>
+#include <limits>
 #include <moveit/utils/logger.hpp>
+#include <optional>
 #include <rclcpp/duration.hpp>
+#include <rclcpp/logging.hpp>
 #include <rcutils/logging.h>
 #include <ruckig/ruckig.hpp>
 #include <set>
@@ -20,12 +25,24 @@ void initialize_moveit_logging() {
 }
 
 namespace {
+// Fastest speed reached from rest within distance, ending at zero acceleration (jerk-limited).
+double reachable_speed(double distance, double acceleration, double jerk) {
+  if (distance <= 0 || acceleration <= 0 || jerk <= 0) return 0;
+  if (distance <= std::pow(acceleration, 3) / (jerk * jerk)) {
+    return std::cbrt(jerk * distance * distance);
+  }
+  const double ramp = acceleration * acceleration / jerk;
+  return 0.5 * (-ramp + std::sqrt(ramp * ramp + 8 * acceleration * distance));
+}
+
 using Positions = std::vector<double>;
 using Point = trajectory_msgs::msg::JointTrajectoryPoint;
 
 double seconds(const builtin_interfaces::msg::Duration & time) {
   return rclcpp::Duration(time).seconds();
 }
+
+constexpr double kSegmentJoinTolerance = 1e-3; // rad; <~0.3 mm at the TCP.
 
 double distance(const Positions & first, const Positions & second) {
   double result = 0;
@@ -96,7 +113,128 @@ Sample quintic(const Point & first, const Point & last, size_t joint, double u) 
       (2 * c2 + u * (6 * c3 + u * (12 * c4 + u * 20 * c5))) / (dt * dt),
       (6 * c3 + u * (24 * c4 + u * 60 * c5)) / (dt * dt * dt)};
 }
+
+struct TcpLine {
+  std::string link;
+  Eigen::Vector3d start, end;
+  double off{0}, drop{0}; // Largest seen over the whole segment.
+};
+
+struct PointLine {
+  TcpLine line;
+  Eigen::Vector3d offset, direction;
+  double farthest{0}, reverse{0};
+};
+
+std::string millimeters(double meters) {
+  char text[32];
+  std::snprintf(text, sizeof(text), "%.1f", meters * 1000);
+  return text;
+}
+
+// Track distance from the straight start-end segment and depth below the lower end.
+void measure_tcp_line(TcpLine & line, const Eigen::Vector3d & tcp) {
+  const Eigen::Vector3d span = line.end - line.start;
+  const double length = span.squaredNorm();
+  const double u = length > 0 ? std::clamp((tcp - line.start).dot(span) / length, 0.0, 1.0) : 0.0;
+  line.off = std::max(line.off, (tcp - (line.start + u * span)).norm());
+  line.drop = std::max(line.drop, std::min(line.start.z(), line.end.z()) - tcp.z());
+}
+
+// After the whole segment: reject with both maxima so tolerances can be tuned from one log.
+void check_tcp_line(const Step & step, const TcpLine & line) {
+  if ((step.tcp_line_tolerance > 0 && line.off > step.tcp_line_tolerance) ||
+      (step.tcp_drop_tolerance > 0 && line.drop > step.tcp_drop_tolerance)) {
+    throw std::runtime_error(step.name + ": smoothed TCP leaves the straight line by up to " +
+        millimeters(line.off) + " mm (limit " + millimeters(step.tcp_line_tolerance) +
+        " mm) and dips up to " + millimeters(line.drop) + " mm below its lower end (limit " +
+        millimeters(step.tcp_drop_tolerance) + " mm)");
+  }
+}
+
+// First variable outside its URDF bounds, as "name=value [min, max]".
+std::string out_of_bounds(const moveit::core::RobotState & state, double margin) {
+  for (const auto * joint : state.getRobotModel()->getActiveJointModels()) {
+    if (state.satisfiesBounds(joint, margin)) continue;
+    const auto & bounds = joint->getVariableBounds();
+    const double * values = state.getJointPositions(joint);
+    for (size_t i = 0; i < bounds.size(); ++i) {
+      const auto & b = bounds[i];
+      if (b.position_bounded_ &&
+          (values[i] < b.min_position_ - margin || values[i] > b.max_position_ + margin)) {
+        char text[96];
+        std::snprintf(text, sizeof(text), "=%.6f [%.6f, %.6f]", values[i], b.min_position_,
+            b.max_position_);
+        return joint->getVariableNames()[i] + text;
+      }
+    }
+    return joint->getName();
+  }
+  return "unknown joint";
+}
 } // namespace
+
+void hold_measured_at_bounds(moveit::core::RobotState & state) {
+  for (const auto * joint : state.getRobotModel()->getActiveJointModels()) {
+    const auto & bounds = joint->getVariableBounds();
+    std::vector<double> values(state.getJointPositions(joint),
+        state.getJointPositions(joint) + joint->getVariableCount());
+    bool changed = false;
+    for (size_t i = 0; i < bounds.size(); ++i) {
+      const auto & b = bounds[i];
+      if (!b.position_bounded_) continue;
+      // Same rule as a held path joint: within the tolerance only; larger excursions still fail.
+      if (values[i] < b.min_position_ && values[i] >= b.min_position_ - kMeasuredBoundTolerance) {
+        values[i] = b.min_position_;
+        changed = true;
+      }
+      if (values[i] > b.max_position_ && values[i] <= b.max_position_ + kMeasuredBoundTolerance) {
+        values[i] = b.max_position_;
+        changed = true;
+      }
+    }
+    if (changed) state.setJointPositions(joint, values.data()); // Updates mimic joints too.
+  }
+}
+
+std::map<std::string, double> held_arm_targets(const Step & step, const Config & config) {
+  if (step.hold_arm.empty()) return {};
+  const auto found = config.arms.find(step.hold_arm);
+  if (step.type != "dual_joint" || found == config.arms.end() ||
+      (step.hold_arm != "left" && step.hold_arm != "right") ||
+      !std::isfinite(step.hold_tolerance) || step.hold_tolerance <= 0 || step.hold_tolerance > .01) {
+    throw std::runtime_error("Invalid held-arm corridor: " + step.name);
+  }
+  const auto & target = step.hold_arm == "left" ? step.left_target : step.right_target;
+  if (target.size() != found->second.joints.size() || target.empty()) {
+    throw std::runtime_error("Incomplete held-arm goal: " + step.name);
+  }
+  std::map<std::string, double> result;
+  for (size_t i = 0; i < target.size(); ++i) {
+    if (!std::isfinite(target[i])) throw std::runtime_error("Nonfinite held-arm goal");
+    result.emplace(found->second.joints[i], target[i]);
+  }
+  return result;
+}
+
+void validate_held_arm_path(const trajectory_msgs::msg::JointTrajectory & path,
+    const Step & step, const Config & config) {
+  const auto targets = held_arm_targets(step, config);
+  if (targets.empty()) return;
+  if (path.points.empty()) throw std::runtime_error("Empty held-arm path");
+  for (const auto & [name, target] : targets) {
+    const auto found = std::find(path.joint_names.begin(), path.joint_names.end(), name);
+    if (found == path.joint_names.end()) throw std::runtime_error("Held-arm path lacks " + name);
+    const auto index = found - path.joint_names.begin();
+    for (const auto & point : path.points) {
+      const auto value = point.positions.at(index);
+      if (!std::isfinite(value) || std::abs(value - target) > step.hold_tolerance + 1e-10) {
+        throw std::runtime_error("Planned held arm leaves corridor: " + step.name + " / " + name +
+            " offset=" + std::to_string(value - target) + " limit=" + std::to_string(step.hold_tolerance));
+      }
+    }
+  }
+}
 
 MotionLimits effective_limits(const Config & config,
     const std::string & name,
@@ -145,12 +283,20 @@ SmoothPath smooth_segments(const std::vector<moveit_msgs::msg::RobotTrajectory> 
   if (dofs == 0) {
     throw std::runtime_error("Empty planned joint list");
   }
+  std::vector<std::pair<double, double>> position_bounds; // Unbounded joints: +-infinity.
+  for (const auto & name : trajectory.joint_names) {
+    const auto & bounds = model->getVariableBounds(name);
+    position_bounds.emplace_back(
+        bounds.position_bounded_ ? bounds.min_position_ : -std::numeric_limits<double>::infinity(),
+        bounds.position_bounded_ ? bounds.max_position_ : std::numeric_limits<double>::infinity());
+  }
   std::vector<Positions> positions;
   std::vector<size_t> owners, boundaries;
   Positions planned_endpoint;
   std::set<std::string> previous_held_joints;
   for (size_t segment = 0; segment < segments.size(); ++segment) {
     const auto & source = segments[segment].joint_trajectory;
+    validate_held_arm_path(source, steps[segment], config);
     if (source.points.empty() || source.joint_names.size() != dofs ||
         !segments[segment].multi_dof_joint_trajectory.points.empty()) {
       throw std::runtime_error("Invalid coordinated trajectory");
@@ -166,25 +312,48 @@ SmoothPath smooth_segments(const std::vector<moveit_msgs::msg::RobotTrajectory> 
         if (found == source.joint_names.end()) {
           throw std::runtime_error("Joint lists differ between segments");
         }
-        const double value = point.positions[found - source.joint_names.begin()];
+        double value = point.positions[found - source.joint_names.begin()];
         if (!std::isfinite(value)) {
           throw std::runtime_error("Nonfinite planned position");
         }
+        // A held measured value a few ticks past a bound (open gripper read -0.0015 rad)
+        // is held at the bound; larger excursions still fail the bound check.
+        const auto & [lower, upper] = position_bounds[values.size()];
+        if (value < lower && value >= lower - kMeasuredBoundTolerance) value = lower;
+        if (value > upper && value <= upper + kMeasuredBoundTolerance) value = upper;
         values.push_back(value);
       }
       reordered.push_back(std::move(values));
     }
     if (!planned_endpoint.empty() && distance(planned_endpoint, reordered.front()) > 1e-6) {
-      throw std::runtime_error("Discontinuous planning start between segments");
+      size_t worst = 0; // Name the joint and gap so the cause can be traced.
+      for (size_t j = 1; j < dofs; ++j) {
+        if (std::abs(planned_endpoint[j] - reordered.front()[j]) >
+            std::abs(planned_endpoint[worst] - reordered.front()[worst])) worst = j;
+      }
+      const std::string gap = steps[segment - 1].name + " -> " + steps[segment].name + ": " +
+          trajectory.joint_names[worst] + " off by " +
+          std::to_string((planned_endpoint[worst] - reordered.front()[worst]) * 1e6) + " urad";
+      // Pilz re-solves a LIN start by IK (~73 urad seen on arm_l_joint4): join such
+      // gaps at the previous end; larger ones are real discontinuities.
+      if (distance(planned_endpoint, reordered.front()) > kSegmentJoinTolerance) {
+        throw std::runtime_error("Discontinuous planning start between segments (" + gap + ")");
+      }
+      RCLCPP_WARN(rclcpp::get_logger("demo_manager"), "Joined planning segments: %s", gap.c_str());
+      reordered.front() = planned_endpoint;
     }
     planned_endpoint = reordered.back();
-    std::set<std::string> held_joints;
     const auto & step = steps[segment];
+    if (step.endpoints_only && reordered.size() > 2) {
+      reordered = {reordered.front(), reordered.back()};
+    }
+    std::set<std::string> held_joints;
     for (const auto & [side, arm] : config.arms) {
       if (step.type == "joint_gripper" && side != step.arm) {
         held_joints.insert(arm.joints.begin(), arm.joints.end());
       }
-      if (step.type == "dual_joint" || side != step.arm) {
+      const auto * moved = other_gripper_side(config, step);
+      if ((step.type == "dual_joint" || side != step.arm) && !(moved && *moved == side)) {
         held_joints.insert(arm.gripper_joint);
       }
     }
@@ -216,6 +385,7 @@ SmoothPath smooth_segments(const std::vector<moveit_msgs::msg::RobotTrajectory> 
     }
     boundaries.push_back(positions.size() - 1);
   }
+  output.knots = positions.size();
   std::vector<std::vector<MotionLimits>> limits(positions.size());
   std::vector<double> estimates(positions.size(), 0.02);
   for (size_t i = 1; i < positions.size(); ++i) {
@@ -232,6 +402,37 @@ SmoothPath smooth_segments(const std::vector<moveit_msgs::msg::RobotTrajectory> 
   }
   std::vector<Positions> velocities(positions.size(), Positions(dofs, 0.0));
   for (size_t i = 1; i + 1 < positions.size(); ++i) {
+    if (steps[owners[i + 1]].endpoints_only) {
+      // Enter a straight segment along its own joint direction, so it stays straight.
+      double scale = 1 / estimates[i + 1];
+      for (size_t j = 0; j < dofs; ++j) {
+        const double delta = std::abs(positions[i + 1][j] - positions[i][j]);
+        const double cap = 0.5 * std::min(limits[i][j].velocity, limits[i + 1][j].velocity);
+        if (delta > 0) scale = std::min(scale, cap / delta);
+      }
+      for (size_t j = 0; j < dofs; ++j) {
+        velocities[i][j] = (positions[i + 1][j] - positions[i][j]) * scale;
+      }
+      continue;
+    }
+    const auto & ending = steps[owners[i]];
+    if (ending.endpoints_only && ending.exit_along_line && owners[i + 1] != owners[i]) {
+      // Leave a straight segment along its own joint direction, so it stays straight.
+      double scale = 1 / estimates[i];
+      for (size_t j = 0; j < dofs; ++j) {
+        const double delta = std::abs(positions[i][j] - positions[i - 1][j]);
+        // Half the speed Ruckig (0.95 accel, 0.5 jerk) reaches here; faster backs up first.
+        const double reach = 0.5 * reachable_speed(
+            delta, 0.95 * limits[i][j].acceleration, 0.5 * limits[i][j].jerk);
+        const double cap = std::min(
+            0.5 * std::min(limits[i][j].velocity, limits[i + 1][j].velocity), reach);
+        if (delta > 0) scale = std::min(scale, cap / delta);
+      }
+      for (size_t j = 0; j < dofs; ++j) {
+        velocities[i][j] = (positions[i][j] - positions[i - 1][j]) * scale;
+      }
+      continue;
+    }
     for (size_t j = 0; j < dofs; ++j) {
       const double before = (positions[i][j] - positions[i - 1][j]) / estimates[i];
       const double after = (positions[i + 1][j] - positions[i][j]) / estimates[i + 1];
@@ -266,6 +467,10 @@ SmoothPath smooth_segments(const std::vector<moveit_msgs::msg::RobotTrajectory> 
     }
     if (steps[owners[i]].type == "gripper") {
       input.minimum_duration = steps[owners[i]].duration;
+    }
+    if (steps[owners[i]].endpoints_only) {
+      // Scaled copies of one profile: a straight joint line (Ruckig falls back if impossible).
+      input.synchronization = ruckig::Synchronization::Phase;
     }
     ruckig::Trajectory<ruckig::DynamicDOFs> curve(dofs);
     if (generator.calculate(input, curve) < ruckig::Result::Working) {
@@ -303,9 +508,67 @@ SmoothPath smooth_segments(const std::vector<moveit_msgs::msg::RobotTrajectory> 
 void validate_smooth_path(const SmoothPath & path,
     const std::vector<Step> & steps,
     const Config & config,
-    planning_scene::PlanningScene & scene) {
+    planning_scene::PlanningScene & scene,
+    ValidationStats * stats) {
   const auto & trajectory = path.trajectory.joint_trajectory;
   auto state = scene.getCurrentState();
+  hold_measured_at_bounds(state); // Path joints are overwritten at every sample below.
+  // Limits and held joints are checked at every sample; collisions once any joint moved
+  // collision_check_step since the last checked sample, and always at the first and last.
+  std::vector<double> sampled(trajectory.joint_names.size()), checked;
+  std::vector<std::optional<collision_detection::AllowedCollisionMatrix>> strict(steps.size());
+  for (size_t s = 0; s < steps.size(); ++s) {
+    if (steps[s].strict_objects.empty()) continue;
+    strict[s] = scene.getAllowedCollisionMatrix();
+    for (const auto & id : steps[s].strict_objects) strict[s]->setEntry(id, false);
+  }
+  // TCP line per checked step: from the point before its first sample to its last sample.
+  std::vector<std::optional<TcpLine>> lines(steps.size());
+  std::vector<std::optional<PointLine>> point_lines(steps.size());
+  const auto & owners = path.point_steps;
+  for (size_t s = 0; s < steps.size(); ++s) {
+    const bool check_tcp = steps[s].tcp_line_tolerance > 0 || steps[s].tcp_drop_tolerance > 0;
+    const auto & point_path = steps[s].point_path;
+    if (!check_tcp && !point_path) continue;
+    const auto arm = config.arms.find(steps[s].arm);
+    if (arm == config.arms.end() || !scene.getRobotModel()->hasLinkModel(arm->second.tcp)) {
+      throw std::runtime_error("TCP line check needs a known arm TCP: " + steps[s].name);
+    }
+    const auto begin = std::find(owners.begin(), owners.end(), s);
+    if (begin == owners.end()) throw std::runtime_error("No smoothed samples for " + steps[s].name);
+    if (point_path) {
+      const auto & frame = config.planning_frame;
+      if (!scene.knowsFrameTransform(frame)) {
+        throw std::runtime_error("Point path frame unavailable: " + frame);
+      }
+      const auto & transform = scene.getFrameTransform(frame);
+      const Eigen::Vector3d start =
+          transform * Eigen::Vector3d(point_path->start.x, point_path->start.y, point_path->start.z);
+      const Eigen::Vector3d end =
+          transform * Eigen::Vector3d(point_path->end.x, point_path->end.y, point_path->end.z);
+      const Eigen::Vector3d offset(point_path->offset.x, point_path->offset.y, point_path->offset.z);
+      Eigen::Vector3d direction = end - start;
+      if (!start.allFinite() || !end.allFinite() || !offset.allFinite() ||
+          !std::isfinite(point_path->tolerance) || point_path->tolerance <= 0) {
+        throw std::runtime_error("Invalid point path: " + steps[s].name);
+      }
+      if (direction.squaredNorm() > 0) direction.normalize();
+      point_lines[s] = PointLine{{arm->second.tcp, start, end}, offset, direction};
+    }
+    if (!check_tcp) continue;
+    const size_t start = begin == owners.begin() ? 0 : begin - owners.begin() - 1;
+    const size_t end = owners.rend() - std::find(owners.rbegin(), owners.rend(), s) - 1;
+    const auto tcp_at = [&](size_t point) {
+      auto probe = state;
+      const auto & positions = trajectory.points.at(point).positions;
+      for (size_t j = 0; j < trajectory.joint_names.size(); ++j) {
+        probe.setVariablePosition(trajectory.joint_names[j], positions[j]);
+      }
+      probe.update();
+      return Eigen::Vector3d(probe.getGlobalLinkTransform(arm->second.tcp).translation());
+    };
+    lines[s] = TcpLine{arm->second.tcp, tcp_at(start), tcp_at(end)};
+  }
   for (size_t i = 1; i < trajectory.points.size(); ++i) {
     const auto & first = trajectory.points[i - 1];
     const auto & last = trajectory.points[i];
@@ -313,13 +576,36 @@ void validate_smooth_path(const SmoothPath & path,
     if (!(dt > 0)) {
       throw std::runtime_error("Non-increasing trajectory timestamps");
     }
+    const auto & corridor_step = steps.at(path.point_steps.at(i));
+    for (const auto & [name, target] : held_arm_targets(corridor_step, config)) {
+      const auto found = std::find(trajectory.joint_names.begin(), trajectory.joint_names.end(), name);
+      if (found == trajectory.joint_names.end()) throw std::runtime_error("Smoothed path lacks " + name);
+      const size_t j = found - trajectory.joint_names.begin();
+      // Quintic Bernstein control points bound the complete interval, including between samples.
+      const double p0 = first.positions.at(j), p1 = last.positions.at(j);
+      const double v0 = first.velocities.at(j), v1 = last.velocities.at(j);
+      const double a0 = first.accelerations.at(j), a1 = last.accelerations.at(j);
+      const std::vector<double> controls = {p0, p0 + v0 * dt / 5,
+          p0 + 2 * v0 * dt / 5 + a0 * dt * dt / 20,
+          p1 - 2 * v1 * dt / 5 + a1 * dt * dt / 20, p1 - v1 * dt / 5, p1};
+      for (const double value : controls) {
+        if (!std::isfinite(value) || std::abs(value - target) > corridor_step.hold_tolerance + 1e-10) {
+          throw std::runtime_error("Smoothed held arm leaves certified corridor: " +
+              corridor_step.name + " / " + name);
+        }
+      }
+    }
     const size_t samples = std::max<size_t>(5, std::ceil(dt / 0.002));
+    std::vector<MotionLimits> bounds; // Same for every sample of this interval.
+    for (const auto & name : trajectory.joint_names) {
+      bounds.push_back(
+          effective_limits(config, name, steps[path.point_steps[i]], scene.getRobotModel()));
+    }
     for (size_t sample = 0; sample <= samples; ++sample) {
       const double u = double(sample) / samples;
       for (size_t joint = 0; joint < trajectory.joint_names.size(); ++joint) {
         const auto & name = trajectory.joint_names[joint];
-        const auto bound =
-            effective_limits(config, name, steps[path.point_steps[i]], scene.getRobotModel());
+        const auto & bound = bounds[joint];
         const auto value = quintic(first, last, joint, u);
         if (!std::isfinite(value.position) || !std::isfinite(value.velocity) ||
             !std::isfinite(value.acceleration) || !std::isfinite(value.jerk) ||
@@ -334,13 +620,58 @@ void validate_smooth_path(const SmoothPath & path,
               std::to_string(bound.jerk));
         }
         state.setVariablePosition(name, value.position);
+        sampled[joint] = value.position;
       }
-      state.update();
-      if (!state.satisfiesBounds(1e-8)) {
-        throw std::runtime_error("Smoothed path exceeds joint bounds");
+      if (stats) ++stats->samples;
+      if (!state.satisfiesBounds(1e-8)) { // Joint values only: no link transforms needed.
+        throw std::runtime_error("Smoothed path exceeds joint bounds: " + out_of_bounds(state, 1e-8));
       }
-      if (scene.isStateColliding(state, config.coordinated_group)) {
-        throw std::runtime_error("Smoothed path is in collision");
+      bool check = config.collision_check_step <= 0 || checked.empty() ||
+                   (i + 1 == trajectory.points.size() && sample == samples);
+      for (size_t joint = 0; !check && joint < sampled.size(); ++joint) {
+        check = std::abs(sampled[joint] - checked[joint]) >= config.collision_check_step;
+      }
+      check = check && steps[path.point_steps[i]].collision_check;
+      auto & line = lines[path.point_steps[i]];
+      auto & point_line = point_lines[path.point_steps[i]];
+      if (check || line || point_line) state.update(); // Link transforms only where they are read.
+      if (line) {
+        measure_tcp_line(*line, state.getGlobalLinkTransform(line->link).translation());
+      }
+      if (point_line) {
+        auto & tracked = *point_line;
+        const Eigen::Vector3d point = state.getGlobalLinkTransform(tracked.line.link) * tracked.offset;
+        measure_tcp_line(tracked.line, point);
+        const double progress = (point - tracked.line.start).dot(tracked.direction);
+        tracked.farthest = std::max(tracked.farthest, progress);
+        tracked.reverse = std::max(tracked.reverse, tracked.farthest - progress);
+      }
+      if (check) {
+        checked = sampled;
+        collision_detection::CollisionRequest request;
+        request.group_name = config.coordinated_group;
+        request.contacts = true;
+        request.max_contacts = 10;
+        collision_detection::CollisionResult collision;
+        const auto & acm = strict.at(path.point_steps.at(i));
+        const auto check_started = std::chrono::steady_clock::now();
+        if (acm) {
+          scene.checkCollision(request, collision, state, *acm);
+        } else {
+          scene.checkCollision(request, collision, state);
+        }
+        if (stats) {
+          ++stats->checks;
+          stats->check_seconds += std::chrono::duration<double>(
+              std::chrono::steady_clock::now() - check_started).count();
+        }
+        if (collision.collision) {
+          std::string pairs;
+          for (const auto & contact : collision.contacts) {
+            pairs += "; " + contact.first.first + " / " + contact.first.second;
+          }
+          throw PathCollisionError("Smoothed path is in collision" + pairs);
+        }
       }
       // A giver gripper must stay fixed throughout the entire approach.
       const auto & step = steps[path.point_steps[i]];
@@ -358,7 +689,8 @@ void validate_smooth_path(const SmoothPath & path,
             }
           }
         }
-        if (step.type == "dual_joint" || side != step.arm) {
+        const auto * moved = other_gripper_side(config, step);
+        if ((step.type == "dual_joint" || side != step.arm) && !(moved && *moved == side)) {
           const auto index = std::find(
               trajectory.joint_names.begin(), trajectory.joint_names.end(), arm.gripper_joint);
           if (index != trajectory.joint_names.end() &&
@@ -372,5 +704,93 @@ void validate_smooth_path(const SmoothPath & path,
       }
     }
   }
+  for (size_t s = 0; s < steps.size(); ++s) {
+    if (const auto & tracked = point_lines[s]) {
+      const double tolerance = steps[s].point_path->tolerance;
+      if (tracked->line.off > tolerance || tracked->reverse > tolerance) {
+        throw std::runtime_error(steps[s].name + ": smoothed TCP point deviates " +
+            millimeters(tracked->line.off) + " mm from its target line and reverses " +
+            millimeters(tracked->reverse) + " mm (limit " + millimeters(tolerance) + " mm)");
+      }
+    }
+    if (!lines[s]) continue;
+    check_tcp_line(steps[s], *lines[s]);
+    RCLCPP_INFO(rclcpp::get_logger("demo_manager"), "%s TCP line: up to %s mm off, %s mm dip",
+        steps[s].name.c_str(), millimeters(lines[s]->off).c_str(),
+        millimeters(lines[s]->drop).c_str());
+  }
+}
+JointRows sample_joint_path(const trajectory_msgs::msg::JointTrajectory & path, double max_step) {
+  const size_t dofs = path.joint_names.size();
+  if (path.points.empty() || dofs == 0 || !(max_step > 0)) return {};
+  const auto quintic_ready = [&](const Point & point) {
+    return point.positions.size() == dofs && point.velocities.size() == dofs &&
+           point.accelerations.size() == dofs;
+  };
+  JointRows dense;
+  dense.push_back(path.points.front().positions);
+  for (size_t i = 1; i < path.points.size(); ++i) {
+    const auto & first = path.points[i - 1];
+    const auto & last = path.points[i];
+    const double delta = distance(first.positions, last.positions);
+    const size_t count = std::max<size_t>(4, std::ceil(4 * delta / max_step));
+    const bool smooth = quintic_ready(first) && quintic_ready(last) &&
+                        seconds(last.time_from_start) > seconds(first.time_from_start);
+    for (size_t sample = 1; sample <= count; ++sample) {
+      const double u = double(sample) / count;
+      Positions row(dofs);
+      for (size_t joint = 0; joint < dofs; ++joint) {
+        // Controller quintic when velocities and accelerations exist, else a straight line.
+        row[joint] = smooth ? quintic(first, last, joint, u).position
+                            : first.positions[joint] +
+                                  u * (last.positions[joint] - first.positions[joint]);
+      }
+      dense.push_back(std::move(row));
+    }
+  }
+  JointRows rows{dense.front()};
+  for (size_t i = 1; i + 1 < dense.size(); ++i) {
+    if (distance(rows.back(), dense[i + 1]) > max_step) rows.push_back(dense[i]);
+  }
+  if (dense.size() > 1) rows.push_back(dense.back());
+  return rows;
+}
+
+std::string check_path_pairs(planning_scene::PlanningScene & scene,
+    const Config & config,
+    const std::vector<std::string> & first_names,
+    const JointRows & first,
+    const std::vector<std::string> & second_names,
+    const JointRows & second,
+    size_t & pairs) {
+  pairs = 0;
+  auto state = scene.getCurrentState();
+  collision_detection::CollisionRequest request;
+  request.group_name = config.coordinated_group;
+  request.contacts = true;
+  request.max_contacts = 10;
+  for (size_t a = 0; a < first.size(); ++a) {
+    for (size_t j = 0; j < first_names.size(); ++j) {
+      state.setVariablePosition(first_names[j], first[a][j]);
+    }
+    for (size_t b = 0; b < second.size(); ++b) {
+      for (size_t j = 0; j < second_names.size(); ++j) {
+        state.setVariablePosition(second_names[j], second[b][j]);
+      }
+      state.update();
+      ++pairs;
+      collision_detection::CollisionResult collision;
+      scene.checkCollision(request, collision, state);
+      if (collision.collision) {
+        std::string contacts;
+        for (const auto & contact : collision.contacts) {
+          contacts += "; " + contact.first.first + " / " + contact.first.second;
+        }
+        return "path pair " + std::to_string(a) + "/" + std::to_string(first.size()) + " x " +
+               std::to_string(b) + "/" + std::to_string(second.size()) + " collides" + contacts;
+      }
+    }
+  }
+  return {};
 }
 } // namespace demo_1f

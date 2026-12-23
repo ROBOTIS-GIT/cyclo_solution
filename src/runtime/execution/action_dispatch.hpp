@@ -16,16 +16,26 @@ void TrajectoryExecutor::dispatch(const typename rclcpp_action::Client<Action>::
   op->action_terminal = false;
   op->action_success = false;
   op->cancel_action = {};
+  const size_t generation = ++op->action_generation;
   typename rclcpp_action::Client<Action>::SendGoalOptions options;
   options.goal_response_callback =
-      [op, client](typename rclcpp_action::ClientGoalHandle<Action>::SharedPtr handle) {
+      [this, op, client, generation](
+          typename rclcpp_action::ClientGoalHandle<Action>::SharedPtr handle) {
+        if (operation_ != op || generation != op->action_generation ||
+            (op->result.state != ExecutionState::Running &&
+                op->result.state != ExecutionState::Cancelling)) {
+          if (handle) client->async_cancel_goal(handle);
+          return;
+        }
         if (!handle) {
+          if (op->stored) op->stored_goal_rejected = true;
           op->action_terminal = true;
           if (!op->cancel_requested) {
             op->result = {ExecutionState::Failed, "GOAL_REJECTED", "Remote goal rejected"};
           }
           return;
         }
+        if (op->stored) op->stored_started = Clock::now();
         op->cancel_action = [client, handle]() {
           client->async_cancel_goal(handle);
         };
@@ -39,8 +49,11 @@ void TrajectoryExecutor::dispatch(const typename rclcpp_action::Client<Action>::
         }
       };
   options.result_callback =
-      [op, error, on_success, planning_only = op->planning_only](
+      [this, op, error, on_success, generation, planning_only = op->planning_only](
           const typename rclcpp_action::ClientGoalHandle<Action>::WrappedResult & response) {
+        if (operation_ != op || generation != op->action_generation ||
+            (op->result.state != ExecutionState::Running &&
+                op->result.state != ExecutionState::Cancelling)) return;
         op->action_terminal = true;
         op->cancel_action = {};
         const auto detail = response.result ? error(*response.result) : "Missing action result";
@@ -56,9 +69,20 @@ void TrajectoryExecutor::dispatch(const typename rclcpp_action::Client<Action>::
           return;
         }
         if (!op->cancel_requested && !op->action_success) {
-          op->result = {ExecutionState::Failed,
-              "EXECUTION_FAILED",
-              detail.empty() ? "Action did not succeed" : detail};
+          std::string message = detail.empty() ? "Action did not succeed" : detail;
+          if constexpr (std::is_same_v<Action, Move>) {
+            // A joint step with a planner fallback may plan again instead of failing here.
+            if (response.result && replan_with_fallback(op, *response.result, message)) {
+              return;
+            }
+          }
+          if constexpr (std::is_same_v<Action, Execute>) {
+            if (op->stored) {
+              cancel("EXECUTION_FAILED", message);
+              return;
+            }
+          }
+          op->result = {ExecutionState::Failed, "EXECUTION_FAILED", message};
           if constexpr (std::is_same_v<Action, Move>) {
             // Generic OMPL failures are retryable only for an explicit plan-only request.
             // Combined planning/execution errors must never be mistaken for pre-motion failure.
@@ -79,6 +103,9 @@ void TrajectoryExecutor::dispatch(const typename rclcpp_action::Client<Action>::
           }
         }
       };
+  if constexpr (std::is_same_v<Action, Execute>) {
+    if (op->stored) op->stored_execution_requested = true;
+  }
   client->async_send_goal(goal, options);
 }
 } // namespace demo_1f

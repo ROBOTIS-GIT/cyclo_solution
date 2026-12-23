@@ -13,10 +13,12 @@ struct CupState {
 
 struct HeadCupTrackConfig {
   double inner_radius{.045}, wall_thickness{.005}, max_position_error{.15};
+  std::string source{"head"}; // BODY source saved for FIND_CUP.
 };
 
 // Receives BODY samples already transformed into the stationary planning frame.
-// Failed observations clear only the candidate window, never the last confirmed location.
+// Failed observations are skipped; they change neither the candidate window nor the last
+// confirmed location. Valid samples must stay under 1 s apart and within 2 cm.
 class HeadCupTracker {
 public:
   explicit HeadCupTracker(HeadCupTrackConfig config = {}) : config_(config) {}

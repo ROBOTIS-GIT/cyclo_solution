@@ -14,7 +14,7 @@ from cv_bridge import CvBridge
 from demo_perception.depth import depth_meters, filter_depth, gray_depth
 from demo_perception.viewer_http import make_handler
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 from wrist_cup_geometry import cup_candidates
@@ -23,16 +23,9 @@ from wrist_cup_geometry import cup_candidates
 class Viewer(Node):
     def __init__(self):
         super().__init__("perception_viewer")
-        self.source = "head"
-        prefix = self.declare_parameter("topic_prefix", "/perception_test_head").value
         self.host = self.declare_parameter("host", "127.0.0.1").value
         self.port = self.declare_parameter("port", 8765).value
         self.lock = threading.Lock()
-        self.jpeg = None
-        self.status = "WAITING: perception_test node"
-        self.status_received = None
-        self.image_received = None
-        self.image_stamp = None
         self.bridge = CvBridge()
         self.depth = {}
         self.filter_near = self.declare_parameter("left_depth_min_m", 0.22).value
@@ -71,6 +64,11 @@ class Viewer(Node):
         self.rim = {"jpeg": None, "received": None, "detail": "손목 입구 추정 노드 대기"}
         self.create_subscription(Image, "/wrist_cup/image", self.rim_image, qos_profile_sensor_data)
         self.create_subscription(String, "/wrist_cup/status", self.rim_status, 1)
+        self.init = {"jpeg": None, "received": None, "detail": "초기 자세 컵 위치 노드 대기"}
+        self.create_subscription(
+            Image, "/wrist_cup_init/image", self.init_image, qos_profile_sensor_data
+        )
+        self.create_subscription(String, "/wrist_cup_init/status", self.init_status, 1)
         self.filtered_publisher = self.create_publisher(
             Image, "~/left/depth_filtered", qos_profile_sensor_data
         )
@@ -87,15 +85,6 @@ class Viewer(Node):
                 lambda message, camera=name: self.depth_image(camera, message),
                 qos_profile_sensor_data,
             )
-        self.create_subscription(
-            Image, f"{prefix}/{self.source}/image", self.image, qos_profile_sensor_data
-        )
-        self.create_subscription(
-            String,
-            f"{prefix}/{self.source}/status",
-            self.message,
-            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
-        )
 
     def rim_image(self, message):
         frame = self.bridge.imgmsg_to_cv2(message, "bgr8")
@@ -107,6 +96,17 @@ class Viewer(Node):
     def rim_status(self, message):
         with self.lock:
             self.rim["detail"] = message.data
+
+    def init_image(self, message):
+        frame = self.bridge.imgmsg_to_cv2(message, "bgr8")
+        ok, jpeg = cv2.imencode(".jpg", frame)
+        if ok:
+            with self.lock:
+                self.init.update(jpeg=jpeg.tobytes(), received=time.monotonic())
+
+    def init_status(self, message):
+        with self.lock:
+            self.init["detail"] = message.data
 
     def camera_info(self, message):
         with self.lock:
@@ -215,20 +215,6 @@ class Viewer(Node):
                     frame_id=header.frame_id,
                 )
 
-    def image(self, message):
-        try:
-            frame = self.bridge.imgmsg_to_cv2(message, "bgr8")
-            if frame.shape[1] > 1280:
-                frame = cv2.resize(frame, (1280, round(frame.shape[0] * 1280 / frame.shape[1])))
-            ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-            if ok:
-                with self.lock:
-                    self.jpeg = jpeg.tobytes()
-                    self.image_received = time.monotonic()
-                    self.image_stamp = rclpy.time.Time.from_msg(message.header.stamp)
-        except Exception as error:
-            self.get_logger().warning(f"Image decode failed: {error}")
-
     @staticmethod
     def check_filter(near, far):
         if not all(math.isfinite(v) for v in (near, far)) or not 0 < near < far <= 5:
@@ -311,21 +297,19 @@ class Viewer(Node):
                 f"{camera} depth decode failed: {error}", throttle_duration_sec=5.0
             )
 
-    def message(self, message):
-        with self.lock:
-            self.status = message.data
-            self.status_received = time.monotonic()
-
     def state(self):
         with self.lock:
             now = time.monotonic()
             return {
-                "status": self.status,
-                "camera": self.source,
                 "rim": {
                     "has_image": self.rim["jpeg"] is not None,
                     "detail": self.rim["detail"],
                     "age": None if self.rim["received"] is None else now - self.rim["received"],
+                },
+                "init": {
+                    "has_image": self.init["jpeg"] is not None,
+                    "detail": self.init["detail"],
+                    "age": None if self.init["received"] is None else now - self.init["received"],
                 },
                 "candidate": {
                     **{k: v for k, v in self.candidate.items() if k not in ("jpeg", "received")},
@@ -352,11 +336,6 @@ class Viewer(Node):
                     }
                     for name, item in self.depth.items()
                 },
-                "has_image": self.jpeg is not None,
-                "status_age": None if self.status_received is None else now - self.status_received,
-                "image_age": None
-                if self.image_stamp is None
-                else (self.get_clock().now() - self.image_stamp).nanoseconds / 1e9,
             }
 
 

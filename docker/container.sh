@@ -11,7 +11,9 @@ Usage: $0 [command]
 
 Commands:
   help     Show this help message
-  start    Build the image and start the idle container
+  start    Start the container; when there is none, create it from the image
+           (pulled, or built when it cannot be pulled) and build the TensorRT engines
+  rebuild  Build the image and recreate the container (its files are lost)
   enter    Enter the running container with the ROS environment loaded
   stop     Stop the container without removing it
 
@@ -29,6 +31,16 @@ compose() {
     docker compose -f "$task_compose_file" "$@"
 }
 
+# The engines need the robot GPU, so they cannot be part of the image.
+build_engines() {
+    local script=/root/ros2_ws/src/demo_1f/modules/dynamixel_pick/ffw_vision/tools/build_engines.sh
+    printf 'Building the TensorRT engines: about 15 minutes, with long silent stretches.\n'
+    if ! compose exec -T "$task_service" bash "$script"; then
+        printf 'Warning: no TensorRT engines; cell detection uses the slower .pt models.\n' >&2
+        printf 'Retry inside the container: bash %s\n' "$script" >&2
+    fi
+}
+
 if (( $# > 1 )); then
     show_help >&2
     exit 2
@@ -40,7 +52,7 @@ case "$task_command" in
         show_help
         exit 0
         ;;
-    start|enter|stop) ;;
+    start|rebuild|enter|stop) ;;
     *)
         printf 'Error: Unknown command: %s\n' "$task_command" >&2
         show_help >&2
@@ -59,9 +71,18 @@ fi
 
 case "$task_command" in
     start)
-        compose up -d --build "$task_service"
+        if [[ -n "$(compose ps --all --quiet "$task_service")" ]]; then
+            compose start "$task_service"  # not up: a new image name must not matter here
+        else
+            compose up -d "$task_service"
+            build_engines
+        fi
         printf 'Container is ready. The demo and MoveIt must be started manually.\n'
         printf 'Enter with: %s enter\n' "$0"
+        ;;
+    rebuild)
+        compose up -d --build "$task_service"
+        build_engines
         ;;
     enter)
         task_container_id="$(compose ps --status running --quiet "$task_service")"

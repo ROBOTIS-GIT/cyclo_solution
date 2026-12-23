@@ -1,0 +1,10 @@
+{
+  "tcp_extension_mm": 45,
+  "distal_pin_to_tip_mm": 85,
+  "inner_face_inset_mm": 5,
+  "fully_open_gap_mm": 92,
+  "layer_mm": 2.5,
+  "profile_end_mm": 55,
+  "thickness_by_height_mm": [[0, 5], [10, 8], [20, 15], [30, 20], [40, 23], [50, 25]],
+  "width_by_height_mm": [[0, 10], [50, 25]]
+}

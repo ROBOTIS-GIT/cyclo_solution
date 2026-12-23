@@ -15,17 +15,26 @@ from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.signals import SignalHandlerOptions
+from std_srvs.srv import Trigger
 
 MENU = """
-  d  전체 데모: 시작 자세 → 오른손 셀 픽 → 오른손→왼손 핸드오버
-               → 왼손 컵 접근 → 보정·놓기 → 양손 손 빼기 → 시작 자세
+  l  반복 데모: d를 계속 반복 (0번 뒤 시작 자세 없이 왼팔 복귀와 함께 바로 셀 픽)
+  s  반복 데모를 이번 바퀴가 시작 자세로 돌아온 뒤 정지
+
+  d  1 cycle: 시작 자세 → 오른손 셀 픽 → 오른손→왼손 핸드오버
+               → 왼손 컵 접근 → 보정·놓기 → 왼손 컵 잡기 → 컵 왼손→오른손
+               → 바구니에 붓기 → 컵 오른손→왼손 → 컵 제자리 → 시작 자세
 
   1  시작 자세 (양손 열기, 양팔·리프트·헤드 이동)
   2  현재 자세에서 오른손 셀 픽
   3  오른손 → 왼손 핸드오버
-  4  왼손 컵 접근 (저장된 헤드캠 위치 사용)
+  4  왼손 컵 접근 (저장된 컵 위치 사용: approach.yaml cup_source)
   5  왼손 손목 보정·셀 놓기
-  6  양손 손 빼기 (왼손 → 오른손 순차 상승·후퇴)
+  6  왼손 컵 잡기 (옆에서 삽입 → 닫기 → 들어 올린 채 정지)
+  7  컵 핸드오버 왼손 → 오른손 (6번 직후, 오른손이 컵을 든 채 정지)
+  8  오른손 컵 붓기 (7번 직후, 바구니 위에서 오른쪽→왼쪽으로 기울였다가 원위치)
+  9  컵 핸드오버 오른손 → 왼손 (8번 직후, 왼손이 컵을 든 채 정지)
+  0  왼손 컵 내려놓기 (9번 직후, 독립 복귀 설정 시 오른팔 복귀 병행, 왼손은 놓고 후퇴)
 
   r  실패 단계 재개
   c  현재 작업 취소
@@ -36,12 +45,14 @@ MENU = """
 
 
 def selection(command, cup_id):
-    demo_commands = {"1": "initial", "2": "pick", "d": "start", "r": "resume"}
+    demo_commands = {"1": "initial", "2": "pick", "d": "start", "l": "loop", "r": "resume"}
     if command in demo_commands:
         return "demo", RunDemo.Goal(command=demo_commands[command], cup_id=cup_id)
     if command == "3":
         return "handover", Handover.Goal(direction="right_to_left")
-    cup_commands = {"4": ("approach", "left"), "5": ("refine", "left"), "6": ("withdraw", "both")}
+    cup_commands = {"4": ("approach", "left"), "5": ("refine", "left"), "6": ("pick", "left"), "7": ("handover_cup", "left"),
+                    "8": ("pour_cup", "right"), "9": ("handover_cup_back", "right"),
+                    "0": ("place_cup", "left")}
     if command in cup_commands:
         action, arm = cup_commands[command]
         return action, ApproachCup.Goal(arm=arm, cup_id=cup_id, execute=True)
@@ -56,12 +67,17 @@ class Runner(Node):
             "demo": ActionClient(self, RunDemo, "/run_demo"),
             "handover": ActionClient(self, Handover, "/handover"),
             "refine": ActionClient(self, ApproachCup, "/refine_cup"),
-            "withdraw": ActionClient(self, ApproachCup, "/withdraw_cup"),
+            "pick": ActionClient(self, ApproachCup, "/pick_cup"),
+            "handover_cup": ActionClient(self, ApproachCup, "/handover_cup"),
+            "pour_cup": ActionClient(self, ApproachCup, "/pour_cup"),
+            "handover_cup_back": ActionClient(self, ApproachCup, "/handover_cup_back"),
+            "place_cup": ActionClient(self, ApproachCup, "/place_cup"),
             "approach": ActionClient(self, ApproachCup, "/approach_cup"),
         }
+        self.stop_after_cycle = self.create_client(Trigger, "/demo_manager/stop_after_cycle")
         self.subscription = self.create_subscription(
             DemoStatus,
-            "/handover_demo/status",
+            "/demo_manager/status",
             self.on_status,
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL),
         )
@@ -152,7 +168,7 @@ class Runner(Node):
             )
         self.goal_handle = None
         self.cancel_sent = False
-        print("다음 명령을 입력하세요. (1~6 / d / r / c / p / q)")
+        print("다음 명령을 입력하세요. (0~9 / d / l / s / r / c / p / q)")
 
     def cancel(self):
         if not self.busy():
@@ -174,6 +190,21 @@ class Runner(Node):
         except Exception as error:
             self.cancel_sent = False
             print(f"취소 응답 오류: {error}; 정지 확인 아님")
+
+    def request_stop_after_cycle(self):
+        if not self.stop_after_cycle.service_is_ready():
+            print("stop_after_cycle 서비스가 없습니다. full_demo.launch.py를 확인하세요.")
+            return
+        self.stop_after_cycle.call_async(Trigger.Request()).add_done_callback(self.stop_response)
+        print("바퀴 끝 정지 요청 전송")
+
+    def stop_response(self, future):
+        try:
+            response = future.result()
+        except Exception as error:
+            print(f"바퀴 끝 정지 응답 오류: {error}")
+            return
+        print(f"바퀴 끝 정지: {'수락' if response.success else '거절'} - {response.message}")
 
     def show_status(self):
         print(
@@ -200,6 +231,8 @@ class Runner(Node):
             self.cancel()
         elif text == "p":
             self.show_status()
+        elif text == "s":
+            self.request_stop_after_cycle()
         elif text:
             self.send(text)
 

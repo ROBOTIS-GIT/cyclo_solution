@@ -81,7 +81,7 @@ def detect_obb(color_bgr, depth, k, d, boxes, params, rays=None, debug=None, sce
     """Objects from oriented top-face boxes + aligned depth. Returns (objects, plane or None).
 
     boxes: [(4x2 corners in source pixels, score)]. Same output as seg_detector.detect_seg.
-    debug: list that gets one dict per returned object (tools/angle_debug.py, hybrid_detector).
+    debug: list that gets one dict per returned object (hybrid_detector).
     scene: support_scene of this image when the caller has it already.
     """
     scene = scene or support_scene(color_bgr, depth, k, d, params, rays)
@@ -150,7 +150,7 @@ def yolo_obb_detector(model_path, imgsz):
     """Callable color -> [(4x2 corners, score)] backed by an ultralytics OBB model."""
     from ultralytics import YOLO  # optional dependency, only for detector:=yolo_obb
 
-    model = YOLO(model_path)
+    model = YOLO(model_path, task='obb')  # an .engine name does not tell the task
 
     def detect(color_bgr, conf):
         result = model.predict(color_bgr, conf=conf, imgsz=imgsz, verbose=False)[0]
