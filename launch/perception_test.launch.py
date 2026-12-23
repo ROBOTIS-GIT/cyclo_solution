@@ -6,6 +6,7 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, SetEnvironmentVariable
+from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -20,30 +21,17 @@ def nodes(context):
     if not 1 <= port <= 65535:
         raise ValueError("port must be between 1 and 65535")
     depth_head_topic = arg("depth_topic") or profile["depth_topic"]
+    # The rim nodes run only when demo_manager uses their result (same file as handover.launch.py).
+    approach = yaml.safe_load(Path(arg("approach_config")).read_text())["demo_manager"][
+        "ros__parameters"]["approach"]
     use_sim_time = ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool)
     return [
         Node(
             package="demo_1f",
             executable="wrist_perception.py",
-            name="wrist_cup_right",
-            output="screen",
-            parameters=[
-                {
-                    "arm": "right",
-                    "use_sim_time": use_sim_time,
-                    "inner_radius": float(arg("inner_radius")),
-                }
-            ],
-            remappings=[
-                ("/wrist_cup/image", "/wrist_cup_right/image"),
-                ("/wrist_cup/status", "/wrist_cup_right/status"),
-            ],
-        ),
-        Node(
-            package="demo_1f",
-            executable="wrist_perception.py",
             name="wrist_cup",
             output="screen",
+            condition=IfCondition(str(approach["refine_observe"])),
             parameters=[
                 {
                     "use_sim_time": use_sim_time,
@@ -69,6 +57,7 @@ def nodes(context):
             executable="wrist_cup_check.py",
             name="wrist_cup_check",
             output="screen",
+            condition=IfCondition(str(approach["cup_check"] != "off")),
             parameters=[{"use_sim_time": use_sim_time}],
         ),
         Node(
@@ -107,6 +96,9 @@ def generate_launch_description():
     defaults = {
         "profiles": str(
             Path(get_package_share_directory("demo_1f")) / "config/perception_test.yaml"
+        ),
+        "approach_config": str(
+            Path(get_package_share_directory("demo_1f")) / "config/approach.yaml"
         ),
         "depth_topic": "",
         "inner_radius": "0.0375",
