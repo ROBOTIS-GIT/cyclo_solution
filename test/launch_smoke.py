@@ -69,7 +69,9 @@ def main():
                 "Removed pickup refinement server still exposed"
             )
             names = sorted(node.get_node_names())
-            assert names == ["demo_manager", "demo_smoke_inspector"], names
+            assert names == [
+                "demo_gripper_l_tcp", "demo_gripper_r_tcp", "demo_manager", "demo_smoke_inspector"
+            ], names
             for direction in ["left_to_right", "right_to_left"]:
                 goal = Handover.Goal()
                 goal.direction = direction

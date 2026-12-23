@@ -269,9 +269,6 @@ if(BUILD_TESTING)
   set_tests_properties(
     test_trajectory_smoother PROPERTIES ENVIRONMENT "RMW_IMPLEMENTATION=rmw_fastrtps_cpp"
   )
-  add_executable(validate_sg2_targets test/validate_sg2_targets.cpp)
-  target_link_libraries(validate_sg2_targets demo_runtime)
-  ament_target_dependencies(validate_sg2_targets moveit_core)
 endif()
 ament_export_include_directories(include)
 ament_export_targets(export_demo_modules HAS_LIBRARY_TARGET)
