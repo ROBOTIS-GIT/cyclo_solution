@@ -29,7 +29,7 @@ if ! "$task_python" -c 'import torch, torchvision' >/dev/null 2>&1; then
     --index-url https://download.pytorch.org/whl/cpu
 fi
 # Install without automatic torch/OpenCV replacements, especially on Jetson.
-"$task_python" -m pip install --index-url "${PICK_PIP_INDEX_URL:-https://pypi.org/simple}" --no-deps ultralytics==8.3.228 ultralytics-thop
-"$task_python" -m pip install --index-url "${PICK_PIP_INDEX_URL:-https://pypi.org/simple}" 'numpy<2' 'matplotlib<3.10' pillow pyyaml requests scipy psutil polars
+"$task_python" -m pip install --index-url "${PICK_PIP_INDEX_URL:-https://pypi.org/simple}" --no-deps ultralytics==8.3.228 ultralytics-thop==2.2.5
+"$task_python" -m pip install --index-url "${PICK_PIP_INDEX_URL:-https://pypi.org/simple}" 'numpy<2' 'matplotlib<3.10' pillow pyyaml requests scipy psutil polars==2.1.0
 "$task_python" -c 'from ultralytics import YOLO; import torch; print("Pick inference ready; CUDA:", torch.cuda.is_available())'
 printf '\nLaunch with: pick_python:=%s\n' "$task_python"

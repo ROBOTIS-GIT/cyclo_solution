@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Switch the desk-height and basket-tape values (host side, edits files only).
+"""Switch the desk-height and basket-tape values (run in the demo container, then restart full_demo).
 
   python3 tools/set_desk.py --check               # which desk / tape state each value matches
   python3 tools/set_desk.py 72 --dry-run          # show the changes, write nothing
-  python3 tools/set_desk.py 72                    # desk only; then run the printed docker cp commands
+  python3 tools/set_desk.py 72                    # desk only
   python3 tools/set_desk.py 74.5 --tape on        # desk and basket tape together
   python3 tools/set_desk.py --tape off            # tape only
 """

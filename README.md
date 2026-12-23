@@ -170,12 +170,15 @@ ros2 run demo_1f summarize_runs.py
 | 셀 집기 | `modules/dynamixel_pick/ffw_pick/config/pick.yaml` |
 | 셀 파지 후보 | `modules/dynamixel_pick/ffw_grasp/config/dynamixel_top_grasp.yaml` |
 
-**책상 높이나 바구니 테이프가 바뀌면** 여러 파일의 값을 함께 바꿔야 합니다. 직접 고치지 말고 도구를 쓰세요.
+**책상 높이나 바구니 테이프가 바뀌면** 여러 파일의 값을 함께 바꿔야 합니다. 직접 고치지 말고 **데모 컨테이너 안에서** 도구를 쓰고, 데모 서버를 다시 켜세요. 빌드는 필요 없습니다.
 
 ```bash
+cd /root/ros2_ws/src/demo_1f
 python3 tools/set_desk.py --check             # 현재 값 확인
 python3 tools/set_desk.py 74.5 --tape on      # 72 또는 74.5 cm, 테이프 on/off
 ```
+
+바꾼 값은 컨테이너를 껐다 켜도 유지됩니다. 컨테이너를 새로 만들면 기본값(72 cm, 테이프 on)으로 돌아갑니다.
 
 **속도를 바꿀 때**
 - `speeds.override`는 모든 동작에 곱해지는 배율이며 현재 1.8입니다. 더 올리려면 `speeds.hpp`의 `kMenuCapOverride`도 함께 올려야 합니다.
@@ -185,7 +188,7 @@ python3 tools/set_desk.py 74.5 --tape on      # 72 또는 74.5 cm, 테이프 on/
 
 ## 코드 수정과 빌드
 
-데모 컨테이너에는 소스가 **복사되어** 있습니다. 호스트에서 고친 파일은 컨테이너에 넣고 빌드해야 반영됩니다.
+데모 컨테이너에는 소스가 **복사되어** 있습니다. 호스트에서 고친 파일은 컨테이너에 넣어야 반영됩니다. yaml과 Python 파일은 2번(빌드)을 건너뛰어도 됩니다.
 
 **1. 바꾼 파일 복사** — 로봇 호스트
 
@@ -198,7 +201,7 @@ docker cp src/nodes/main.cpp docker-demo_1f-1:/root/ros2_ws/src/demo_1f/src/node
 
 ```bash
 cd /root/ros2_ws && source install/setup.bash
-colcon build --packages-select demo_1f \
+colcon build --symlink-install --packages-select demo_1f \
   --base-paths src/demo_1f src/demo_1f/modules/dynamixel_pick/ffw_* \
   --cmake-args -DBUILD_TESTING=OFF
 ```
@@ -207,7 +210,7 @@ colcon build --packages-select demo_1f \
 
 | 컨테이너 명령 | 하는 일 |
 |---|---|
-| `bash docker/container.sh start` | 켜기 (없으면 이미지를 빌드해 새로 만듦) |
+| `bash docker/container.sh start` | 켜기 (컨테이너가 없으면 이미지를 받아 만들고 TensorRT 엔진 생성, 약 15분. 받을 수 없으면 직접 빌드) |
 | `bash docker/container.sh enter` | 들어가기 |
 | `bash docker/container.sh stop` | 끄기 (안의 파일은 유지) |
 | `bash docker/container.sh rebuild` | 이미지를 다시 빌드하고 컨테이너를 새로 만들기 |
@@ -215,18 +218,6 @@ colcon build --packages-select demo_1f \
 > [!WARNING]
 > `rebuild`는 컨테이너 안의 파일(`/root/bags`, `/root/demo_runs` 등)을 지웁니다. 먼저 백업하세요.
 > 다른 컨테이너와 compose 프로젝트 이름이 같으므로 `--remove-orphans`는 쓰지 마세요.
-
-<details>
-<summary><b>rmw_zenoh_cpp 버전</b></summary>
-
-기본 이미지의 0.2.10은 move_group이 멈출 수 있는 [버그](https://github.com/ros2/rmw_zenoh/issues/1032)가 있어 `docker/Dockerfile`에서 0.2.11 라이브러리로 바꿉니다.
-파일만 바꾸는 방식이라 `apt upgrade`를 하면 되돌아갈 수 있습니다. 컨테이너 안에서 고정해 두세요.
-
-```bash
-apt-mark hold ros-jazzy-rmw-zenoh-cpp ros-jazzy-zenoh-cpp-vendor
-```
-
-</details>
 
 ## 코드 구조
 
@@ -262,7 +253,7 @@ flowchart LR
 ## 테스트
 
 ```bash
-bash test/run_isolated.sh /path/to/ai_worker   # 로봇과 분리된 컨테이너에서 빌드·전체 테스트
+bash test/run_isolated.sh   # 로봇과 분리된 컨테이너에서 빌드·전체 테스트
 bash scripts/lint.sh                           # 코드 스타일 (requirements-lint.txt 설치 필요)
 ```
 
