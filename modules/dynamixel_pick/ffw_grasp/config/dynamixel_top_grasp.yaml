@@ -11,7 +11,7 @@
     angle_agree_deg: 20.0  # angle = mean of the largest group this close; under min_frames = fail
     buffered_max_age: 5.0  # s: frames from before a plan (same camera pose) join it, 0 = off
     object_radius_px: 10.0  # a target this close to an object of the frame before is that object
-    standing_min_height: 0.042  # pose from the median top height (same as ffw_vision's value)
+    standing_min_height: 0.044  # pose from the median top height (same as ffw_vision's value); +2 mm basket tape (2026-12-04)
     # standing objects are picked first (seen in min_frames, then score): a standing one left in
     # the basket hits the cup while pouring (menu 8); false = score order only
     standing_first: true
@@ -61,7 +61,7 @@
     lean_x: -1.0  # base direction the gripper top leans to: toward the robot
     lean_y: 0.0
     grasp_depth: 0.010
-    floor_height: 0.005  # basket floor above the table the plane is fitted to
+    floor_height: 0.007  # basket floor above the table the plane is fitted to
     floor_clearance: 0.013  # lowest finger corner above the floor after closing
     rh_p12_sweep: true  # lying: SG2 linkage, then one min_grip_depth retry per clear width
     close_drop: 0.009  # standing cells and fallback when rh_p12_sweep is off
@@ -101,7 +101,7 @@
     # blue basket outer size
     basket_length: 0.32
     basket_width: 0.24
-    basket_height: 0.035
+    basket_height: 0.037
     # inner size at the rim and at the flat floor (v2 drawing), floor thickness = floor_height
     basket_inner_top: [0.300, 0.220]
     basket_inner_floor: [0.2523, 0.1723]
@@ -124,8 +124,8 @@
     # Shared inner wall profile for ffw_grasp and MoveIt (ffw_pick.basket_boxes).
     # v2 basket (drawing): 40 deg slope floor edge -> rim size at 25 mm, then vertical
     basket_wall: 0.010  # MoveIt slab thickness
-    basket_wall_height: 0.035  # vertical wall top = real rim
-    basket_slope_height: 0.025  # slope_* slabs end at the rim size this high
+    basket_wall_height: 0.037  # vertical wall top = real rim
+    basket_slope_height: 0.027  # slope_* slabs end at the rim size this high
     basket_wall_margin: 0.0  # scene walls this much thicker inward (measured basket error)
     # MoveIt scene for ffw_pick
     table_margin: 0.0  # table box reaches this far beyond the basket

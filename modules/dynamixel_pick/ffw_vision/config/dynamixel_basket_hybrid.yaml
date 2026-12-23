@@ -37,7 +37,7 @@
     top_tolerance: 0.006  # m below the top level still counted as top face
     edge_percentile: 3.0  # top face extent ignores this percent at each end (depth noise)
     min_top_px: 10
-    standing_min_height: 0.042  # lying 28-39 mm, standing 44-53 mm above the table
+    standing_min_height: 0.044  # lying 30-41 mm, standing 46-55 mm above the table (2 mm basket tape, 2026-12-04)
     max_single_length: 0.056
     max_single_width: 0.040
     square_ratio: 1.25  # length / width below this = near square
