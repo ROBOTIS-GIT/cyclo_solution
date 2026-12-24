@@ -2,6 +2,7 @@
 #include "demo_1f/core/types.hpp"
 #include "demo_1f/msg/cup_observation.hpp"
 #include "demo_1f/runtime/state/head_cup_tracker.hpp"
+#include "demo_1f/runtime/state/step_progress.hpp"
 #include <deque>
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
@@ -51,6 +52,9 @@ public:
       const std::string & code = {},
       const std::string & detail = {});
   void set_phase(const std::string & phase, const std::string & completed);
+  void begin_steps(StepProgress steps);
+  void skip_step(const std::string & name);
+  std::vector<StepProgress::Step> steps() const;
   void set_execution(const ExecutionResult & result);
   // One main loop pass (spin_some + sleep) in seconds, for the periodic "tf age" log.
   void note_loop(double seconds);
@@ -86,6 +90,7 @@ private:
   const Config & config_;
   mutable std::mutex mutex_;
   Snapshot state_;
+  StepProgress steps_;
   std::map<std::string, CupState> cups_;
   HeadCupTracker head_cup_tracker_;
   rclcpp::Subscription<msg::CupObservation>::SharedPtr cup_subscription_, wrist_subscription_,

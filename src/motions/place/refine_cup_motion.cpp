@@ -97,6 +97,10 @@ void RefineCupMotion::tilt_to_observe() {
 }
 
 void RefineCupMotion::reset() {
+  if (!config_.refine_observe && config_.cup_check == "off") {
+    context_.skip_step("find_rim");
+    context_.skip_step("correct_center");
+  }
   absent_frames_ = planning_retries_ = stable_progress_ = 0;
   tilt_progress_deg_ = 0;
   search_started_ = Clock::now();
@@ -309,6 +313,7 @@ bool RefineCupMotion::open_gripper() {
 }
 
 void RefineCupMotion::release_in_place() {
+  context_.skip_step("correct_center");
   // The approach already used the saved cup location; open at the current TCP.
   const auto tcp = context_.pose_of(robot_.arms.at(arm_).tcp);
   if (!tcp) {

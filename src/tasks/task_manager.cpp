@@ -132,6 +132,7 @@ rclcpp_action::Server<TaskManager::Action>::SharedPtr TaskManager::make_handover
           return;
         }
         head_->command("HANDOVER");
+        context_.begin_steps(prepare_only ? StepProgress{} : StepProgress("HANDOVER"));
         demo_->drop_checkpoint(); // Manual motions invalidate a saved automatic checkpoint.
         handover_fallback_return_started_ = false;
         active_goal_handle_ = handle;
@@ -306,6 +307,11 @@ void TaskManager::publish_status() {
   status.holding_state = "UNVERIFIED";
   status.error_code = state.error_code;
   status.detail = state.detail;
+  if (demo_->active()) {
+    demo_->describe_progress(status);
+  } else if (state.task_state == "RUNNING" && (active_goal_handle_ || cup_goal_)) {
+    status.steps = context_.steps();
+  }
   std::string reason;
   status.robot_state_fresh = context_.ready(reason);
   if (!status.robot_state_fresh && status.detail.empty()) {

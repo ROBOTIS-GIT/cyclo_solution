@@ -8,3 +8,7 @@ string holding_state
 string error_code
 string detail
 bool robot_state_fresh
+# RunDemo stage. Empty for standalone actions.
+string stage
+# Complete, ordered snapshot for this task attempt. Empty when idle.
+DemoStepStatus[] steps

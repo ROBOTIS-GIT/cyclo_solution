@@ -1,4 +1,5 @@
 #include "demo_1f/tasks/demo_runner.hpp"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -83,6 +84,12 @@ void DemoRunner::cancel_demo_motion() {
 void DemoRunner::start_demo_stage() {
   demo_stage_started_ = Clock::now();
   progress_ = StageRunning{};
+  auto entry = StepProgress::Entry::Normal;
+  if (run_.stage == Stage::RefineCup && run_.completed == Stage::ApproachCup)
+    entry = StepProgress::Entry::AfterApproach;
+  if (run_.stage == Stage::HandoverCup && demo_cup_inserted_)
+    entry = StepProgress::Entry::AfterInsert;
+  context_.begin_steps(StepProgress(to_string(run_.stage), entry));
   demo_prepare_deferred_ = false;
   head_->new_stage_run(); // Each stage run may turn the head at its phases again.
   if (side_waiting_) {
@@ -223,6 +230,13 @@ bool DemoRunner::pick_wanted(const PickClient::RequestPtr & request) const {
 // Inside the feedback callback, so the handover planning starts with the lift itself.
 void DemoRunner::on_pick_feedback(const PickRequest & request,
     const PickAction::Feedback & feedback) {
+  // gripper_in_approach adds the finger joint to the first trajectory.
+  // Its successful end covers both OPEN and the approach, even without a
+  // separate OPEN feedback. Retain preplanning on this request only.
+  const auto & joints = feedback.end_joint_names;
+  const bool opens = std::any_of(joints.begin(), joints.end(),
+      [this](const auto & joint) { return context_.is_gripper_joint(joint); });
+  request->steps.observe(feedback.phase, {}, opens);
   if (request == pick() && request->id.run == demo_run_id_ && demo_goal_ &&
       !request->early && !request->cancel_wanted) demo_detail_ = feedback.detail;
   // The lift's planned end is where HANDOVER starts: prepare its first bundle meanwhile.
@@ -240,6 +254,7 @@ void DemoRunner::on_pick_feedback(const PickRequest & request,
 }
 
 void DemoRunner::on_pick_result(const PickRequest & request) {
+  if (request->result->success) request->steps.observe({}, "LIFT");
   if (request->handover_prepared && !request->result->success) motion_.discard_prepared();
 }
 
@@ -821,6 +836,18 @@ bool DemoRunner::finish_demo_step(DemoStep::Kind kind) {
       break;
   }
   return false;
+}
+
+void DemoRunner::describe_progress(msg::DemoStatus & status) const {
+  status.stage = to_string(run_.stage);
+  if (!in<StageRunning>() || demo_cancel_requested_ || status.task_state != "RUNNING") return;
+  if (run_.stage == Stage::PickDynamixel) {
+    const auto request = pick();
+    if (request && request->owned && request->id.run == demo_run_id_)
+      status.steps = request->steps.steps();
+  } else {
+    status.steps = context_.steps();
+  }
 }
 
 void DemoRunner::publish_demo_feedback() {

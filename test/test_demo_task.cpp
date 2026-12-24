@@ -27,6 +27,12 @@ public:
   static std::string stage(const TaskManager & manager) { return to_string(manager.demo_->run_.stage); }
   static void tick_demo(TaskManager & manager) { manager.demo_->tick_demo(); }
   static void tick(TaskManager & manager) { manager.tick(); }
+  static msg::DemoStatus progress(const TaskManager & manager) {
+    msg::DemoStatus status;
+    status.task_state = manager.context_.snapshot().task_state;
+    manager.demo_->describe_progress(status);
+    return status;
+  }
   static double side_seconds(const TaskManager & manager) { return manager.side_.right_seconds; }
   static double left_seconds(const TaskManager & manager) { return manager.side_.left_seconds; }
   static std::optional<GraspState> grasp(const TaskManager & manager) { return manager.demo_->grasp_->last(); }
@@ -1560,6 +1566,174 @@ std::shared_ptr<Pick::Feedback> pick_feedback(
   return feedback;
 }
 
+using Report = msg::DemoStepStatus;
+
+TEST(StepProgressTest, KeepsShortStepsAcrossPublicationGapsAndResetsOnRetry) {
+  StepProgress steps("HANDOVER");
+  steps.observe("face_each_other");
+  steps.observe("BETWEEN_STEPS", "open_approach"); // blended first two steps
+  steps.observe("receiver_close");
+  steps.observe("giver_release", "receiver_close");
+  ASSERT_EQ(steps.steps().size(), 5u);
+  for (int i = 0; i < 3; ++i) EXPECT_EQ(steps.steps()[i].state, Report::COMPLETED);
+  EXPECT_EQ(steps.steps()[3].state, Report::RUNNING);
+  EXPECT_EQ(steps.steps()[4].state, Report::PENDING);
+  steps = StepProgress("HANDOVER");
+  steps.observe("receiver_close");
+  EXPECT_EQ(steps.steps()[0].state, Report::PENDING);
+  EXPECT_EQ(steps.steps()[1].state, Report::PENDING);
+  EXPECT_EQ(steps.steps()[2].state, Report::RUNNING);
+}
+
+TEST(StepProgressTest, AlreadyOpenGrippersStaySkippedAfterSuccessfulNoOp) {
+  StepProgress pose("INITIALIZE_ROBOT");
+  for (const auto * name : {"open_left", "open_right"}) {
+    pose.observe(name);
+    pose.skip(name);
+    pose.observe("BETWEEN_STEPS", name);
+  }
+  pose.observe("observe_robot", "open_right");
+  ASSERT_EQ(pose.steps().size(), 3u);
+  EXPECT_EQ(pose.steps()[0].state, Report::SKIPPED);
+  EXPECT_EQ(pose.steps()[1].state, Report::SKIPPED);
+  EXPECT_EQ(pose.steps()[2].state, Report::RUNNING);
+  StepProgress back("HANDOVER_CUP_BACK");
+  back.observe("CUP_HANDOVER_TRANSFER");
+  back.skip("receiver_open");
+  back.observe("CUP_CONTACT_SCENE", "receiver_open");
+  EXPECT_EQ(back.steps()[0].state, Report::SKIPPED);
+  EXPECT_EQ(back.steps()[1].state, Report::RUNNING);
+}
+
+TEST(StepProgressTest, ScenePreparationBeforeTheCupViewDoesNotAdvanceTheArm) {
+  StepProgress approach("APPROACH_CUP");
+  for (const auto * name : {"FIND_CUP", "PREPARE_SCENE", "MOVE_TO_CUP_VIEW", "VIEW_CUP", "PREPARE_SCENE"}) {
+    approach.observe(name);
+    EXPECT_EQ(approach.steps()[0].state, Report::RUNNING);
+    EXPECT_EQ(approach.steps()[1].state, Report::PENDING);
+  }
+  approach.observe("MOVE_TO_OBSERVE");
+  EXPECT_EQ(approach.steps()[0].state, Report::COMPLETED);
+  EXPECT_EQ(approach.steps()[1].state, Report::RUNNING);
+}
+
+TEST(StepProgressTest, PreservesTheCupApproachAndSeparatesUnrequestedCorrections) {
+  StepProgress steps("REFINE_CUP", StepProgress::Entry::AfterApproach);
+  steps.skip("find_rim");
+  steps.skip("correct_center");
+  steps.observe("FIND_WRIST_RIM"); // module's initial phase even when disabled
+  steps.observe("OPEN_GRIPPER");
+  ASSERT_EQ(steps.steps().size(), 5u);
+  EXPECT_EQ(steps.steps()[0].state, Report::COMPLETED);
+  EXPECT_EQ(steps.steps()[1].state, Report::COMPLETED);
+  EXPECT_EQ(steps.steps()[2].state, Report::SKIPPED);
+  EXPECT_EQ(steps.steps()[3].state, Report::SKIPPED);
+  EXPECT_EQ(steps.steps()[4].state, Report::RUNNING);
+  StepProgress standalone("REFINE_CUP", StepProgress::Entry::Standalone);
+  standalone.observe("FIND_WRIST_RIM");
+  standalone.observe("CORRECT_TO_CUP_CENTER");
+  ASSERT_EQ(standalone.steps().size(), 3u);
+  EXPECT_EQ(standalone.steps()[0].state, Report::COMPLETED);
+  EXPECT_EQ(standalone.steps()[1].state, Report::RUNNING);
+}
+
+TEST(StepProgressTest, ReportsTransferredWorkAndOptionalShakeWithoutInventingCompletions) {
+  StepProgress steps("HANDOVER_CUP", StepProgress::Entry::AfterInsert);
+  steps.observe("CUP_HANDOVER_TRANSFER");
+  steps.observe("CUP_HANDOVER_GRASP");
+  steps.observe("receiver_close");
+  ASSERT_EQ(steps.steps().size(), 5u);
+  EXPECT_EQ(steps.steps()[0].state, Report::COMPLETED);
+  EXPECT_EQ(steps.steps()[1].state, Report::COMPLETED);
+  EXPECT_EQ(steps.steps()[2].state, Report::RUNNING);
+  for (bool shake : {false, true}) {
+    StepProgress pour("POUR_CUP");
+    pour.observe("pour_hold");
+    if (shake) pour.observe("pour_shake");
+    pour.observe("pour_return_line");
+    ASSERT_EQ(pour.steps().size(), 6u);
+    EXPECT_EQ(pour.steps()[4].state, shake ? Report::COMPLETED : Report::SKIPPED);
+    EXPECT_EQ(pour.steps().back().state, Report::RUNNING);
+  }
+}
+
+TEST(StepProgressTest, RestartsCupPickOnRecoveryAndRejectsUnknownPhases) {
+  StepProgress steps("PICK_CUP");
+  for (const auto * phase : {"PICK_OPEN", "PICK_OBSERVE", "PICK_CONTINUOUS", "PICK_CLOSE"})
+    steps.observe(phase);
+  steps.observe("PICK_RECOVER_OPEN", "PICK_CLOSE");
+  for (const auto & step : steps.steps()) EXPECT_EQ(step.state, Report::PENDING);
+  steps.observe("PICK_OPEN");
+  EXPECT_EQ(steps.steps().front().state, Report::RUNNING);
+  StepProgress pick("PICK_DYNAMIXEL");
+  pick.observe("APPROACH_BROKEN/2");
+  for (const auto & step : pick.steps()) EXPECT_EQ(step.state, Report::PENDING);
+  EXPECT_TRUE(StepProgress("UNKNOWN").steps().empty());
+}
+
+TEST(StepProgressTest, PickMilestonesSurviveAnEarlyFeedbackRaceAndReselection) {
+  StepProgress pick("PICK_DYNAMIXEL");
+  pick.observe("PICK_PLAN");
+  ASSERT_EQ(pick.steps().size(), 6u);
+  EXPECT_EQ(pick.steps()[0].state, Report::COMPLETED);
+  EXPECT_EQ(pick.steps()[1].state, Report::RUNNING);
+  pick.observe("PICK_RESELECT");
+  EXPECT_EQ(pick.steps()[0].state, Report::RUNNING);
+  EXPECT_EQ(pick.steps()[1].state, Report::PENDING);
+  pick.observe("PICK_HOLD");
+  EXPECT_EQ(pick.steps()[0].state, Report::COMPLETED);
+  EXPECT_EQ(pick.steps()[1].state, Report::COMPLETED);
+  EXPECT_EQ(pick.steps()[2].state, Report::PENDING);
+  pick = StepProgress("PICK_DYNAMIXEL");
+  pick.observe("APPROACH_1/2", {}, true);
+  EXPECT_EQ(pick.steps()[0].state, Report::COMPLETED);
+  EXPECT_EQ(pick.steps()[1].state, Report::COMPLETED);
+  EXPECT_EQ(pick.steps()[2].state, Report::RUNNING);
+  EXPECT_EQ(pick.steps()[3].state, Report::RUNNING);
+}
+
+TEST_F(DemoTest, PickStatusCarriesMergedGripperAndAllPriorStepsInOneMessage) {
+  stall_pick = true;
+  auto goal = send("pick"); ASSERT_TRUE(goal);
+  ASSERT_TRUE(stalled_pick());
+  const auto request = TaskManagerTestAccess::current(*manager);
+  for (const auto * phase : {"PICK_OBSERVE", "PICK_PLAN"})
+    TaskManagerTestAccess::feedback(*manager, request, pick_feedback(phase));
+  TaskManagerTestAccess::feedback(*manager, request,
+      pick_feedback("APPROACH_1/2", {"right_joint", "right_grip"}, {.2, .1}));
+  TaskManagerTestAccess::feedback(*manager, request, pick_feedback("APPROACH_1/2"));
+  const auto merged = TaskManagerTestAccess::progress(*manager);
+  ASSERT_EQ(merged.steps.size(), 6u);
+  EXPECT_EQ(merged.stage, "PICK_DYNAMIXEL");
+  EXPECT_EQ(merged.steps[0].state, Report::COMPLETED);
+  EXPECT_EQ(merged.steps[1].state, Report::COMPLETED);
+  EXPECT_EQ(merged.steps[2].state, Report::RUNNING);
+  EXPECT_EQ(merged.steps[3].state, Report::RUNNING);
+  TaskManagerTestAccess::feedback(*manager, request, pick_feedback("APPROACH_2/2"));
+  EXPECT_EQ(request->steps.steps()[2].state, Report::COMPLETED);
+  TaskManagerTestAccess::feedback(*manager, request, pick_feedback("CLOSE"));
+  msg::DemoStatus::ConstSharedPtr latest;
+  auto sub = node->create_subscription<msg::DemoStatus>("/demo_task_test/status",
+      rclcpp::QoS(1).transient_local(),
+      [&](msg::DemoStatus::ConstSharedPtr s) { latest = s; });
+  TaskManagerTestAccess::published(*manager, 1000ms);
+  for (int i = 0; i < 500 && (!latest || latest->steps.size() < 5 ||
+      latest->steps[4].state != Report::RUNNING); ++i) pump();
+  ASSERT_TRUE(latest);
+  ASSERT_EQ(latest->steps.size(), 6u);
+  for (int i = 0; i < 4; ++i) EXPECT_EQ(latest->steps[i].state, Report::COMPLETED);
+  EXPECT_EQ(latest->steps[4].state, Report::RUNNING);
+  auto picked = std::make_shared<Pick::Result>();
+  picked->success = picked->stop_confirmed = true;
+  pending_pick->succeed(picked);
+  pending_pick.reset();
+  auto result = client->async_get_result(goal); wait(result);
+  for (int i = 0; i < 500 && latest->task_state != "SUCCEEDED"; ++i) pump();
+  EXPECT_EQ(latest->task_state, "SUCCEEDED");
+  EXPECT_TRUE(latest->steps.empty());
+  EXPECT_TRUE(latest->stage.empty());
+}
+
 TEST_F(DemoTest, LiftFeedbackPreparesTheHandoverFirstBundleOnce) {
   stall_pick = true;
   auto goal = send(); ASSERT_TRUE(goal);
@@ -2262,9 +2436,16 @@ TEST_F(DemoPrepareTest, PreparedPickTakeoverRetainsContextAndIdentityWithoutRese
   EXPECT_FALSE(prepared->owned);
   EXPECT_FALSE(prepared->release_sent);
   EXPECT_EQ(picks, 2);
+  for (const auto * phase : {"PICK_OBSERVE", "PICK_PLAN", "PICK_HOLD"})
+    TaskManagerTestAccess::feedback(*manager, prepared, pick_feedback(phase));
+  EXPECT_EQ(TaskManagerTestAccess::progress(*manager).stage, "REFINE_CUP");
   refine->stall = false;
   for (int i = 0; i < 500 && !prepared->owned; ++i) pump();
   ASSERT_TRUE(prepared->owned);
+  const auto taken = TaskManagerTestAccess::progress(*manager);
+  ASSERT_EQ(taken.steps.size(), 6u);
+  EXPECT_EQ(taken.steps[0].state, Report::COMPLETED);
+  EXPECT_EQ(taken.steps[1].state, Report::COMPLETED);
   EXPECT_EQ(TaskManagerTestAccess::current(*manager), prepared);
   EXPECT_TRUE(prepared->id == id);
   EXPECT_FALSE(prepared->early);

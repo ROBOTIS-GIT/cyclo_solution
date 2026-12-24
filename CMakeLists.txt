@@ -51,6 +51,7 @@ rosidl_generate_interfaces(
   "action/Handover.action"
   "action/RunDemo.action"
   "action/ApproachCup.action"
+  "msg/DemoStepStatus.msg"
   "msg/DemoStatus.msg"
   "msg/CupObservation.msg"
   DEPENDENCIES
@@ -65,6 +66,7 @@ add_library(
   src/runtime/config.cpp
   src/runtime/speeds.cpp
   src/runtime/state/robot_context.cpp
+  src/runtime/state/step_progress.cpp
   src/runtime/state/cup_observations.cpp
   src/runtime/state/head_cup_tracker.cpp
   src/runtime/state/joint_feedback.cpp

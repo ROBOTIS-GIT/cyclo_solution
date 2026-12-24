@@ -1,4 +1,5 @@
 #include "demo_1f/tasks/task_manager.hpp"
+#include <cctype>
 
 namespace demo_1f {
 namespace {
@@ -83,6 +84,10 @@ rclcpp_action::Server<TaskManager::ApproachAction>::SharedPtr TaskManager::make_
           handle->abort(result);
           return;
         }
+        auto stage = name.substr(name.find('/') == 0 ? 1 : 0);
+        for (auto & ch : stage) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        context_.begin_steps(request->execute ?
+            StepProgress(stage, StepProgress::Entry::Standalone) : StepProgress{});
         if (shutdown_requested_ ||
             !module.start(request->arm, request->cup_id, reason, request->execute)) {
           auto result = std::make_shared<ApproachAction::Result>();

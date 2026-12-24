@@ -94,6 +94,22 @@ void RobotContext::set_phase(const std::string & phase, const std::string & comp
   std::lock_guard<std::mutex> lock(mutex_);
   state_.phase = phase;
   state_.last_completed_step = completed;
+  steps_.observe(phase, completed);
+}
+
+void RobotContext::begin_steps(StepProgress steps) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  steps_ = std::move(steps);
+}
+
+void RobotContext::skip_step(const std::string & name) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  steps_.skip(name);
+}
+
+std::vector<StepProgress::Step> RobotContext::steps() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return steps_.steps();
 }
 
 void RobotContext::set_execution(const ExecutionResult & result) {

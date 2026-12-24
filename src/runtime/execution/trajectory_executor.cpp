@@ -235,6 +235,7 @@ bool TrajectoryExecutor::start(const Step & step) {
   }
   if (gripper_already_at_target(step)) {
     // Nothing to move: a gripper goal would still take its minimum duration.
+    context_.skip_step(step.name);
     op->result = {ExecutionState::Succeeded, "", "Gripper already at target; nothing sent"};
     RCLCPP_INFO(node_.get_logger(), "Step %s skipped: gripper already at target", step.name.c_str());
     publish_state();

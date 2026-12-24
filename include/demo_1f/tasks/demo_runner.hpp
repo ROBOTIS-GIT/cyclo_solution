@@ -1,5 +1,7 @@
 #pragma once
 #include "demo_1f/action/run_demo.hpp"
+#include "demo_1f/msg/demo_status.hpp"
+#include "demo_1f/runtime/state/step_progress.hpp"
 #include "demo_1f/motions/common/cup_motion.hpp"
 #include "demo_1f/motions/handover/handover_motion.hpp"
 #include "demo_1f/motions/initial/initial_pose_motion.hpp"
@@ -57,6 +59,7 @@ public:
   void request_stop();
   void drop_checkpoint() { demo_resumable_ = false; } // The only way in from outside the demo.
   bool active() const { return demo_goal_ != nullptr; }
+  void describe_progress(msg::DemoStatus & status) const;
   bool stopping() const { return demo_goal_ && demo_cancel_requested_; }
   bool unsettled() const { return pick_client_->unsettled(); }
   bool demo_busy() const;
@@ -89,6 +92,8 @@ private:
   // A pick request with the demo's notes on it. Every request the demo sends is one.
   struct DemoPickRequest : PickClient::Request {
     using Request::Request;
+    // A prepared pick can report phases before its turn in the main sequence.
+    StepProgress steps{"PICK_DYNAMIXEL"};
     bool owned{false}; // PICK_DYNAMIXEL has taken over this request.
     bool early{false}; // REFINE_CUP requested this pick before stage takeover; a cancel clears it.
     bool held_at_entry{false};
