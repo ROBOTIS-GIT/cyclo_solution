@@ -14,7 +14,7 @@ from cv_bridge import CvBridge
 from demo_perception.depth import depth_meters, filter_depth, gray_depth
 from demo_perception.viewer_http import make_handler
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 from wrist_cup_geometry import cup_candidates
@@ -69,6 +69,12 @@ class Viewer(Node):
             Image, "/wrist_cup_init/image", self.init_image, qos_profile_sensor_data
         )
         self.create_subscription(String, "/wrist_cup_init/status", self.init_status, 1)
+        # Last cell plan: the merged cell direction, the chosen grasp and the planner's answer.
+        self.grasp = {"jpeg": None, "received": None, "detail": "셀 집기 계획 대기", "planned": None}
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        grasp_topic = "/ffw_grasp/right_wrist/debug_"
+        self.create_subscription(Image, grasp_topic + "image", self.grasp_image, latched)
+        self.create_subscription(String, grasp_topic + "info", self.grasp_info, latched)
         self.filtered_publisher = self.create_publisher(
             Image, "~/left/depth_filtered", qos_profile_sensor_data
         )
@@ -107,6 +113,16 @@ class Viewer(Node):
     def init_status(self, message):
         with self.lock:
             self.init["detail"] = message.data
+
+    def grasp_image(self, message):
+        ok, jpeg = cv2.imencode(".jpg", self.bridge.imgmsg_to_cv2(message, "bgr8"))
+        if ok:
+            with self.lock:
+                self.grasp.update(jpeg=jpeg.tobytes(), received=time.monotonic())
+
+    def grasp_info(self, message):
+        with self.lock:
+            self.grasp.update(detail=message.data, planned=time.monotonic())
 
     def camera_info(self, message):
         with self.lock:
@@ -310,6 +326,14 @@ class Viewer(Node):
                     "has_image": self.init["jpeg"] is not None,
                     "detail": self.init["detail"],
                     "age": None if self.init["received"] is None else now - self.init["received"],
+                },
+                "grasp": {
+                    "has_image": self.grasp["jpeg"] is not None,
+                    "detail": self.grasp["detail"],
+                    "age": None if self.grasp["received"] is None else now - self.grasp["received"],
+                    "plan_age": None
+                    if self.grasp["planned"] is None
+                    else now - self.grasp["planned"],
                 },
                 "candidate": {
                     **{k: v for k, v in self.candidate.items() if k not in ("jpeg", "received")},

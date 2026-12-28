@@ -11,7 +11,7 @@ from ffw_grasp.grasp_planner import (
     finger_blocks, finger_space, fit_basket, force_dip, forced_tip_height, FREE, grip_depth, GraspParams,
     in_boxes, is_standing, LYING_BLOCKED, lying_width, matrix_to_quat, merge_planes, merge_targets, narrowed, near_any,
     neighbor_targets, object_box, OCCUPIED, opening_params, pick_object, pick_target,
-    plan_grasp, preference,
+    plan_grasp, plane_angles, preference,
     quat_to_matrix, rank_objects, rolled_blocks, scene_points, Target, tip_height_for, top_faces, UNKNOWN, UP,
     unseen_share, upright_reach, veil_pixels, WALL, wall_gaps, wall_points)
 from ffw_vision.blob_detector import normalize_angle
@@ -202,6 +202,20 @@ class TestPlanGrasp(unittest.TestCase):
         g = scene.plan(target, samples=[frames[i] for i in kept])
         self.assertAlmostEqual(g.chosen.grip, 0.034, delta=0.0005)
         self.assertGreater(abs(g.axis @ scene.direction(10.0)), math.cos(math.radians(1)))
+
+    def test_both_sides_of_a_standing_box_agree_on_the_plane(self):
+        # the tilted view shows the two sides of one top face far from 90 deg apart
+        scene = Scene()
+        view = (K, scene.d, scene.n, scene.plane_d)
+        frames = [scene.target(0.0, 0.0, 0.034, 0.0285, angle, 0.050, math.pi / 2, 'standing')
+                  for angle in [30.0] * 5 + [120.0] * 5]
+        with self.assertRaisesRegex(ValueError, 'angles disagree'):
+            merge_targets(frames, 3.0, 7, 0.044)
+        merged, kept = merge_targets(frames, 3.0, 7, 0.044, angles=plane_angles(frames, *view))
+        self.assertEqual(len(kept), 10)
+        self.assertIn(merged.angle, [t.angle for t in frames])
+        self.assertEqual(list(neighbor_targets([(frames, [])], 3.0, 7, 0.044, 20.0)), [])
+        self.assertEqual(list(neighbor_targets([(frames, [])], 3.0, 7, 0.044, 20.0, view)), [1])
 
     def test_known_size_widens_an_eroded_measurement(self):
         scene = Scene()

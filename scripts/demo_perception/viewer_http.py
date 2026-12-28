@@ -30,6 +30,13 @@ def make_handler(viewer):
                     self.send_error(503, "Waiting for initial-pose cup image")
                     return
                 mime = "image/jpeg"
+            elif path == "/depth/right_grasp.jpg":
+                with viewer.lock:
+                    content = viewer.grasp["jpeg"]
+                if content is None:
+                    self.send_error(503, "Waiting for a cell plan")
+                    return
+                mime = "image/jpeg"
             elif path == "/depth/left_candidate.jpg":
                 with viewer.lock:
                     content = viewer.candidate["jpeg"]

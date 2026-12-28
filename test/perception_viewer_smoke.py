@@ -14,6 +14,7 @@ import numpy as np
 import rclpy
 from cv_bridge import CvBridge
 from sensor_msgs.msg import CameraInfo
+from std_msgs.msg import String
 
 assert os.environ.get("DEMO_ISOLATED_TEST") == "1"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -41,6 +42,16 @@ try:
     except HTTPError as error:
         assert error.code == 503
     bridge = CvBridge()
+    with urlopen(base + "/all", timeout=3) as response:
+        assert b"right_grasp.jpg" in response.read()
+    assert not status["grasp"]["has_image"] and status["grasp"]["plan_age"] is None
+    viewer.grasp_image(bridge.cv2_to_imgmsg(np.zeros((24, 32, 3), np.uint8), "bgr8"))
+    viewer.grasp_info(String(data="12:00:00 OK\nlying"))
+    with urlopen(base + "/status", timeout=3) as response:
+        grasp = json.load(response)["grasp"]
+    assert grasp["has_image"] and grasp["detail"].endswith("lying") and grasp["plan_age"] < 5
+    with urlopen(base + "/depth/right_grasp.jpg", timeout=3) as response:
+        assert response.read().startswith(b"\xff\xd8")
     viewer.depth_image(
         "head",
         bridge.cv2_to_imgmsg(

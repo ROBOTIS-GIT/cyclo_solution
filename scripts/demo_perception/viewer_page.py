@@ -1,22 +1,31 @@
 """Browser layout; contains no ROS or robot logic."""
 
-# /all: initial-pose cup image next to the DYNAMIXEL viewer (dynamixel_port default 8767).
+# /all: initial-pose cup image next to the DYNAMIXEL viewer (dynamixel_port default 8767)
+# and the last cell plan (dimmed when that plan ended without an image).
 ALL_HTML = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <title>Demo viewers</title>
 <style>body{background:#151b25;color:#e6edf3;font:16px system-ui;margin:0;display:grid;
 grid-template-columns:1fr 1fr;grid-template-rows:100vh;gap:8px}
 section{display:flex;flex-direction:column;min-width:0;min-height:0}h2{font-size:18px;margin:8px}
 #init_info{margin:0 8px 8px}img{width:100%;min-height:0;object-fit:contain;object-position:top}
-iframe{flex:1;border:0}</style>
+iframe{flex:1;border:0}#grasp{max-height:38vh}
+#grasp_info{margin:0 8px 8px;white-space:pre-wrap;font-size:13px;max-height:14vh;overflow:auto}</style>
 <section><h2>컵 인식 (초기 자세 왼손)</h2><div id="init_info">연결 중…</div>
 <img id="init" alt="초기 자세 컵 위치 대기"></section>
-<section><h2>DYNAMIXEL 인식</h2><iframe id="dxl"></iframe></section>
+<section><h2>DYNAMIXEL 인식 (사진 1장마다)</h2><iframe id="dxl"></iframe>
+<h2>셀 집기 계획 (10장을 합친 결과) <small id="grasp_age"></small></h2>
+<div id="grasp_info">대기 중</div><img id="grasp" alt="메뉴 2 계획 대기"></section>
 <script>
 document.getElementById('dxl').src='http://'+location.hostname+':8767/';
 async function update(){try{
- const s=(await (await fetch('/status',{cache:'no-store'})).json()).init;
+ const all=await (await fetch('/status',{cache:'no-store'})).json(), s=all.init, g=all.grasp;
  document.getElementById('init_info').textContent=s.detail+(s.age!==null && s.age>2?' ⚠ 오래됨':'');
  if(s.has_image) document.getElementById('init').src='/depth/left_init.jpg?t='+Date.now();
+ const img=document.getElementById('grasp');
+ document.getElementById('grasp_info').textContent=g.detail;
+ document.getElementById('grasp_age').textContent=g.plan_age===null?'':g.plan_age.toFixed(0)+'초 전';
+ img.style.opacity=g.plan_age!==null && g.age>g.plan_age+1?0.3:1;
+ if(g.has_image) img.src='/depth/right_grasp.jpg?t='+Date.now();
  }catch(e){document.getElementById('init_info').textContent='뷰어 연결 끊김';}
  setTimeout(update,500);}update();</script></html>"""
 

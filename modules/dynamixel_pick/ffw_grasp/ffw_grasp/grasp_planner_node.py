@@ -8,8 +8,8 @@ from ffw_grasp.grasp_check import grasp_shares, GraspCheckParams
 from ffw_grasp.grasp_planner import (
     add_time, basket_core, boxes_outside, ceiling_stats, depth_only_neighbors, fit_basket, force_dip, GraspParams,
     in_boxes, is_standing, matrix_to_quat, merge_planes, merge_targets, near_any, neighbor_targets,
-    object_box, on_plane, pick_target, plan_grasp, preference, quat_to_matrix, rank_objects,
-    scene_points, STATES, Target)
+    object_box, on_plane, pick_target, plan_grasp, plane_angles, preference, quat_to_matrix,
+    rank_objects, scene_points, STATES, Target)
 from ffw_grasp.frame_select import select_buffered
 from ffw_grasp.overlay import draw_basket, draw_grasp
 from ffw_vision.camera_config import declare_camera_parameters, load_camera_config
@@ -30,7 +30,7 @@ from rclpy.qos import DurabilityPolicy, qos_profile_sensor_data, QoSProfile
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
-from std_msgs.msg import Float64, Float64MultiArray
+from std_msgs.msg import Float64, Float64MultiArray, String
 from std_srvs.srv import Trigger
 import tf2_ros
 from visualization_msgs.msg import Marker, MarkerArray
@@ -264,6 +264,7 @@ class GraspPlannerNode(Node):
         self.hover_pub = self.create_publisher(PoseStamped, 'hover_pose', LATCHED)
         self.opening_pub = self.create_publisher(Float64, 'gripper_opening', LATCHED)
         self.debug_pub = self.create_publisher(Image, 'debug_image', LATCHED)
+        self.text_pub = self.create_publisher(String, 'debug_info', LATCHED)  # last plan's answer
         self.basket_pub = self.create_publisher(PoseStamped, 'basket_pose', LATCHED)
         self.table_pub = self.create_publisher(PoseStamped, 'table_pose', LATCHED)
         self.object_pub = self.create_publisher(PoseStamped, 'object_pose', LATCHED)
@@ -364,6 +365,9 @@ class GraspPlannerNode(Node):
             response.success = False
             response.message = f'{kind}: {len(frames)} frames: {error}'
             self.get_logger().warn(response.message)
+        self.text_pub.publish(String(
+            data=f"{time.strftime('%H:%M:%S')} {'OK' if response.success else 'FAILED'}\n"
+                 + response.message.replace('; ', '\n')))
         self.get_logger().info(timing_summary(collect, len(frames), compute, self.timings,
                                               self.grasp_timings, self.check_timings,
                                               len(buffered)))
@@ -466,8 +470,10 @@ class GraspPlannerNode(Node):
         order = f'standing first, then {then}' if self.standing_first else then
         # Use only this plan's observations. A skipped cell is still an obstacle.
         start = time.perf_counter()
+        plane = merge_planes([frame[0].support_plane for frame in used])
         stable = neighbor_targets(ranked, self.max_center_jitter_px, self.min_frames,
-                                  self.standing_min_height, self.angle_agree_deg)
+                                  self.standing_min_height, self.angle_agree_deg,
+                                  (info.k, info.d, *plane))
         depth_neighbors = depth_only_neighbors(ranked, stable)
         add_time(self.timings, 'neighbors', start)
 
@@ -554,7 +560,9 @@ class GraspPlannerNode(Node):
         start = time.perf_counter()
         planes = [frame[0].support_plane for frame in used]
         target, kept = merge_targets(targets, self.max_center_jitter_px, self.min_frames,
-                                     self.standing_min_height, self.angle_agree_deg)
+                                     self.standing_min_height, self.angle_agree_deg,
+                                     angles=plane_angles(targets, info.k, info.d,
+                                                         *merge_planes(planes)))
         plane = merge_planes([planes[i] for i in kept])
         kept_frames = [used[i] for i in kept]
         first, last = kept_frames[0][0].header, kept_frames[-1][0].header
@@ -683,7 +691,9 @@ class GraspPlannerNode(Node):
                 # scene box: the largest angle group even when too few agree
                 target, kept = merge_targets(targets, self.max_center_jitter_px,
                                              self.min_frames, self.standing_min_height,
-                                             self.angle_agree_deg, strict_angle=False)
+                                             self.angle_agree_deg, strict_angle=False,
+                                             angles=plane_angles(targets, info.k, info.d,
+                                                                 normal, plane_d))
             except ValueError:
                 unboxed['frames disagree'] += 1
                 continue
