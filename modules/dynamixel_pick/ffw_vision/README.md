@@ -317,6 +317,11 @@ source /workspace/vision_ws/install/setup.bash
 
 데모 통합 기본값은 `dynamixel_basket_hybrid.yaml`이며 `dynamixel_obb_s640.pt`도 함께 사용합니다.
 
+윗면 방향은 같은 파일의 `hybrid_orientation_method`로 고릅니다. `rectangle_fit`(기본)은 실제 치수 사각형을 전체
+방향에서 맞추고(`rectangle_fit.py`), `legacy`는 Seg 에지 투표를 OBB 각도 ±25° 안에서 씁니다.
+`rectangle_fit`이면 `debug_info`에 물체별 기존/신규 방향, 점수, 신뢰도, 처리 시간이 나옵니다.
+두 방식 비교: `python3 tools/compare_orientation.py` (합성 장면, 저장 프레임은 `--frames`, `--labels`).
+
 TensorRT: 데모 컨테이너에서 `tools/build_engines.sh`를 한 번 실행하면 설치된 `.pt` 옆에 FP16 `.engine`과
 `.engine.sha256`이 생기고, `object_detector`는 해시가 그 `.pt`와 맞을 때만 엔진을 씁니다(아니면 `.pt`, 시작 로그에 이유).
 엔진은 Jetson·TensorRT 버전 전용이라 git에 넣지 않습니다. `.pt`를 다시 학습하면 엔진도 다시 만듭니다.
