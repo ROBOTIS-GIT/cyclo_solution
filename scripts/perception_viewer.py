@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only, dependency-light browser viewer for the isolated perception test."""
 
+import json
 import math
 import signal
 import threading
@@ -70,7 +71,7 @@ class Viewer(Node):
         )
         self.create_subscription(String, "/wrist_cup_init/status", self.init_status, 1)
         # Last cell plan: the merged cell direction, the chosen grasp and the planner's answer.
-        self.grasp = {"jpeg": None, "received": None, "detail": "셀 집기 계획 대기", "planned": None}
+        self.grasp = {"jpeg": None, "received": None, "plan": None, "planned": None}
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         grasp_topic = "/ffw_grasp/right_wrist/debug_"
         self.create_subscription(Image, grasp_topic + "image", self.grasp_image, latched)
@@ -122,7 +123,7 @@ class Viewer(Node):
 
     def grasp_info(self, message):
         with self.lock:
-            self.grasp.update(detail=message.data, planned=time.monotonic())
+            self.grasp.update(plan=json.loads(message.data), planned=time.monotonic())
 
     def camera_info(self, message):
         with self.lock:
@@ -329,7 +330,7 @@ class Viewer(Node):
                 },
                 "grasp": {
                     "has_image": self.grasp["jpeg"] is not None,
-                    "detail": self.grasp["detail"],
+                    "plan": self.grasp["plan"],
                     "age": None if self.grasp["received"] is None else now - self.grasp["received"],
                     "plan_age": None
                     if self.grasp["planned"] is None

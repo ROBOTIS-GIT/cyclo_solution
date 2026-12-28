@@ -18,7 +18,7 @@ def draw_box(image, center, axis, normal, half_along, half_across, color, thickn
     cv2.polylines(image, [pixels], True, color, thickness)
 
 
-def draw_grasp(image, grasp, k, d, params, text):
+def draw_grasp(image, grasp, k, d, params):
     """Green = top face; finger spaces at tip height (and 5 cm up when tilted):
     cyan = chosen, red = blocked (red dots = the scene points blocking it), gray = free."""
     out = image.copy()
@@ -45,8 +45,6 @@ def draw_grasp(image, grasp, k, d, params, text):
                          params.finger_width / 2, color, 1, k, d)
     u, v = project([grasp.center], k, d)[0]
     cv2.circle(out, (int(round(u)), int(round(v))), 2, CHOSEN, -1)
-    cv2.putText(out, text, (3, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1,
-                cv2.LINE_AA)
     return out
 
 

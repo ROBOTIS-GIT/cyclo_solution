@@ -1,32 +1,70 @@
 """Browser layout; contains no ROS or robot logic."""
 
-# /all: initial-pose cup image next to the DYNAMIXEL viewer (dynamixel_port default 8767)
-# and the last cell plan (dimmed when that plan ended without an image).
+# /all: three images at full screen height, no scrolling. Turned 90 deg CCW like the web panel
+# (the text drawn in them reads upright, the robot is at the bottom). Text opens on click.
+# Live cells come from dynamixel_port's default 8767; a plan without an image dims the last one.
 ALL_HTML = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <title>Demo viewers</title>
-<style>body{background:#151b25;color:#e6edf3;font:16px system-ui;margin:0;display:grid;
-grid-template-columns:1fr 1fr;grid-template-rows:100vh;gap:8px}
-section{display:flex;flex-direction:column;min-width:0;min-height:0}h2{font-size:18px;margin:8px}
-#init_info{margin:0 8px 8px}img{width:100%;min-height:0;object-fit:contain;object-position:top}
-iframe{flex:1;border:0}#grasp{max-height:38vh}
-#grasp_info{margin:0 8px 8px;white-space:pre-wrap;font-size:13px;max-height:14vh;overflow:auto}</style>
-<section><h2>컵 인식 (초기 자세 왼손)</h2><div id="init_info">연결 중…</div>
-<img id="init" alt="초기 자세 컵 위치 대기"></section>
-<section><h2>DYNAMIXEL 인식 (사진 1장마다)</h2><iframe id="dxl"></iframe>
-<h2>셀 집기 계획 (10장을 합친 결과) <small id="grasp_age"></small></h2>
-<div id="grasp_info">대기 중</div><img id="grasp" alt="메뉴 2 계획 대기"></section>
+<style>html,body{height:100%;margin:0;overflow:hidden}
+body{background:#0b0f15;color:#e6edf3;font:16px system-ui;display:grid;gap:4px;justify-content:center;
+grid-template:100%/repeat(3,min((100% - 8px)/3,56.7vh))}
+section{position:relative;overflow:hidden;container-type:size}
+img{position:absolute;top:50%;left:50%;width:100cqh;height:100cqw;object-fit:contain;
+transform:translate(-50%,-50%) rotate(-90deg)}
+details{position:absolute;left:8px;right:8px;bottom:8px}
+summary{width:max-content;max-width:100%;box-sizing:border-box;padding:4px 12px;border-radius:16px;
+background:#0b0f15cc;cursor:pointer;font-weight:600}
+details[open]{background:#0b0f15e6;border-radius:12px;max-height:70%;overflow:auto}
+.text{padding:4px 14px 12px;line-height:1.5}.ok{color:#4ade80}.bad{color:#f87171}.old{color:#fbbf24}
+#rows{display:grid;grid-template-columns:max-content 1fr;gap:2px 14px}
+#rows b,.note{color:#a9bacb;font-weight:400}</style>
+<section><img id="cell" alt=""><details><summary>셀 인식</summary>
+<div class="text">실시간 영상입니다. 사진 1장마다 계산해서 네모가 흔들릴 수 있습니다.</div></details></section>
+<section><img id="grasp" alt=""><details><summary>집기 계획 <span id="result">대기</span></summary>
+<div class="text"><div id="rows">메뉴 2를 실행하면 나옵니다.</div>
+<div class="note"><span id="grasp_age"></span>초록 셀 · 하늘 손가락 · 빨강 막힌 자리</div></div></details></section>
+<section><img id="init" alt=""><details><summary>컵 <span id="init_old" class="old"></span></summary>
+<div class="text" id="init_info">연결 중…</div></details></section>
 <script>
-document.getElementById('dxl').src='http://'+location.hostname+':8767/';
+const $=id=>document.getElementById(id);
+const KIND={empty:'셀이 보이지 않음',unsure:'셀은 보이지만 쓸 수 없음',view:'카메라·입력 문제',
+ skipped:'팔 경로가 없던 셀만 남음',objects:'잡을 수 있는 셀 없음'};
+const WHY=[['angles disagree','사진마다 방향이 다름'],['frames agree','셀이 움직였거나 높이가 불안정'],
+ ['skipped at','팔 경로 없음'],['detected cell overlaps','옆 셀과 겹침'],
+ ['insufficient grip','가려진 쪽 때문에 깊이 부족'],['too wide','벌림 폭 부족'],
+ ['body blocked','그리퍼 몸통이 걸림'],['A blocked','손가락 자리가 막힘'],['B blocked','손가락 자리가 막힘']];
+const POSE={lying:'누움',standing:'세움'}, SIDE={A:'짧은 변 (A)',B:'긴 변 (B)'};
+function rows(p){
+ const g=p.grasp;
+ if(p.ok && g) return [['셀',`${POSE[g.pose]||g.pose} · ${g.size_mm.join('×')} mm · 높이 ${g.height_mm} mm`],
+  ['잡는 쪽',(SIDE[g.side]||g.side)+(g.forced?' · 옆 셀에 닿을 수 있음':'')],
+  ['벌림 / 기울기',`${g.open_mm} mm / ${g.tilt_deg}°`+(g.roll_deg?` · 옆 ${g.roll_deg}°`:'')],
+  ['손목 회전',`${g.turn_deg}°`],['위치 x y z',g.xyz.map(v=>v.toFixed(3)).join('  ')+' m'],
+  ['사용한 사진',g.frames]];
+ const cells=p.message.split(/(?=#\\d+ (?:lying|standing|only|angles|skipped))/).slice(1);
+ if(!cells.length) return [['내용',p.message.slice(0,160)]];
+ return cells.slice(0,6).map(c=>{const t=c.split(' neighbors ')[0], n=t.match(/^#\\d+/)[0],
+  w=WHY.filter(x=>t.includes(x[0])).map(x=>x[1]);
+  return [`셀 ${n} ${t.includes(' standing ')?'세움':t.includes(' lying ')?'누움':''}`,
+   [...new Set(w)].join(', ')||t.slice(0,80)];});}
+function show(p){
+ $('result').textContent=p.ok?'성공':'실패';
+ $('result').className=p.ok?'ok':'bad';
+ const why=p.ok?[]:[['결과',KIND[p.message.split(':')[0]]||'실패']];
+ $('rows').replaceChildren(...why.concat(rows(p)).flatMap(([k,v])=>{
+  const a=document.createElement('b'), b=document.createElement('span');a.textContent=k;b.textContent=v;return [a,b];}));}
+function live(img,url,wait){  // next frame only after the last one arrived
+ img.onload=()=>{img.style.visibility='visible';setTimeout(next,wait);};
+ img.onerror=()=>{img.style.visibility='hidden';setTimeout(next,1000);};
+ const next=()=>{img.src=url+'?t='+Date.now();};next();}
+live($('cell'),'http://'+location.hostname+':8767/frame',150);
+live($('init'),'/depth/left_init.jpg',500);live($('grasp'),'/depth/right_grasp.jpg',500);
 async function update(){try{
  const all=await (await fetch('/status',{cache:'no-store'})).json(), s=all.init, g=all.grasp;
- document.getElementById('init_info').textContent=s.detail+(s.age!==null && s.age>2?' ⚠ 오래됨':'');
- if(s.has_image) document.getElementById('init').src='/depth/left_init.jpg?t='+Date.now();
- const img=document.getElementById('grasp');
- document.getElementById('grasp_info').textContent=g.detail;
- document.getElementById('grasp_age').textContent=g.plan_age===null?'':g.plan_age.toFixed(0)+'초 전';
- img.style.opacity=g.plan_age!==null && g.age>g.plan_age+1?0.3:1;
- if(g.has_image) img.src='/depth/right_grasp.jpg?t='+Date.now();
- }catch(e){document.getElementById('init_info').textContent='뷰어 연결 끊김';}
+ $('init_info').textContent=s.detail;$('init_old').textContent=s.age!==null && s.age>2?'이전 영상':'';
+ if(g.plan){show(g.plan);$('grasp_age').textContent=g.plan.time+' ('+g.plan_age.toFixed(0)+'초 전) · ';
+  $('grasp').style.opacity=g.age===null||g.age>g.plan_age+1?0.3:1;}
+ }catch(e){$('init_old').textContent='연결 끊김';}
  setTimeout(update,500);}update();</script></html>"""
 
 HTML ="""<!doctype html><html lang="ko"><meta charset="utf-8">

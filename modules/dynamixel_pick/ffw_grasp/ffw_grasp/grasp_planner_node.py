@@ -1,5 +1,7 @@
 from collections import Counter, deque
+import json
 import math
+import re
 import threading
 import time
 import warnings
@@ -146,22 +148,26 @@ def grasp_summary(g):
             + neighbor_summary(g))
 
 
+def plan_info(ok, message, grasp):
+    """The last plan for the viewer (JSON). grasp: the published one, None = nothing to show."""
+    info = {'time': time.strftime('%H:%M:%S'), 'ok': ok, 'message': message}
+    if grasp is not None and grasp.chosen is not None:
+        c, frames = grasp.chosen, re.search(r'frames (\d+/\d+)', message)
+        info['grasp'] = {
+            'pose': grasp.target.pose_label, 'height_mm': round(grasp.target.top_height * 1000),
+            'size_mm': [round(grasp.length_m * 1000), round(grasp.width_m * 1000)],
+            'side': c.name, 'open_mm': round(c.opening * 1000),
+            'tilt_deg': round(math.degrees(c.tilt)), 'roll_deg': round(math.degrees(c.roll)),
+            'turn_deg': round(math.degrees(grasp.wrist_turn)), 'forced': c.forced,
+            'xyz': [round(float(v), 3) for v in grasp.position],
+            'frames': frames[1] if frames else ''}
+    return json.dumps(info)
+
+
 def bias_summary(p):
     return (f'tip below ee {p.tip_below_end_effector * 1000:.0f}mm, camera bias x/y/z'
             f' {p.camera_x_bias * 1000:+.0f}/{p.camera_y_bias * 1000:+.0f}/'
             f'{p.camera_z_bias * 1000:+.0f}mm, arm z bias {p.arm_z_bias * 1000:+.0f}mm')
-
-
-def overlay_text(g):
-    if g.chosen is None:
-        return g.reason
-    return (f'{g.target.pose_label} {g.chosen.name} open {g.chosen.opening * 1000:.0f}mm'
-            f' tilt {math.degrees(g.chosen.tilt):.0f}'
-            + (f' roll {math.degrees(g.chosen.roll):+.0f}' if g.chosen.roll else '')
-            + f' turn {math.degrees(g.wrist_turn):+.0f}deg'
-            + (f' centered-{g.chosen.name}' if g.chosen.vertical_retry else '')
-            + (' shallow' if g.chosen.shallow else '')
-            + (' forced' if g.chosen.forced else ''))
 
 
 PLAN_STEPS = ('neighbors', 'object', 'depth', 'basket', 'grasp', 'publish')  # plan_object, publish_object
@@ -339,6 +345,7 @@ class GraspPlannerNode(Node):
     def on_plan(self, request, response):
         self.timings, self.grasp_timings, self.check_timings = {}, {}, {}
         self.depth_of = {}
+        self.shown = None
         start = time.perf_counter()
         buffered = self.buffered_frames()
         with self.lock:
@@ -365,9 +372,8 @@ class GraspPlannerNode(Node):
             response.success = False
             response.message = f'{kind}: {len(frames)} frames: {error}'
             self.get_logger().warn(response.message)
-        self.text_pub.publish(String(
-            data=f"{time.strftime('%H:%M:%S')} {'OK' if response.success else 'FAILED'}\n"
-                 + response.message.replace('; ', '\n')))
+        self.text_pub.publish(String(data=plan_info(response.success, response.message,
+                                                    self.shown)))
         self.get_logger().info(timing_summary(collect, len(frames), compute, self.timings,
                                               self.grasp_timings, self.check_timings,
                                               len(buffered)))
@@ -618,12 +624,13 @@ class GraspPlannerNode(Node):
     def publish_object(self, grasp, summary, basket, plane, rotation, translation, stamp,
                        color, xy):
         """Scene and debug image of one planned object; with a grasp also its poses."""
+        self.shown = grasp
         info = self.camera_info
         basket = basket[0]
         self.publish_scene(grasp, basket, plane, rotation, translation, stamp)
         color, image = color
         if image is not None:
-            out = draw_grasp(image, grasp, info.k, info.d, self.params, overlay_text(grasp))
+            out = draw_grasp(image, grasp, info.k, info.d, self.params)
             if basket is not None:
                 out = draw_basket(out, basket, plane[0], info.k, info.d, self.params)
             self.debug_pub.publish(image_msg(color.header, out))

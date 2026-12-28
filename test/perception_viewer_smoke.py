@@ -46,10 +46,10 @@ try:
         assert b"right_grasp.jpg" in response.read()
     assert not status["grasp"]["has_image"] and status["grasp"]["plan_age"] is None
     viewer.grasp_image(bridge.cv2_to_imgmsg(np.zeros((24, 32, 3), np.uint8), "bgr8"))
-    viewer.grasp_info(String(data="12:00:00 OK\nlying"))
+    viewer.grasp_info(String(data='{"ok": true, "message": "lying"}'))
     with urlopen(base + "/status", timeout=3) as response:
         grasp = json.load(response)["grasp"]
-    assert grasp["has_image"] and grasp["detail"].endswith("lying") and grasp["plan_age"] < 5
+    assert grasp["has_image"] and grasp["plan"]["ok"] and grasp["plan_age"] < 5
     with urlopen(base + "/depth/right_grasp.jpg", timeout=3) as response:
         assert response.read().startswith(b"\xff\xd8")
     viewer.depth_image(
