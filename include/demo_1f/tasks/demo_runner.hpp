@@ -6,7 +6,7 @@
 #include "demo_1f/motions/handover/handover_motion.hpp"
 #include "demo_1f/motions/initial/initial_pose_motion.hpp"
 #include "demo_1f/tasks/demo_flow.hpp"
-#include "demo_1f/tasks/demo_recovery.hpp"
+#include "demo_1f/tasks/recovery/demo_recovery.hpp"
 #include "demo_1f/tasks/demo_run.hpp"
 #include "demo_1f/tasks/fault_latch.hpp"
 #include "demo_1f/tasks/grasp_checker.hpp"
@@ -113,7 +113,7 @@ private:
   void on_pick_result(const PickRequest & request);
   // Right-hand grasp after a pick; never blocks. PICK_DYNAMIXEL waits for it if it may recover.
   std::unique_ptr<GraspChecker> grasp_; // Created where the grasp check parameters were read.
-  // grasp_check.cpp: what the demo does with the check (the empty-grasp recovery).
+  // recovery/grasp_recovery.cpp: what the demo does with the check (the empty-grasp recovery).
   bool grasp_pending() const; // PICK_DYNAMIXEL must wait before it may end.
   void handle_empty_grasp();  // Recover and pick again, or end a single pick (menu 2).
   void forget_empty_grasps();
@@ -177,7 +177,7 @@ private:
   double demo_retry_delay_{1.0}, demo_pick_timeout_{180.0};
   TimePoint demo_stage_started_{};
 
-  // cup_recovery.cpp: REFINE_CUP CUP_MOVED: left arm home holding the cell, new cup, APPROACH_CUP again.
+  // recovery/cup_recovery.cpp: REFINE_CUP CUP_MOVED: left arm home holding the cell, new cup, APPROACH_CUP again.
   struct CupRecovery {
     int number{0};
     std::optional<geometry_msgs::msg::Point> previous; // Saved cup that moved.

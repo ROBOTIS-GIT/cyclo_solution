@@ -7,7 +7,7 @@
 #include "demo_1f/motions/pour/pour_geometry.hpp"
 #include "demo_1f/runtime/execution/trajectory_smoother.hpp"
 #include "demo_1f/runtime/geometry/tcp_roll.hpp"
-#include "demo_1f/tasks/demo_recovery.hpp"
+#include "demo_1f/tasks/recovery/demo_recovery.hpp"
 #include "demo_1f/tasks/task_manager.hpp"
 #include <algorithm>
 #include <functional>
