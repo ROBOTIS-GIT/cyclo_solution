@@ -606,6 +606,22 @@ class TestMerge(unittest.TestCase):
         self.assertEqual(len(kept), 8)
         self.assertEqual(merged.pose_label, 'standing')
 
+    def test_noisy_height_keeps_the_long_side(self):
+        # 80 deg: a mean over the 90 deg period of the noisy frames would fold it to -10
+        angle = math.radians(80)
+        lying = target(angle=angle, height=0.040)
+        noisy = target(angle=angle, pose='standing', period=math.pi / 2, height=0.045)
+        merged, kept = merge_targets([noisy] * 3 + [lying] * 7, 3.0, 7, 0.044)
+        self.assertEqual(kept, list(range(3, 10)))
+        self.assertEqual(merged.angle_period, math.pi)
+        self.assertAlmostEqual(normalize_angle(merged.angle - angle), 0.0)
+        # 6 sure frames, or 7 that disagree on the long side: still unsure, open wide
+        merged, _ = merge_targets([noisy] * 4 + [lying] * 6, 3.0, 7, 0.044)
+        self.assertEqual(merged.angle_period, math.pi / 2)
+        turned = target(angle=angle - math.pi / 2, height=0.040)
+        merged, _ = merge_targets([noisy] * 3 + [lying] * 6 + [turned], 3.0, 7, 0.044)
+        self.assertEqual(merged.angle_period, math.pi / 2)
+
     def test_square_flicker_is_kept_as_unsure(self):
         frames = [target() for _ in range(6)] + [target(period=math.pi / 2)] * 4
         merged, kept = merge_targets(frames, 3.0, 7)

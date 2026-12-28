@@ -369,7 +369,9 @@ def merge_targets(targets, max_jitter, min_count, standing_min_height=0.0,
     the majority label (frames with another one dropped), or with standing_min_height > 0 the
     median top height decides it once and every frame stays (a tilted object near the
     threshold flips between labels). Frames that disagree on near square (a measured ratio near
-    the threshold) are kept: the shorter period says which side is long is unsure.
+    the threshold) are kept: the shorter period says which side is long is unsure. With
+    standing_min_height > 0 they are dropped from a lying object when min_count of the others
+    agree on its long side (one noisy top height must not turn it 90 deg).
     The angle is the mean of the largest group within angle_agree_deg (a mean over sides
     swapped 90 deg lands diagonal); a group under min_count fails unless strict_angle is off.
     """
@@ -393,6 +395,12 @@ def merge_targets(targets, max_jitter, min_count, standing_min_height=0.0,
     period = min(targets[i].angle_period for i in kept)
     if period <= 0:
         raise ValueError('target has no orientation')
+    if standing_min_height > 0 and pose == 'lying':
+        sure = [i for i in kept if targets[i].angle_period >= math.pi - 1e-6]
+        if len(sure) >= min_count and len(angle_majority(
+                [targets[i].angle for i in sure], math.pi,
+                math.radians(angle_agree_deg))) >= min_count:
+            kept, period = sure, math.pi
     agree = angle_majority([targets[i].angle for i in kept], period,
                            math.radians(angle_agree_deg))
     if strict_angle and len(agree) < min_count:
