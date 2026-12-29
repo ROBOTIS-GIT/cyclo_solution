@@ -69,7 +69,8 @@
 | `grasp_pose` | `geometry_msgs/PoseStamped`, `base_frame` 기준 `end_effector_frame` 목표(손끝이 아님, 응답의 `tip z` 가 손끝). stamp = 마지막 관측 촬영 시각 |
 | `hover_pose` | 같은 방향, `hover_height` 위 |
 | `gripper_opening` | `std_msgs/Float64`, 벌림(m). 그리퍼 관절 값으로 바꾸는 것은 아직 없음 |
-| `debug_image` | 마지막 프레임 위에 초록 = 잰 윗면, 하늘색 = 고른 손가락 자리, 빨강 네모 = 막힌 손가락 자리(손끝 높이에서 본 모양만), 빨강 점 = 그 손가락을 막는 장면 점(손가락 위쪽 두꺼운 부분까지 검사), 회색 = 안 고른 자리, 주황 = 바구니 테두리(알려진 크기). 영상에 글은 없다. 막힘 이유는 `plan` 응답과 로그에 `blocked 85 (39-61mm high)` 처럼 막는 점의 높이(탁자 위, 10~90 %)를 함께 — 물체 윗면보다 높으면 벽이나 더 높은 이웃 |
+| `debug_image` | 마지막 프레임 위에 최소형 그리퍼 오버레이를 표시한다: 반투명 초록 = 대상 셀 윗면, 하늘색 패드·U자 브리지·안쪽 화살표 = 선택된 파지 손가락 자리(기울기·롤 반영), 주황색 L자 모서리 = 바구니 테두리, 모두 막힘 시 빨간 표시와 `×`. 초기 발행은 1순위 후보(0번)이며, `selected_option` 수신 시 실제 선택된 후보로 즉시 다시 그려 재발행한다. 영상에 글은 없고 막힘 이유는 `plan` 응답과 로그에 출력한다 |
+| `selected_option` (구독) | `std_msgs/Int32`, `ffw_pick` 이 최종 선택한 `grasp_candidates` 0-based 인덱스. 캐시된 마지막 계획 이미지에 해당 후보의 카메라 좌표계 자세(`GraspOption.candidate`)를 다시 그려 `debug_image` 를 갱신한다 |
 | `basket_pose` | `PoseStamped`, 바구니 바깥 바닥 중심(탁자 평면 위), x = 긴 변, z = 탁자 법선. 카메라 보정값을 뺀 값. stamp 는 `grasp_pose` 와 같음 |
 | `table_pose` | `PoseStamped`, 물체 아래 탁자 평면의 점, z = 법선. 카메라 보정값을 뺀 값 |
 | `object_pose` | `PoseStamped`, 물체 윗면 중심, x = 긴 변, z = 탁자 법선. 카메라 보정값을 뺀 값. **집을 수 없어도(모두 막힘) 발행** — 높이 = `table_pose` 와의 z 차이 (`pick_moveit.py --shake` 가 장면의 물체 상자로 씀) |
