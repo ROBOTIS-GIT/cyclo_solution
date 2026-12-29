@@ -1,18 +1,125 @@
 const commandButtons = [...document.querySelectorAll("button[data-command], button[data-action]")];
+const cellButtons = [...document.querySelectorAll("button[data-command='set_cells']")];
+const rightTabButtons = [...document.querySelectorAll("button[data-right-tab]")];
 const logButtons = [...document.querySelectorAll("[data-log]")];
+const flowNodes = [...document.querySelectorAll(".svg-node")];
 const auth = document.querySelector("#auth");
 const error = document.querySelector("#error");
 const output = document.querySelector("#terminal-output");
 const followButton = document.querySelector("#follow-log");
+const themeButton = document.querySelector("#theme-toggle");
+const fullscreenButton = document.querySelector("#fullscreen-toggle");
+
 const labels = {
   off: "꺼짐", starting: "시작 중", running: "실행 중", stopping: "종료 중", failed: "실패",
   pending: "수락 대기", cancelling: "취소 요청 중", unconfirmed: "정지 또는 실행 상태 미확인",
   cancelled: "취소 완료", succeeded: "완료", rejected: "거절",
 };
-const feeds = ["left", "right"].map(side => ({
-  side, image: document.querySelector("#camera-" + side),
-  note: "#camera-" + side + "-note", url: null, loading: false,
-}));
+
+// Maps DemoStatus.stage (and standalone actions) onto the 8-node cyclic diagram.
+const STAGE_MAP = {
+  PICK_DYNAMIXEL: { idx: 0, id: "01", title: "셀 집기", en: "Pick Dynamixel", arm: "right", armLabel: "오른팔" },
+  HANDOVER: { idx: 1, id: "02", title: "셀 넘기기", en: "Cell Handover", arm: "both", armLabel: "오른팔 → 왼팔" },
+  APPROACH_CUP: { idx: 2, id: "03", title: "컵에 셀 담기", en: "Approach Cup", arm: "left", armLabel: "왼팔" },
+  REFINE_CUP: { idx: 2, id: "03", title: "컵에 셀 담기", en: "Refine & Place Cell", arm: "left", armLabel: "왼팔" },
+  PICK_CUP: { idx: 3, id: "04", title: "컵 집기", en: "Pick Cup", arm: "left", armLabel: "왼팔" },
+  HANDOVER_CUP: { idx: 4, id: "05", title: "컵 넘기기", en: "Cup Handover", arm: "both", armLabel: "왼팔 → 오른팔" },
+  POUR_CUP: { idx: 5, id: "06", title: "바구니에 붓기", en: "Pour into Basket", arm: "right", armLabel: "오른팔" },
+  HANDOVER_CUP_BACK: { idx: 6, id: "07", title: "컵 돌려주기", en: "Return Cup", arm: "both", armLabel: "오른팔 → 왼팔" },
+  PLACE_CUP: { idx: 7, id: "08", title: "컵 내려놓기", en: "Place Cup", arm: "left", armLabel: "왼팔" },
+  INITIALIZE_ROBOT: { idx: -1, id: "INIT", title: "시작 자세", en: "Initialize Robot", arm: "both", armLabel: "양팔 · 헤드" },
+  RETURN_INITIAL: { idx: -1, id: "HOME", title: "시작 자세 복귀", en: "Return Initial", arm: "both", armLabel: "양팔 · 헤드" },
+};
+
+const ACTION_TO_STAGE = {
+  initial: "INITIALIZE_ROBOT", pick_cell: "PICK_DYNAMIXEL", handover_cell: "HANDOVER",
+  approach_cup: "APPROACH_CUP", refine_cup: "REFINE_CUP", pick_cup: "PICK_CUP",
+  handover_cup: "HANDOVER_CUP", pour_cup: "POUR_CUP",
+  handover_cup_back: "HANDOVER_CUP_BACK", place_cup: "PLACE_CUP",
+};
+
+const STEP_LABELS = {
+  open_left: "왼손 열기", open_right: "오른손 열기", observe_robot: "초기 자세 이동",
+  detect_cell: "셀 인식", plan_pick: "파지 계획", open: "그리퍼 열기",
+  approach_cell: "셀 접근", close: "셀 파지", lift: "들어 올리기",
+  face_each_other: "전달 위치 이동", open_approach: "접근", receiver_close: "왼손 파지",
+  giver_release: "오른손 해제", retreat_together: "양팔 분리",
+  find_cup: "컵 찾기", move_to_observe: "컵 상단 이동", find_rim: "컵 보정",
+  correct_center: "중심 정렬", release_cell: "셀 놓기",
+  pick_open: "왼손 열기", observe_cup: "컵 관측", approach_grasp: "파지 접근",
+  grasp_cup: "컵 잡기", lift_cup: "컵 들기",
+  cup_ready: "전달 준비", approach_right: "오른손 삽입", close_right: "오른손 잡기",
+  release_left: "왼손 해제", withdraw: "손 빼기",
+  pour_above: "바구니 상단 이동", pour_tilt: "컵 기울이기", pour_sweep: "바구니에 붓기",
+  pour_hold: "유지", pour_shake: "털기", pour_return: "원위치 복귀",
+  receiver_open: "왼손 열기", approach_left: "왼손 삽입", close_left: "왼손 잡기",
+  release_right: "오른손 해제",
+  place_carry: "제자리 이동", place_lower: "컵 내리기", place_open: "그리퍼 열기",
+  place_retreat: "안전 후퇴",
+};
+
+// Exact per-step arm ownership verified against config/handover.yaml & step_progress.cpp.
+const STEP_ARMS = {
+  open_left: "left", open_right: "right", observe_robot: "both",
+  detect_cell: "right", plan_pick: "right", open: "right",
+  approach_cell: "right", close: "right", lift: "right",
+  face_each_other: "both", open_approach: "both", receiver_close: "left",
+  giver_release: "right", retreat_together: "both",
+  find_cup: "left", move_to_observe: "left", find_rim: "left",
+  correct_center: "left", release_cell: "left",
+  pick_open: "left", observe_cup: "left", approach_grasp: "left",
+  grasp_cup: "left", lift_cup: "left",
+  cup_ready: "both", approach_right: "right", close_right: "right",
+  release_left: "left",
+  pour_above: "right", pour_tilt: "right", pour_sweep: "right",
+  pour_hold: "right", pour_shake: "right", pour_return: "right",
+  receiver_open: "left", approach_left: "left", close_left: "left",
+  release_right: "right",
+  place_carry: "left", place_lower: "left", place_open: "left",
+  place_retreat: "left",
+};
+
+function stepArmFor(stepName, stageKey, fallbackArm) {
+  if (stepName === "withdraw") {
+    if (stageKey === "HANDOVER_CUP") return "left";
+    if (stageKey === "HANDOVER_CUP_BACK") return "right";
+  }
+  return STEP_ARMS[stepName] || fallbackArm || "none";
+}
+
+const CAMERA_POLL_MS = { right: 120, left: 400, left_rim: 350, grasp: 400 };
+const STREAM_ENDPOINTS = new Set(["right"]);
+const CAMERA_META = {
+  right: {
+    side: "right", hand: "right", handLabel: "오른손", sensor: "RGB",
+    title: "셀 인식", opPort: "(8767)",
+    badgeText: "실시간", accent: "right",
+    caption: "바구니 속 셀을 실시간 탐지",
+  },
+  grasp: {
+    side: "grasp", hand: "right", handLabel: "오른손", sensor: "RGB + Depth",
+    title: "파지 계획", opPort: "(8766)",
+    badgeText: "파지 확정 강조", accent: "grasp",
+    caption: "확정된 그리퍼 진입 위치와 각도 표시",
+  },
+  left: {
+    side: "left", hand: "left", handLabel: "왼손", sensor: "Depth",
+    title: "컵 위치 인식", opPort: "(8765)",
+    badgeText: "왼손 컵 인식 강조", accent: "left",
+    caption: "작업대 위 컵의 3D 위치를 탐색",
+  },
+  left_rim: {
+    side: "left", hand: "left", handLabel: "왼손", sensor: "Depth",
+    title: "컵 입구 보정", opPort: "(8765)",
+    badgeText: "왼손 컵 보정 강조", accent: "left",
+    caption: "컵 입구 중심을 근접 정밀 보정",
+  },
+};
+const feeds = [
+  { key: "left", image: document.querySelector("#camera-left"), note: "#camera-left-note", url: null, loading: false, timer: null, streamController: null, streamEndpoint: null },
+  { key: "right", image: document.querySelector("#camera-right"), note: "#camera-right-note", url: null, loading: false, timer: null, streamController: null, streamEndpoint: null },
+];
+
 let token = "";
 let status = null;
 let sending = false;
@@ -20,15 +127,22 @@ let logSource = "events";
 let followLogs = true;
 let logRequest = 0;
 let refreshNumber = 0;
+let isFullscreen = false;
+let rightTab = "auto"; // Operator mode only: "auto" | "right" (8767) | "grasp" (8766)
+let activeStageKey = "";
+let activeStepName = "";
+let activeArmKey = "none";
 
 function show(id, value) {
   const element = document.querySelector(id);
-  if (element.textContent !== value) element.textContent = value;
+  if (element && element.textContent !== value) element.textContent = value;
 }
 
 function tone(id, text, state = "muted") {
-  show(id, text);
-  document.querySelector(id).dataset.tone = state;
+  const element = document.querySelector(id);
+  if (!element) return;
+  if (element.textContent !== text) element.textContent = text;
+  element.dataset.tone = state;
 }
 
 function showError(message) {
@@ -37,12 +151,261 @@ function showError(message) {
 }
 
 function cellCount(count) {
-  return count === undefined ? "—" : count ? count + "개" : "빌 때까지";
+  return count === undefined || count === null ? "—" : count ? count + "개" : "0개 (빌 때까지)";
 }
 
 function duration(seconds) {
-  const total = Math.floor(seconds), hours = Math.floor(total / 3600);
-  return (hours ? hours + "시간 " : "") + Math.floor(total / 60) % 60 + "분 " + total % 60 + "초";
+  const total = Math.max(0, Math.floor(seconds || 0));
+  const hours = Math.floor(total / 3600);
+  return (hours ? hours + "시간 " : "") + (Math.floor(total / 60) % 60) + "분 " + (total % 60) + "초";
+}
+
+// Theme management (Dark default, persisted in localStorage)
+function applyTheme(theme) {
+  const next = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  themeButton.textContent = next === "dark" ? "☀ 라이트" : "🌙 다크";
+  try {
+    localStorage.setItem("aiw_demo_theme", next);
+  } catch (_) {}
+}
+
+themeButton.addEventListener("click", () => {
+  const current = document.documentElement.dataset.theme;
+  applyTheme(current === "dark" ? "light" : "dark");
+});
+
+try {
+  applyTheme(localStorage.getItem("aiw_demo_theme") || "dark");
+} catch (_) {
+  applyTheme("dark");
+}
+
+// Fullscreen Visitor Mode management
+function applyFullscreenState(active) {
+  isFullscreen = Boolean(active);
+  document.body.dataset.fullscreen = String(isFullscreen);
+  fullscreenButton.setAttribute("aria-pressed", String(isFullscreen));
+  fullscreenButton.textContent = isFullscreen ? "✕ 전체화면 종료 (ESC)" : "⛶ 전체화면";
+  renderCameras();
+}
+
+async function toggleFullscreen() {
+  if (!isFullscreen) {
+    applyFullscreenState(true);
+    if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+      try {
+        await document.documentElement.requestFullscreen();
+      } catch (_) {
+        // Fallback: stay in in-page visitor fullscreen layout.
+      }
+    }
+  } else {
+    applyFullscreenState(false);
+    if (document.fullscreenElement && document.exitFullscreen) {
+      try {
+        await document.exitFullscreen();
+      } catch (_) {}
+    }
+  }
+}
+
+fullscreenButton.addEventListener("click", toggleFullscreen);
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && isFullscreen) {
+    applyFullscreenState(false);
+  }
+});
+window.addEventListener("keydown", event => {
+  if (event.key === "Escape" && isFullscreen && !document.fullscreenElement) {
+    applyFullscreenState(false);
+  }
+});
+
+function resolveStageInfo(fresh, robot, job) {
+  if (fresh && robot.stage && STAGE_MAP[robot.stage]) {
+    return { key: robot.stage, ...STAGE_MAP[robot.stage] };
+  }
+  const jobActive = job && (job.state === "running" || job.state === "pending" || job.state === "cancelling");
+  if (jobActive && ACTION_TO_STAGE[job.action]) {
+    const key = ACTION_TO_STAGE[job.action];
+    return { key, ...STAGE_MAP[key] };
+  }
+  return null;
+}
+
+function renderStepsInto(container, steps, emptyText, stageKey = "", fallbackArm = "none", armLabel = "") {
+  if (!container) return;
+  container.textContent = "";
+  const progressBadge = document.querySelector("#steps-progress");
+  const armHint = document.querySelector("#steps-arm-hint");
+  if (!Array.isArray(steps) || !steps.length) {
+    const span = document.createElement("span");
+    span.className = "muted";
+    span.textContent = emptyText;
+    container.appendChild(span);
+    if (progressBadge) progressBadge.hidden = true;
+    if (armHint) show("#steps-arm-hint", "");
+    return;
+  }
+  const doneCount = steps.filter(s => s.state === 2).length;
+  const activeIdx = steps.findIndex(s => s.state === 1);
+  if (progressBadge) {
+    progressBadge.hidden = false;
+    progressBadge.textContent = `${Math.min(steps.length, doneCount + (activeIdx >= 0 ? 1 : 0))} / ${steps.length}`;
+  }
+  if (armHint) show("#steps-arm-hint", armLabel ? `${armLabel} 수행 중` : "");
+
+  steps.forEach((step, idx) => {
+    const state = step.state ?? 0;
+    const arm = stepArmFor(step.name, stageKey, fallbackArm);
+    const chip = document.createElement("span");
+    chip.className = "step-chip";
+    chip.dataset.state = String(state);
+    chip.dataset.arm = arm;
+
+    if (state === 2) {
+      chip.textContent = "✓ " + (STEP_LABELS[step.name] || step.name);
+    } else if (state === 3) {
+      chip.textContent = "– " + (STEP_LABELS[step.name] || step.name);
+    } else {
+      const dots = document.createElement("span");
+      dots.className = "step-arm-dots";
+      dots.setAttribute("aria-hidden", "true");
+      if (arm === "left" || arm === "both") {
+        const dl = document.createElement("i");
+        dl.className = "step-arm-dot dot-l";
+        dots.appendChild(dl);
+      }
+      if (arm === "right" || arm === "both") {
+        const dr = document.createElement("i");
+        dr.className = "step-arm-dot dot-r";
+        dots.appendChild(dr);
+      }
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = STEP_LABELS[step.name] || step.name;
+      if (dots.childElementCount) chip.append(dots, labelSpan);
+      else chip.textContent = (state === 1 ? "● " : "○ ") + labelSpan.textContent;
+    }
+
+    container.appendChild(chip);
+    if (idx < steps.length - 1) {
+      const sep = document.createElement("span");
+      sep.className = "step-sep";
+      sep.setAttribute("aria-hidden", "true");
+      sep.textContent = "›";
+      container.appendChild(sep);
+    }
+  });
+}
+
+function renderFlow(fresh, robot, job) {
+  const stageInfo = resolveStageInfo(fresh, robot, job);
+  const running = Boolean(stageInfo) && (
+    (fresh && (robot.task_state === "RUNNING" || robot.task_state === "RECOVERING" || robot.task_state === "CANCELLING")) ||
+    (job && (job.state === "running" || job.state === "pending" || job.state === "cancelling"))
+  );
+  const activeIdx = running && stageInfo ? stageInfo.idx : -1;
+  const looping = fresh && robot.loop_cycle > 0;
+  const activeCells = looping ? robot.cells_per_cycle : (fresh ? robot.next_cells_per_cycle : undefined);
+
+  // Update 8 cyclic nodes
+  for (const node of flowNodes) {
+    const idx = Number(node.dataset.node);
+    if (activeIdx >= 0 && idx === activeIdx) {
+      node.dataset.state = "active";
+    } else if (activeIdx > 0 && idx < activeIdx) {
+      node.dataset.state = "done";
+    } else {
+      node.dataset.state = "idle";
+    }
+  }
+
+  // Update repeat loop & decision diamond
+  const inCellLoop = activeIdx >= 0 && activeIdx <= 2;
+  document.querySelector("#svg-repeat-path").dataset.active = String(inCellLoop);
+  document.querySelector("#svg-repeat-label").dataset.active = String(inCellLoop);
+  document.querySelector("#svg-decision").dataset.active = String(activeIdx === 2);
+  if (activeCells === undefined || activeCells === null) {
+    show("#svg-repeat-label", "셀 담기 반복");
+    show("#svg-diamond-top", "바구니가");
+    show("#svg-diamond-bot", "비었나요?");
+    show("#svg-branch-label", "완료");
+  } else if (activeCells === 0) {
+    show("#svg-repeat-label", "셀이 남으면 다시 집기");
+    show("#svg-diamond-top", "바구니가");
+    show("#svg-diamond-bot", "비었나요?");
+    show("#svg-branch-label", "비었음");
+  } else {
+    show("#svg-repeat-label", `셀 ${activeCells}개 담기 반복`);
+    show("#svg-diamond-top", `셀 ${activeCells}개`);
+    show("#svg-diamond-bot", "완료?");
+    show("#svg-branch-label", "완료");
+  }
+
+  // Center readout + fullscreen spotlight + active camera glow
+  const centerSub = document.querySelector("#svg-center-sub");
+  const stageChip = document.querySelector("#stage-chip");
+  const fsStepPill = document.querySelector("#fs-step-pill");
+  const leftCam = document.querySelector("#cam-card-left");
+  const rightCam = document.querySelector("#cam-card-right");
+
+  const steps = fresh ? (robot.steps || []) : [];
+  const activeStep = steps.find(s => s.state === 1);
+  activeStepName = running && activeStep ? activeStep.name : "";
+
+  if (running && stageInfo) {
+    activeStageKey = stageInfo.key;
+    activeArmKey = stageInfo.arm;
+    const numPrefix = stageInfo.idx >= 0 ? stageInfo.id + " " : "";
+    show("#svg-center-title", numPrefix + stageInfo.title);
+    show("#svg-center-sub", `${stageInfo.en} · ${stageInfo.armLabel}`);
+    centerSub.dataset.arm = stageInfo.arm;
+
+    show("#stage-chip", stageInfo.key);
+    stageChip.dataset.active = "true";
+
+    show("#fs-step-pill", stageInfo.idx >= 0 ? `STEP ${stageInfo.id} / 08` : stageInfo.id);
+    fsStepPill.dataset.arm = stageInfo.arm;
+    show("#fs-arm-pill", stageInfo.armLabel);
+    show("#fs-stage-title", stageInfo.title);
+    show("#fs-stage-en", stageInfo.en);
+
+    leftCam.dataset.active = String(stageInfo.arm === "left" || stageInfo.arm === "both");
+    rightCam.dataset.active = String(stageInfo.arm === "right" || stageInfo.arm === "both");
+  } else {
+    activeStageKey = "";
+    activeStepName = "";
+    activeArmKey = "none";
+    const faulted = fresh && (robot.task_state === "FAILED" || robot.task_state === "FAULT" || robot.task_state === "WAITING_FOR_OPERATOR");
+    const idleTitle = !status ? "연결 확인 불가" : faulted ? (robot.error_code || "확인 필요") : "대기 중";
+    const idleSub = !status ? "OFFLINE" : faulted ? robot.task_state : "IDLE";
+
+    show("#svg-center-title", idleTitle);
+    show("#svg-center-sub", idleSub);
+    centerSub.dataset.arm = faulted ? "bad" : "none";
+
+    show("#stage-chip", idleSub);
+    stageChip.dataset.active = "false";
+
+    show("#fs-step-pill", idleSub);
+    fsStepPill.dataset.arm = faulted ? "bad" : "none";
+    show("#fs-arm-pill", "");
+    show("#fs-stage-title", idleTitle);
+    show("#fs-stage-en", faulted ? "Operator Check Required" : "Ready for Demo");
+
+    leftCam.dataset.active = "false";
+    rightCam.dataset.active = "false";
+  }
+
+  renderStepsInto(
+    document.querySelector("#steps-list"),
+    steps,
+    fresh ? "대기 중" : "상태 수신 대기",
+    activeStageKey,
+    activeArmKey,
+    running && stageInfo ? stageInfo.armLabel : "",
+  );
 }
 
 function render() {
@@ -52,16 +415,37 @@ function render() {
     const enabled = action ? status?.actions.includes(action) : status?.enabled.includes(command);
     button.disabled = !canStop && (sending || !enabled);
   }
+
   if (!status) {
     tone("#freshness", "상태 수신 중단", "bad");
     tone("#bringup-status", "상태 확인 불가");
     tone("#demo-status", "상태 확인 불가");
+    tone("#fs-live-badge", "OFFLINE", "bad");
     show("#phase", "—");
     show("#last-step", "—");
     show("#controllers", "—");
-    for (const id of ["#loop-cycle", "#loop-elapsed", "#cells-now", "#cells-next"]) show(id, "—");
+    for (const id of [
+      "#loop-cycle", "#loop-elapsed", "#cells-now", "#cells-next", "#cells-next-kpi",
+      "#fs-card-elapsed", "#fs-card-cycle", "#fs-card-cells",
+    ]) show(id, "—");
+    document.querySelector("#fs-header-elapsed").hidden = true;
+    document.querySelector("#fs-header-cycle").hidden = true;
+    document.querySelector("#cells-next-badge").hidden = true;
+    document.querySelector("#cells-next").dataset.pending = "false";
+    document.querySelector("#cells-hint").dataset.pending = "false";
+    document.querySelector("#halt-banner").hidden = true;
+    document.querySelector("#top-reset-stop").hidden = true;
+    document.querySelector("#controls-hint").hidden = true;
+    document.querySelector("#bringup-error-box").hidden = true;
+    show("#bringup-hw", "컨트롤러 0/4 · 카메라 0/2");
+    renderProcesses([], false);
+    for (const button of cellButtons) {
+      button.setAttribute("aria-pressed", "false");
+      button.dataset.pending = "false";
+    }
     show("#action-status", "현재 작업 확인 불가");
     document.querySelector("#action-detail").hidden = true;
+    renderFlow(false, {}, null);
     renderCameras();
     return;
   }
@@ -69,44 +453,256 @@ function render() {
   const { job, robot, monitor } = status;
   const mock = status.mode === "mock";
   tone("#connection", mock ? "모의 모드" : "실기 연결", mock ? "info" : "good");
-  const bringupText = status.bringup_error ? "조회 실패" :
+  tone("#fs-live-badge", mock ? "MOCK" : "LIVE", mock ? "info" : "good");
+
+  const camCount = Number(Boolean(monitor.cameras?.left)) + Number(Boolean(monitor.cameras?.right));
+  show("#bringup-hw", `컨트롤러 ${monitor.controllers.length}/4 · 카메라 ${camCount}/2`);
+
+  const bringupText = status.bringup_ready && status.bringup_external ? "외부 실행 · 준비 완료" :
+    status.bringup_error ? "조회 실패" :
     status.bringup_external ? "외부 실행 중" :
     labels[status.bringup_transition] ||
     (status.bringup_up === null ? "서비스 확인 중" :
       status.bringup_ready ? "준비 완료" : status.bringup_up ? "준비 중" : "꺼짐");
-  tone("#bringup-status", bringupText, status.bringup_error ? "bad" : status.bringup_ready ? "good" :
+  tone("#bringup-status", bringupText,
+    status.bringup_ready ? "good" :
+    status.bringup_error ? "bad" :
     status.bringup_up || status.bringup_transition || status.bringup_external ? "warn" : "muted");
-  const demoText = status.demo_external ? "외부 실행 중" : status.demo_ready ? "액션 준비 완료" :
+
+  const bringupErrorBox = document.querySelector("#bringup-error-box");
+  if (status.bringup_error) {
+    show("#bringup-error-text", status.bringup_error);
+    bringupErrorBox.hidden = false;
+  } else {
+    bringupErrorBox.hidden = true;
+  }
+
+  const demoText = status.demo_attached ? (status.demo_ready ? "기존 세션 연결됨" : "세션 연결 확인 중") :
+    status.demo_external ? "잔여/외부 프로세스 있음" :
+    status.demo_ready ? "액션 준비 완료" :
     status.demo_state === "running" ? "로봇 상태 확인 중" : labels[status.demo_state];
-  tone("#demo-status", demoText, status.demo_error ? "bad" : status.demo_ready ? "good" :
+  tone("#demo-status", demoText, status.demo_error ? "bad" :
+    (status.demo_ready || status.demo_attached) ? "good" :
     status.demo_state !== "off" || status.demo_external ? "warn" : "muted");
+
+  renderProcesses(monitor.processes || [], status.demo_external && !status.demo_attached);
   show("#stop-state", status.halted ? "웹 동작 잠금 활성화" : "웹 작업 정지는 액션 취소를 요청합니다.");
+  const canResetStop = status.enabled.includes("reset_stop");
+  document.querySelector("#halt-banner").hidden = !status.halted;
+  document.querySelector("#top-reset-stop").hidden = !status.halted;
+  show("#halt-banner-text", canResetStop
+    ? "작업 정지 잠금 중입니다. 로봇이 멈췄는지 확인한 뒤 [정지 잠금 해제]를 누르세요."
+    : "작업 정지 처리 중입니다. 로봇이 완전히 멈추면 잠금 해제 버튼이 활성화됩니다.");
+
+  let hintText = "";
+  if (!status.halted && !status.actions.length) {
+    if (job && (job.state === "cancelling" || job.state === "pending" || job.state === "running")) {
+      hintText = job.state === "cancelling" ? "현재 동작 취소 처리 중입니다..." : "동작 실행 중입니다.";
+    } else if (!status.bringup_ready) {
+      hintText = "Bringup 준비 완료 후 작업 제어를 사용할 수 있습니다.";
+    } else if (!status.demo_ready) {
+      hintText = "Full Demo 액션 준비 완료 후 작업 제어를 사용할 수 있습니다.";
+    } else if (robot.error_code === "STOP_UNCONFIRMED") {
+      hintText = "로봇 정지 미확인(STOP_UNCONFIRMED): 현장 확인 후 Full Demo를 재시작하세요.";
+    } else if (robot.task_state === "RUNNING" || robot.task_state === "CANCELLING" || robot.task_state === "RECOVERING") {
+      hintText = `로봇 상태(${robot.task_state}) 종료 대기 중입니다.`;
+    }
+  }
+  show("#controls-hint", hintText);
+  document.querySelector("#controls-hint").hidden = !hintText;
 
   const age = monitor.robot_status_age;
   const fresh = robot.robot_state_fresh && (mock || (age !== null && age < 2));
   tone("#freshness", fresh ? (mock ? "모의 상태" : "상태 수신 " + age.toFixed(1) + "초 전") :
     age === null ? "상태 수신 대기" : "상태 확인 필요", fresh ? "good" : "muted");
-  const label = job && commandButtons.find(button => button.dataset.action === job.action)?.textContent.replace(/^▶\s*/, "");
+
+  const label = job && commandButtons.find(button => button.dataset.action === job.action)?.textContent.replace(/^[▶↻]\s*/, "");
   show("#action-status", job ? [label, labels[job.state]].filter(Boolean).join(" · ") :
     robot.task_state && robot.task_state !== "IDLE" ? robot.task_state : "대기 중");
+
   const detail = [...new Set([
     job?.detail, job?.error_code, fresh ? robot.detail : "", status.cycle_message,
     status.bringup_error, status.demo_error,
   ].filter(Boolean))].join("\n");
   show("#action-detail", detail);
   document.querySelector("#action-detail").hidden = !detail;
+
   show("#phase", fresh ? robot.phase || "—" : "—");
   show("#last-step", fresh ? robot.last_completed_step || "—" : "—");
-  show("#controllers", monitor.controllers.length ? monitor.controllers.join(", ") : "—");
+  show("#controllers", monitor.controllers.length ? `${monitor.controllers.length}/4 활성` : "—");
+
   const looping = fresh && robot.loop_cycle > 0;
-  show("#loop-cycle", looping ? robot.loop_cycle + "회째" : "—");
-  show("#loop-elapsed", looping ? duration(robot.loop_elapsed) : "—");
-  show("#cells-now", looping ? cellCount(robot.cells_per_cycle) : "—");
-  show("#cells-next", fresh ? cellCount(robot.next_cells_per_cycle) : "—");
+  const cycleText = looping ? robot.loop_cycle + "회째" : "—";
+  const elapsedText = looping ? duration(robot.loop_elapsed) : "—";
+  const cellsNowText = looping ? cellCount(robot.cells_per_cycle) : "—";
+  const cellsNextText = fresh ? cellCount(robot.next_cells_per_cycle) : "—";
+  const pendingChange = looping && robot.next_cells_per_cycle !== robot.cells_per_cycle;
+
+  show("#loop-cycle", cycleText);
+  show("#loop-elapsed", elapsedText);
+  show("#cells-now", cellsNowText);
+  show("#cells-next", cellsNextText);
+  show("#cells-next-kpi", cellsNextText);
+  document.querySelector("#cells-next-badge").hidden = !pendingChange;
+  document.querySelector("#cells-next").dataset.pending = String(pendingChange);
+  document.querySelector("#cells-hint").dataset.pending = String(pendingChange);
+  for (const button of cellButtons) {
+    const selected = fresh && Number(button.dataset.cells) === robot.next_cells_per_cycle;
+    button.setAttribute("aria-pressed", String(selected));
+    button.dataset.pending = String(selected && pendingChange);
+  }
+  show("#cells-hint", pendingChange
+    ? `이번 회차(${cellsNowText}) 종료 후 ${cellsNextText} 적용`
+    : "시작 전이면 다음 데모부터 · 실행 중이면 다음 회차부터");
+
+  // Fullscreen loop metrics
+  show("#fs-card-elapsed", elapsedText);
+  show("#fs-card-cycle", cycleText);
+  show("#fs-card-cells", cellsNowText);
+  const fsHeaderElapsed = document.querySelector("#fs-header-elapsed");
+  const fsHeaderCycle = document.querySelector("#fs-header-cycle");
+  fsHeaderElapsed.hidden = !looping;
+  fsHeaderCycle.hidden = !looping;
+  if (looping) {
+    show("#fs-header-elapsed", "⏱ " + elapsedText);
+    show("#fs-header-cycle", "↻ " + cycleText);
+  }
+
+  renderFlow(fresh, robot, job);
   renderCameras();
 }
 
+function renderProcesses(processes, orphaned) {
+  const badge = document.querySelector("#process-count");
+  const list = document.querySelector("#process-list");
+  if (!badge || !list) return;
+  show("#process-count", `${processes.length}개`);
+  badge.dataset.tone = orphaned ? "warn" : processes.length ? "good" : "muted";
+  list.textContent = "";
+  if (!processes.length) {
+    const li = document.createElement("li");
+    li.className = "muted";
+    li.textContent = "실행 중인 Full Demo 프로세스 없음";
+    list.appendChild(li);
+    return;
+  }
+  for (const proc of processes) {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    const pid = document.createElement("span");
+    name.textContent = proc.name;
+    pid.textContent = `PID ${proc.pid}`;
+    pid.className = "muted";
+    li.append(name, pid);
+    list.appendChild(li);
+  }
+  if (orphaned) {
+    document.querySelector("#process-drawer").open = true;
+  }
+}
+
+function stopStream(feed) {
+  if (feed.streamController) {
+    feed.streamController.abort();
+    feed.streamController = null;
+  }
+  feed.streamEndpoint = null;
+}
+
+function displayBlob(feed, blob) {
+  const nextUrl = URL.createObjectURL(blob);
+  const prevUrl = feed.url;
+  feed.url = nextUrl;
+  feed.image.src = nextUrl;
+  feed.image.hidden = false;
+  document.querySelector(feed.note).hidden = true;
+  if (prevUrl) URL.revokeObjectURL(prevUrl);
+}
+
+function findSequence(buf, seq, start = 0) {
+  const limit = buf.length - seq.length;
+  outer: for (let i = start; i <= limit; i++) {
+    for (let j = 0; j < seq.length; j++) {
+      if (buf[i + j] !== seq[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
+const HEADER_END = new Uint8Array([13, 10, 13, 10]); // \r\n\r\n
+const ASCII_DECODER = new TextDecoder("ascii");
+
+async function startStream(feed, endpoint) {
+  stopStream(feed);
+  if (feed.timer !== null) {
+    clearTimeout(feed.timer);
+    feed.timer = null;
+  }
+  const controller = new AbortController();
+  feed.streamController = controller;
+  feed.streamEndpoint = endpoint;
+  try {
+    const headers = token ? { Authorization: "Bearer " + token } : {};
+    const response = await fetch("/api/camera/" + endpoint + "/stream", {
+      headers,
+      signal: controller.signal,
+    });
+    if (!response.ok || !response.body) {
+      throw new Error("stream unavailable");
+    }
+    const reader = response.body.getReader();
+    let buffer = new Uint8Array(0);
+    while (!controller.signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || !value.length) continue;
+      const merged = new Uint8Array(buffer.length + value.length);
+      merged.set(buffer, 0);
+      merged.set(value, buffer.length);
+      buffer = merged;
+
+      let latestFrame = null;
+      while (true) {
+        const headerIdx = findSequence(buffer, HEADER_END);
+        if (headerIdx === -1) {
+          if (buffer.length > 65536) buffer = buffer.slice(-1024);
+          break;
+        }
+        const headerText = ASCII_DECODER.decode(buffer.subarray(0, headerIdx));
+        const match = /content-length:\s*(\d+)/i.exec(headerText);
+        if (!match) {
+          buffer = buffer.subarray(headerIdx + 4);
+          continue;
+        }
+        const length = Number(match[1]);
+        const bodyStart = headerIdx + 4;
+        const bodyEnd = bodyStart + length;
+        if (buffer.length < bodyEnd) break;
+        latestFrame = buffer.slice(bodyStart, bodyEnd);
+        buffer = buffer.subarray(bodyEnd);
+      }
+      if (latestFrame && !controller.signal.aborted && wantsFrame(feed, endpoint)) {
+        if (feed.key === "right") updateRightHeader(endpoint, false);
+        displayBlob(feed, new Blob([latestFrame], { type: "image/jpeg" }));
+      }
+    }
+  } catch (exception) {
+    if (controller.signal.aborted) return;
+  } finally {
+    if (feed.streamController === controller) {
+      feed.streamController = null;
+      feed.streamEndpoint = null;
+    }
+  }
+  // Fallback to single-frame poll and retry streaming once available.
+  if (wantsFrame(feed, endpoint) && feed.streamEndpoint === null) {
+    scheduleFeed(feed, 250);
+  }
+}
+
 function clearFrame(feed, note) {
+  stopStream(feed);
   if (feed.url) URL.revokeObjectURL(feed.url);
   feed.url = null;
   feed.image.removeAttribute("src");
@@ -115,35 +711,186 @@ function clearFrame(feed, note) {
   document.querySelector(feed.note).hidden = false;
 }
 
-function wantsFrame(feed) {
-  return status?.mode === "live" && status.demo_state === "running" && status.monitor.cameras[feed.side];
+function resolveLeftVision() {
+  const useRim =
+    (activeStageKey === "REFINE_CUP" && (!activeStepName || activeStepName === "find_rim" || activeStepName === "correct_center")) ||
+    (activeStageKey === "PICK_CUP" && activeStepName === "observe_cup");
+  return useRim ? "left_rim" : "left";
+}
+
+// Plan A: fine-grained sub-step automatic switching & highlight rules.
+function resolveRightVision() {
+  if (!isFullscreen) {
+    if (rightTab === "grasp") return { endpoint: "grasp", highlight: true };
+    if (rightTab === "right") return { endpoint: "right", highlight: false };
+    if (activeStageKey === "PICK_DYNAMIXEL" && activeStepName !== "detect_cell") {
+      return { endpoint: "grasp", highlight: true };
+    }
+    return { endpoint: "right", highlight: false };
+  }
+  // Fullscreen exhibition mode: 100% automatic Plan A unified vision (right RGB + grasp plan + left Depth cup)
+  if (activeStageKey === "PICK_DYNAMIXEL") {
+    if (activeStepName === "detect_cell") return { endpoint: "right", highlight: false };
+    return { endpoint: "grasp", highlight: true };
+  }
+  if (activeStageKey === "APPROACH_CUP") {
+    if (activeStepName === "find_rim" || activeStepName === "correct_center") {
+      return { endpoint: "left_rim", highlight: true };
+    }
+    if (!activeStepName || activeStepName === "find_cup" || activeStepName === "move_to_observe") {
+      return { endpoint: "left", highlight: true };
+    }
+    return { endpoint: "right", highlight: false };
+  }
+  if (activeStageKey === "REFINE_CUP") {
+    if (activeStepName === "find_cup" || activeStepName === "move_to_observe") {
+      return { endpoint: "left", highlight: true };
+    }
+    if (!activeStepName || activeStepName === "find_rim" || activeStepName === "correct_center") {
+      return { endpoint: "left_rim", highlight: true };
+    }
+    return { endpoint: "right", highlight: false };
+  }
+  if (activeStageKey === "PICK_CUP" && activeStepName === "observe_cup") {
+    return { endpoint: "left_rim", highlight: true };
+  }
+  return { endpoint: "right", highlight: false };
+}
+
+function updateLeftHeader(endpoint) {
+  const meta = CAMERA_META[endpoint] || CAMERA_META.left;
+  show("#left-cam-label", meta.title);
+}
+
+function updateRightHeader(endpoint, highlight = false) {
+  const meta = CAMERA_META[endpoint] || CAMERA_META.right;
+  const card = document.querySelector("#cam-card-right");
+  const handPill = document.querySelector("#right-hand-pill");
+  const highlightBadge = document.querySelector("#right-cam-highlight");
+  const captionBox = document.querySelector("#fs-cam-caption");
+
+  card.dataset.side = meta.side;
+  card.dataset.highlight = String(Boolean(highlight));
+  if (handPill) {
+    handPill.dataset.hand = meta.hand;
+    handPill.textContent = `● ${meta.handLabel}`;
+  }
+  show("#right-sensor-pill", meta.sensor);
+  show("#right-cam-title-inline", meta.title);
+  show("#right-cam-port", meta.opPort);
+  show("#right-cam-label", meta.title);
+  if (highlightBadge) {
+    highlightBadge.hidden = !highlight;
+    highlightBadge.dataset.accent = meta.accent;
+    highlightBadge.textContent = `★ ${meta.badgeText}`;
+  }
+  if (captionBox) {
+    captionBox.dataset.accent = meta.accent;
+    show("#fs-cam-caption-head", `${meta.handLabel} ${meta.sensor}`);
+    show("#fs-cam-caption-text", meta.caption);
+  }
+}
+
+function wantsFrame(feed, endpoint) {
+  if (feed.key === "left" && isFullscreen) return false;
+  return status?.mode === "live" && status.demo_state === "running" && status.monitor.cameras[endpoint];
+}
+
+function scheduleFeed(feed, delay) {
+  if (feed.timer !== null) clearTimeout(feed.timer);
+  feed.timer = setTimeout(() => {
+    feed.timer = null;
+    pollFeed(feed);
+  }, delay);
 }
 
 function renderCameras() {
   for (const feed of feeds) {
-    const receiving = status?.monitor.cameras[feed.side];
-    tone("#feed-" + feed.side, status?.mode === "mock" ? "모의 모드" :
+    if (feed.key === "left" && isFullscreen) {
+      stopStream(feed);
+      if (feed.timer !== null) {
+        clearTimeout(feed.timer);
+        feed.timer = null;
+      }
+      continue;
+    }
+    const rightChoice = feed.key === "right" ? resolveRightVision() : null;
+    const endpoint = feed.key === "right" ? rightChoice.endpoint : resolveLeftVision();
+    const highlight = feed.key === "right" ? rightChoice.highlight : false;
+    if (feed.key === "right") updateRightHeader(endpoint, highlight);
+    else updateLeftHeader(endpoint);
+
+    const receiving = status?.monitor.cameras[endpoint];
+    tone("#feed-" + feed.key, status?.mode === "mock" ? "모의 모드" :
       receiving ? "수신 중" : "수신 대기", receiving ? "good" : "muted");
-    if (!wantsFrame(feed)) {
-      clearFrame(feed, status?.mode === "mock" ? "실기 모드에서 실제 영상 표시" : "영상 대기 중");
-    } else if (!feed.loading) {
-      updateFrame(feed);
+    if (!wantsFrame(feed, endpoint)) {
+      const meta = CAMERA_META[endpoint] || CAMERA_META.right;
+      const mockNote = `실기 모드에서 ${meta.handLabel} ${meta.sensor} · ${meta.title} 표시`;
+      clearFrame(feed, status?.mode === "mock" ? mockNote : "영상 대기 중");
+    } else if (STREAM_ENDPOINTS.has(endpoint)) {
+      if (feed.streamEndpoint !== endpoint) {
+        startStream(feed, endpoint);
+      }
+    } else {
+      stopStream(feed);
+      if (!feed.loading && feed.timer === null) {
+        scheduleFeed(feed, 0);
+      }
     }
   }
 }
 
-async function updateFrame(feed) {
+async function pollFeed(feed) {
+  if (feed.key === "left" && isFullscreen) return;
+  const rightChoice = feed.key === "right" ? resolveRightVision() : null;
+  const endpoint = feed.key === "right" ? rightChoice.endpoint : resolveLeftVision();
+  const highlight = feed.key === "right" ? rightChoice.highlight : false;
+  if (!wantsFrame(feed, endpoint)) {
+    scheduleFeed(feed, 500);
+    return;
+  }
+  if (STREAM_ENDPOINTS.has(endpoint)) {
+    if (feed.streamEndpoint !== endpoint) {
+      // Try single frame immediately so UI shows something even if stream reconnects.
+      await updateFrame(feed, endpoint, highlight);
+      if (wantsFrame(feed, endpoint) && feed.streamEndpoint !== endpoint) {
+        startStream(feed, endpoint);
+      }
+    }
+    return;
+  }
+  const shown = await updateFrame(feed, endpoint, highlight);
+  const nextEndpoint = shown || (feed.key === "right" ? resolveRightVision().endpoint : resolveLeftVision());
+  scheduleFeed(feed, CAMERA_POLL_MS[nextEndpoint] ?? 350);
+}
+
+async function updateFrame(feed, endpoint, highlight = false) {
   feed.loading = true;
+  let shown = endpoint;
+  let shownHighlight = highlight;
   try {
-    const frame = await request("/api/camera/" + feed.side, null, true);
-    if (!wantsFrame(feed)) return;
-    if (feed.url) URL.revokeObjectURL(feed.url);
-    feed.url = URL.createObjectURL(frame);
-    feed.image.src = feed.url;
-    feed.image.hidden = false;
-    document.querySelector(feed.note).hidden = true;
+    let frame;
+    try {
+      frame = await request("/api/camera/" + endpoint, null, true);
+    } catch (firstError) {
+      // In auto mode (or fullscreen), fall back smoothly to live right RGB if snapshot isn't ready yet.
+      const isAutoRight = feed.key === "right" && (isFullscreen || rightTab === "auto") && endpoint !== "right";
+      if (isAutoRight) {
+        shown = "right";
+        shownHighlight = false;
+        frame = await request("/api/camera/right", null, true);
+      } else {
+        throw firstError;
+      }
+    }
+    if (!wantsFrame(feed, shown)) return shown;
+    if (feed.key === "right") updateRightHeader(shown, shownHighlight);
+    else updateLeftHeader(shown);
+    displayBlob(feed, frame);
+    return shown;
   } catch (exception) {
     clearFrame(feed, exception.message);
+    return shown;
   } finally {
     feed.loading = false;
   }
@@ -191,7 +938,7 @@ auth.addEventListener("submit", async event => {
 });
 
 async function send(button) {
-  const { command, action } = button.dataset;
+  const { command, action, cells } = button.dataset;
   if (status?.mode === "live" && command === "bringup_up" &&
       !confirm("작업 공간이 비어 있고 물리 비상 정지 장치에 접근할 수 있습니까? Bringup 중 로봇이 움직일 수 있습니다.")) return;
   const isStop = command === "operator_stop";
@@ -199,7 +946,9 @@ async function send(button) {
   showError("");
   render();
   try {
-    await request("/api/command", { command: command || "action", action });
+    const payload = { command: command || "action", action };
+    if (cells !== undefined) payload.cells = Number(cells);
+    await request("/api/command", payload);
   } catch (exception) {
     showError("요청 오류 · " + exception.message);
   } finally {
@@ -228,6 +977,17 @@ async function refreshLogs() {
 for (const button of commandButtons) {
   button.addEventListener("click", () => send(button));
 }
+for (const button of rightTabButtons) {
+  button.addEventListener("click", () => {
+    rightTab = button.dataset.rightTab;
+    for (const tab of rightTabButtons) tab.setAttribute("aria-pressed", String(tab === button));
+    renderCameras();
+    const rightFeed = feeds.find(feed => feed.key === "right");
+    if (rightFeed && !rightFeed.loading && rightFeed.streamEndpoint === null) {
+      scheduleFeed(rightFeed, 0);
+    }
+  });
+}
 for (const button of logButtons) {
   button.addEventListener("click", () => {
     logSource = button.dataset.log;
@@ -255,3 +1015,4 @@ async function pollLogs() {
 
 poll();
 pollLogs();
+for (const feed of feeds) scheduleFeed(feed, 150);

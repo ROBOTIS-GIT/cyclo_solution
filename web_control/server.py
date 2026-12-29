@@ -11,6 +11,7 @@ import re
 import signal
 import ssl
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -20,10 +21,13 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/robotis-logo-black.png": ("robotis-logo-black.png", "image/png"),
+    "/robotis-logo-white.png": ("robotis-logo-white.png", "image/png"),
 }
 COMMANDS = {
-    "bringup_up", "bringup_down", "demo_up", "demo_down", "action",
-    "cancel", "stop_after_cycle", "cells_down", "cells_up", "operator_stop", "reset_stop",
+    "bringup_up", "bringup_down", "refresh_bringup", "demo_up", "demo_down", "cleanup_demo",
+    "action", "cancel", "stop_after_cycle", "cells_down", "cells_up", "set_cells",
+    "operator_stop", "reset_stop",
 }
 LOCAL_HOST = re.compile(r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?", re.IGNORECASE)
 
@@ -88,6 +92,9 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path in {f"/api/camera/{side}" for side in CAMERA_PATHS}:
             if self.authorized():
                 self.camera(self.path.rsplit("/", 1)[1])
+        elif self.path == "/api/camera/right/stream":
+            if self.authorized():
+                self.camera_stream("right")
         else:
             self.send_json(404, {"error": "경로가 없습니다."})
 
@@ -117,6 +124,49 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_content(200, content, "image/jpeg")
 
+    def camera_stream(self, side):
+        with self.server.lock:
+            live = self.server.control.live and self.server.control.demo_state == "running"
+        if not live:
+            self.send_json(503, {"error": "실기 Full Demo가 실행되면 영상이 표시됩니다."})
+            return
+        port = CAMERA_PATHS[side][0][0]
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        try:
+            connection.request("GET", "/stream?rotate=ccw")
+            response = connection.getresponse()
+            content_type = response.getheader("Content-Type", "")
+            if response.status != 200 or "multipart/x-mixed-replace" not in content_type:
+                self.send_json(503, {"error": "실시간 스트림 수신 대기"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.request.settimeout(5)
+            last_check = time.monotonic()
+            while not self.server.stopping.is_set():
+                now = time.monotonic()
+                if now - last_check >= 0.5:
+                    last_check = now
+                    with self.server.lock:
+                        if not (self.server.control.live and self.server.control.demo_state == "running"):
+                            break
+                try:
+                    chunk = response.read1(16384)
+                except TimeoutError:
+                    continue
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError, http.client.HTTPException):
+            return
+        finally:
+            connection.close()
+
     def do_POST(self):
         if not self.tunnel_request():
             return
@@ -135,10 +185,12 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError
-            command, action = data.get("command"), data.get("action")
+            command, action, cells = data.get("command"), data.get("action"), data.get("cells")
             if not isinstance(command, str) or command not in COMMANDS:
                 raise ValueError
             if command == "action" and not isinstance(action, str):
+                raise ValueError
+            if command == "set_cells" and (isinstance(cells, bool) or not isinstance(cells, int)):
                 raise ValueError
         except (ValueError, TimeoutError):
             self.send_json(400, {"error": "잘못된 제어 요청입니다."})
@@ -147,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.lock:
                 if self.server.stopping.is_set():
                     raise Conflict("제어 서버가 종료 중입니다.")
-                self.server.control.dispatch(command, action)
+                self.server.control.dispatch(command, action, cells)
         except Conflict as error:
             self.send_json(409, {"error": str(error)})
         except Exception:
@@ -195,6 +247,8 @@ def main():
         context.load_cert_chain(args.tls_cert, args.tls_key)
 
     class Server(ThreadingHTTPServer):
+        daemon_threads = True
+
         def get_request(self):
             client, address = super().get_request()
             if context is not None:
@@ -212,7 +266,7 @@ def main():
             LiveControl(CycloManager(args.manager_port, args.robot_container))
             if args.live else MockControl()
         )
-        for signum in (signal.SIGINT, signal.SIGTERM):
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             signal.signal(signum, lambda *_: server.stopping.set())
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1})
         thread.start()

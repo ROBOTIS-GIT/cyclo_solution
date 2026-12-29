@@ -1,154 +1,436 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI Worker 관제</title>
+  <title>AIW DEMO · ROBOTIS</title>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
-<body>
+<body data-fullscreen="false">
 <header class="topbar">
   <div class="topbar-inner">
-    <div class="identity">
-      <svg class="mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path d="M4 19h16M7 19v-4l5-4M12 11l4 2 3-4M12 11l-1-5 5-2" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-        <circle cx="12" cy="11" r="2" fill="currentColor"/>
-      </svg>
-      <div>
-        <h1>AI Worker 관제</h1>
+    <div class="brand">
+      <img class="logo logo-white" src="/robotis-logo-white.png" alt="ROBOTIS">
+      <img class="logo logo-black" src="/robotis-logo-black.png" alt="ROBOTIS">
+      <span class="brand-divider" aria-hidden="true"></span>
+      <div class="brand-title">
+        <h1>AIW DEMO</h1>
         <p class="robot-name">SG2 · Jetson</p>
       </div>
     </div>
     <div class="topbar-controls">
-      <p id="connection" class="signal" data-tone="muted" role="status">연결 확인 중</p>
-      <button class="stop" data-command="operator_stop" disabled>■ 작업 정지</button>
+      <div class="fs-header-metrics" aria-label="반복 현황">
+        <span id="fs-live-badge" class="pill-badge" data-tone="good">LIVE</span>
+        <span id="fs-header-elapsed" class="pill-badge mono" data-tone="muted" hidden>—</span>
+        <span id="fs-header-cycle" class="pill-badge" data-tone="info" hidden>—</span>
+      </div>
+      <p id="connection" class="signal op-only" data-tone="muted" role="status">연결 확인 중</p>
+      <button id="theme-toggle" type="button" class="tool-btn" aria-label="다크/라이트 모드 전환">☀ 라이트</button>
+      <button id="fullscreen-toggle" type="button" class="fs-btn" aria-pressed="false">⛶ 전체화면</button>
+      <button id="top-reset-stop" class="unlock-btn op-only" type="button" data-command="reset_stop" hidden disabled>🔓 정지 잠금 해제</button>
+      <button class="stop op-only" type="button" data-command="operator_stop" disabled>■ 작업 정지</button>
     </div>
   </div>
 </header>
-<main>
+
+<main class="shell">
   <form id="auth" class="panel auth" hidden>
     <label for="token">운영 토큰</label>
     <input id="token" type="password" required autocomplete="off">
     <button type="submit">연결</button>
   </form>
+
   <div class="workspace">
-    <aside class="operations" aria-label="로봇 운영">
+    <!-- Left Operator Control Rail (hidden in fullscreen) -->
+    <aside class="operations op-only" aria-label="로봇 제어">
       <section class="panel">
-        <h2>로봇 준비</h2>
-        <div class="service">
+        <h2 class="panel-kicker">로봇 준비</h2>
+        <div class="service-box">
           <div class="service-title">
-            <h3>Bringup</h3>
+            <h3>Bringup (ai_worker)</h3>
             <p id="bringup-status" class="signal" data-tone="muted">확인 중</p>
           </div>
+          <p id="bringup-hw" class="hw-meta">컨트롤러 0/4 · 카메라 0/2</p>
+          <div id="bringup-error-box" class="inline-error" hidden>
+            <p id="bringup-error-text"></p>
+            <button type="button" class="mini-action-btn" data-command="refresh_bringup">↻ 재조회</button>
+          </div>
           <div class="buttons pair">
-            <button data-command="bringup_up" disabled>시작</button>
-            <button data-command="bringup_down" disabled>종료</button>
+            <button type="button" data-command="bringup_up" disabled>시작</button>
+            <button type="button" data-command="bringup_down" disabled>종료</button>
           </div>
         </div>
-        <div class="service">
+        <div class="service-box">
           <div class="service-title">
             <h3>Full Demo</h3>
             <p id="demo-status" class="signal" data-tone="muted">확인 중</p>
           </div>
           <div class="buttons pair">
-            <button data-command="demo_up" disabled>켜기</button>
-            <button data-command="demo_down" disabled>끄기</button>
+            <button type="button" data-command="demo_up" disabled>켜기</button>
+            <button type="button" data-command="demo_down" disabled>끄기</button>
           </div>
         </div>
-      </section>
-      <section class="panel action-controls">
-        <h2>작업 제어</h2>
-        <button class="primary full" data-action="start" disabled>▶ 전체 데모 시작</button>
-        <div class="buttons pair">
-          <button data-action="initial" disabled>시작 자세</button>
-          <button data-action="loop" disabled>반복 데모</button>
-          <button data-command="stop_after_cycle" disabled>이번 회차까지만</button>
-          <button data-action="resume" disabled>데모 재개</button>
-        </div>
-        <button class="full cancel" data-command="cancel" disabled>현재 액션 취소</button>
-        <details>
-          <summary>개별 동작</summary>
-          <div class="buttons pair">
-            <button data-action="pick_cell" disabled>셀 집기</button>
-            <button data-action="handover_cell" disabled>셀 넘기기</button>
-            <button data-action="approach_cup" disabled>컵 접근</button>
-            <button data-action="refine_cup" disabled>보정·셀 놓기</button>
-            <button data-action="pick_cup" disabled>컵 집기</button>
-            <button data-action="handover_cup" disabled>컵을 오른손으로</button>
-            <button data-action="pour_cup" disabled>붓기</button>
-            <button data-action="handover_cup_back" disabled>컵을 왼손으로</button>
-            <button data-action="place_cup" disabled>컵 내려놓기</button>
+        <details id="process-drawer" class="process-box">
+          <summary class="process-summary">
+            <span>실행 프로세스</span>
+            <span id="process-count" class="proc-badge">0개</span>
+          </summary>
+          <div class="process-body">
+            <ul id="process-list" class="process-list">
+              <li class="muted">실행 중인 Full Demo 프로세스 없음</li>
+            </ul>
+            <button type="button" class="full cancel" data-command="cleanup_demo" disabled>프로세스 일괄 정리</button>
           </div>
         </details>
       </section>
+
+      <section class="panel action-controls">
+        <h2 class="panel-kicker">작업 제어</h2>
+        <div id="halt-banner" class="halt-banner" hidden>
+          <p id="halt-banner-text">작업 정지 잠금 중입니다. 로봇 정지를 확인한 뒤 잠금을 해제하세요.</p>
+          <button type="button" class="unlock-btn full" data-command="reset_stop" disabled>🔓 정지 잠금 해제</button>
+        </div>
+        <p id="controls-hint" class="controls-hint" hidden></p>
+        <button type="button" class="primary full" data-action="loop" disabled>↻ 반복 데모</button>
+        <div class="buttons pair">
+          <button type="button" data-action="start" disabled>▶ 1회 실행</button>
+          <button type="button" data-action="initial" disabled>시작 자세</button>
+          <button type="button" data-command="stop_after_cycle" disabled>이번 회차까지만</button>
+          <button type="button" data-action="resume" disabled>데모 재개</button>
+        </div>
+        <button type="button" class="full cancel" data-command="cancel" disabled>현재 액션 취소</button>
+
+        <div class="cells-control" role="group" aria-label="다음 회차 셀 개수">
+          <div class="cells-head">
+            <span class="cells-label">다음 회차 셀</span>
+            <output id="cells-next" class="cells-current">—</output>
+          </div>
+          <div class="cells-grid">
+            <button type="button" data-command="set_cells" data-cells="1" aria-pressed="false" disabled>1개</button>
+            <button type="button" data-command="set_cells" data-cells="2" aria-pressed="false" disabled>2개</button>
+            <button type="button" data-command="set_cells" data-cells="3" aria-pressed="false" disabled>3개</button>
+            <button type="button" data-command="set_cells" data-cells="4" aria-pressed="false" disabled>4개</button>
+            <button type="button" data-command="set_cells" data-cells="0" aria-pressed="false" title="바구니가 빌 때까지" disabled>0개</button>
+          </div>
+          <p id="cells-hint" class="cells-hint">시작 전이면 다음 데모부터 · 실행 중이면 다음 회차부터</p>
+        </div>
+
+        <details class="individual-box">
+          <summary>개별 동작</summary>
+          <div class="buttons pair">
+            <button type="button" data-action="pick_cell" disabled>셀 집기</button>
+            <button type="button" data-action="handover_cell" disabled>셀 넘기기</button>
+            <button type="button" data-action="approach_cup" disabled>컵 접근</button>
+            <button type="button" data-action="refine_cup" disabled>보정·셀 놓기</button>
+            <button type="button" data-action="pick_cup" disabled>컵 집기</button>
+            <button type="button" data-action="handover_cup" disabled>컵을 오른손으로</button>
+            <button type="button" data-action="pour_cup" disabled>붓기</button>
+            <button type="button" data-action="handover_cup_back" disabled>컵을 왼손으로</button>
+            <button type="button" data-action="place_cup" disabled>컵 내려놓기</button>
+          </div>
+        </details>
+      </section>
+
       <section class="panel safety" aria-label="정지 안내">
-        <h2>안전</h2>
-        <p class="safety-note">비상 상황에서는 물리 Remote E‑STOP을 누르세요.</p>
+        <h2 class="panel-kicker">안전</h2>
+        <p class="safety-note">비상 시 물리 Remote E‑STOP을 누르세요.</p>
         <p id="stop-state" role="status">웹 작업 정지는 액션 취소를 요청합니다.</p>
-        <button class="full" data-command="reset_stop" disabled>웹 정지 잠금 해제</button>
+        <button type="button" class="full" data-command="reset_stop" disabled>웹 정지 잠금 해제</button>
       </section>
     </aside>
+
+    <!-- Right Monitoring / Visitor Exhibition Stage -->
     <div class="monitoring">
       <p id="error" role="alert" hidden></p>
-      <section class="panel overview">
-        <div class="section-head">
-          <h2>작업 진행</h2>
-          <p id="freshness" class="signal" data-tone="muted">상태 수신 대기</p>
+
+      <!-- Operator Loop KPI Strip -->
+      <section class="kpi-grid op-only" aria-label="반복 진행 요약">
+        <div class="kpi-card">
+          <span class="kpi-label">반복 회차</span>
+          <strong id="loop-cycle" class="kpi-value accent">—</strong>
         </div>
-        <p id="action-status" class="action-status" role="status">대기 중</p>
-        <p id="action-detail" class="detail" hidden></p>
-        <dl class="metrics">
-          <div><dt>현재 단계</dt><dd id="phase">—</dd></div>
-          <div><dt>마지막 완료 단계</dt><dd id="last-step">—</dd></div>
-          <div><dt>활성 컨트롤러</dt><dd id="controllers">—</dd></div>
-          <div><dt>반복 회차</dt><dd id="loop-cycle">—</dd></div>
-          <div><dt>반복 시간</dt><dd id="loop-elapsed">—</dd></div>
-          <div><dt>이번 회차 셀</dt><dd id="cells-now">—</dd></div>
-        </dl>
-        <div class="cells" role="group" aria-label="다음 회차 셀 개수">
-          <span>다음 회차 셀</span>
-          <button data-command="cells_down" aria-label="셀 하나 줄이기" disabled>−</button>
-          <output id="cells-next">—</output>
-          <button data-command="cells_up" aria-label="셀 하나 늘리기" disabled>+</button>
-          <span class="muted">시작 전이면 다음 데모부터</span>
+        <div class="kpi-card">
+          <span class="kpi-label">반복 시간</span>
+          <strong id="loop-elapsed" class="kpi-value mono">—</strong>
         </div>
-      </section>
-      <section class="panel cameras">
-        <div class="section-head">
-          <h2>손목 카메라</h2>
+        <div class="kpi-card">
+          <span class="kpi-label">이번 회차 셀</span>
+          <strong id="cells-now" class="kpi-value">—</strong>
         </div>
-        <div class="camera-grid">
-          <figure>
-            <figcaption><span>왼손 · 컵 인식</span><span id="feed-left" class="signal" data-tone="muted">수신 대기</span></figcaption>
-            <div class="feed">
-              <img id="camera-left" alt="왼손 컵 인식 영상" hidden>
-              <p id="camera-left-note">영상 대기 중</p>
-            </div>
-          </figure>
-          <figure>
-            <figcaption><span>오른손 · DYNAMIXEL 인식</span><span id="feed-right" class="signal" data-tone="muted">수신 대기</span></figcaption>
-            <div class="feed">
-              <img id="camera-right" alt="오른손 DYNAMIXEL 인식 영상" hidden>
-              <p id="camera-right-note">영상 대기 중</p>
-            </div>
-          </figure>
-        </div>
-      </section>
-      <section class="panel terminal">
-        <div class="section-head">
-          <div class="terminal-heading">
-            <h2>로봇 터미널</h2>
-            <span class="muted">로그 보기</span>
+        <div class="kpi-card">
+          <span class="kpi-label">다음 회차 셀</span>
+          <div class="kpi-inline">
+            <strong id="cells-next-kpi" class="kpi-value">—</strong>
+            <span id="cells-next-badge" class="mini-badge" hidden>변경 예약</span>
           </div>
-          <button id="follow-log" aria-pressed="true">자동 스크롤 켜짐</button>
         </div>
-        <div class="log-tabs" role="group" aria-label="로그 소스">
-          <button data-log="events" aria-pressed="true">작업 이벤트</button>
-          <button data-log="demo" aria-pressed="false">Full Demo</button>
-          <button data-log="bringup" aria-pressed="false">Bringup</button>
+      </section>
+
+      <!-- Stage Grid: Operator (Top Flow + Bottom 2 Cameras) / Fullscreen (2-Column: Enlarged Flow + Unified Right Vision) -->
+      <div class="stage-grid">
+        <!-- Left Wrist Cup Vision (Operator Mode only; merged into Unified Right Vision in Fullscreen) -->
+        <figure id="cam-card-left" class="camera-card wing-left op-only" data-side="left" data-active="false">
+          <figcaption class="cam-header">
+            <div class="cam-header-top">
+              <div class="cam-badges">
+                <span class="hand-pill" data-hand="left">● 왼손</span>
+                <span class="sensor-pill">Depth</span>
+                <span id="left-cam-label" class="cam-role">컵 위치 인식</span>
+              </div>
+              <span id="feed-left" class="signal" data-tone="muted">수신 대기</span>
+            </div>
+          </figcaption>
+          <div class="feed">
+            <img id="camera-left" alt="왼손 Depth 컵 인식 영상" hidden>
+            <p id="camera-left-note">영상 대기 중</p>
+          </div>
+        </figure>
+
+        <!-- Center Stage: Process Flow Panel -->
+        <section class="panel flow-panel wing-center" aria-label="동작 순서">
+          <!-- Operator Header -->
+          <div class="section-head op-only">
+            <div class="flow-title-group">
+              <h2>동작 순서</h2>
+              <span id="stage-chip" class="stage-chip mono">IDLE</span>
+              <p id="freshness" class="signal" data-tone="muted">상태 수신 대기</p>
+            </div>
+            <div class="legend" aria-label="범례">
+              <span class="legend-item"><i class="dot dot-right"></i>오른팔</span>
+              <span class="legend-item"><i class="dot dot-left"></i>왼팔</span>
+              <span class="legend-item"><i class="dot dot-done"></i>완료</span>
+            </div>
+          </div>
+
+          <!-- Fullscreen Center Hero Header (Design B) -->
+          <div class="fs-center-head fs-only">
+            <div class="fs-center-title-wrap">
+              <div class="fs-center-badges">
+                <span id="fs-step-pill" class="step-pill" data-arm="none">IDLE</span>
+                <span id="fs-arm-pill" class="fs-arm-label"></span>
+              </div>
+              <div class="fs-stage-line">
+                <span id="fs-stage-title" class="fs-stage-title">대기 중</span>
+                <span id="fs-stage-en" class="fs-stage-en">Ready for Demo</span>
+              </div>
+            </div>
+            <div class="fs-center-stats">
+              <div class="fs-mini-card">
+                <span>이번 회차</span>
+                <strong id="fs-card-cells">—</strong>
+              </div>
+              <div class="fs-mini-card">
+                <span>반복 회차</span>
+                <strong id="fs-card-cycle" class="accent">—</strong>
+              </div>
+              <div class="fs-mini-card">
+                <span>반복 시간</span>
+                <strong id="fs-card-elapsed" class="mono">—</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- Central 8-Step Oval Cyclic Diagram -->
+          <div class="flow-diagram-wrap">
+            <svg id="cycle-svg" viewBox="0 0 760 322" role="img" aria-label="AI Worker 동작 순서 순환도">
+              <defs>
+                <marker id="flow-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" class="svg-arrow-head"/>
+                </marker>
+                <marker id="flow-arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" class="svg-arrow-head-active"/>
+                </marker>
+                <linearGradient id="both-arm-stroke" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="var(--amber)"/>
+                  <stop offset="49.5%" stop-color="var(--amber)"/>
+                  <stop offset="50.5%" stop-color="var(--blue)"/>
+                  <stop offset="100%" stop-color="var(--blue)"/>
+                </linearGradient>
+                <linearGradient id="both-arm-fill" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="var(--warn-bg)"/>
+                  <stop offset="49.5%" stop-color="var(--warn-bg)"/>
+                  <stop offset="50.5%" stop-color="var(--info-bg)"/>
+                  <stop offset="100%" stop-color="var(--info-bg)"/>
+                </linearGradient>
+              </defs>
+
+              <!-- Cell repeat dashed loop -->
+              <path id="svg-repeat-path" d="M 645 86 L 645 24 Q 645 14 633 14 L 127 14 Q 115 14 115 24 L 115 92"
+                    class="svg-repeat-line" marker-end="url(#flow-arrow)"/>
+              <rect x="268" y="2" width="224" height="23" rx="11.5" class="svg-pill-bg"/>
+              <text id="svg-repeat-label" x="380" y="17.5" text-anchor="middle" class="svg-repeat-text">셀 담기 반복</text>
+
+              <!-- Connecting arrows -->
+              <path d="M 178 108 Q 198 86 213 78" class="svg-edge" marker-end="url(#flow-arrow)"/>
+              <line x1="342" y1="66" x2="386" y2="66" class="svg-edge" marker-end="url(#flow-arrow)"/>
+              <path d="M 516 74 Q 558 84 584 106" class="svg-edge" marker-end="url(#flow-arrow)"/>
+              <line x1="645" y1="152" x2="645" y2="175" class="svg-edge" marker-end="url(#flow-arrow)"/>
+              <text id="svg-branch-label" x="656" y="168" class="svg-edge-label">완료</text>
+              <path d="M 632 232 Q 612 252 580 262" class="svg-edge" marker-end="url(#flow-arrow)"/>
+              <line x1="451" y1="274" x2="430" y2="276" class="svg-edge" marker-end="url(#flow-arrow)"/>
+              <line x1="301" y1="276" x2="280" y2="274" class="svg-edge" marker-end="url(#flow-arrow)"/>
+              <path d="M 155 256 Q 134 244 124 232" class="svg-edge" marker-end="url(#flow-arrow)"/>
+              <line x1="115" y1="176" x2="115" y2="152" class="svg-edge" marker-end="url(#flow-arrow)"/>
+              <text x="124" y="167" class="svg-edge-label">다음 회차</text>
+
+              <!-- Decision Diamond -->
+              <g id="svg-decision" class="svg-decision">
+                <polygon points="645,88 708,120 645,152 582,120" class="svg-diamond"/>
+                <text id="svg-diamond-top" x="645" y="116" text-anchor="middle" class="svg-diamond-text">바구니가</text>
+                <text id="svg-diamond-bot" x="645" y="131" text-anchor="middle" class="svg-diamond-text">비었나요?</text>
+              </g>
+
+              <!-- Center Current Task Readout -->
+              <text x="380" y="138" text-anchor="middle" class="svg-center-kicker">현재 태스크</text>
+              <text id="svg-center-title" x="380" y="170" text-anchor="middle" class="svg-center-title">대기 중</text>
+              <text id="svg-center-sub" x="380" y="194" text-anchor="middle" class="svg-center-sub" data-arm="none">IDLE</text>
+
+              <!-- 8 Cyclic Nodes -->
+              <g class="svg-node" data-node="0" data-arm="right" data-state="idle">
+                <rect x="49" y="93" width="132" height="58" rx="12" class="node-glow"/>
+                <rect x="53" y="97" width="124" height="50" rx="10" class="node-box"/>
+                <text x="115" y="118" text-anchor="middle" class="node-title">01 셀 집기</text>
+                <text x="115" y="136" text-anchor="middle" class="node-sub"><tspan class="dot-r">●</tspan> 오른팔</text>
+                <text x="115" y="136" text-anchor="middle" class="node-done">✓ 완료</text>
+              </g>
+              <g class="svg-node" data-node="1" data-arm="both" data-state="idle">
+                <rect x="212" y="37" width="132" height="58" rx="12" class="node-glow"/>
+                <rect x="216" y="41" width="124" height="50" rx="10" class="node-box"/>
+                <text x="278" y="62" text-anchor="middle" class="node-title">02 셀 넘기기</text>
+                <text x="278" y="80" text-anchor="middle" class="node-sub"><tspan class="dot-r">●</tspan> 오른팔 → <tspan class="dot-l">●</tspan> 왼팔</text>
+                <text x="278" y="80" text-anchor="middle" class="node-done">✓ 완료</text>
+              </g>
+              <g class="svg-node" data-node="2" data-arm="left" data-state="idle">
+                <rect x="386" y="37" width="132" height="58" rx="12" class="node-glow"/>
+                <rect x="390" y="41" width="124" height="50" rx="10" class="node-box"/>
+                <text x="452" y="62" text-anchor="middle" class="node-title">03 컵에 셀 담기</text>
+                <text x="452" y="80" text-anchor="middle" class="node-sub"><tspan class="dot-l">●</tspan> 왼팔</text>
+                <text x="452" y="80" text-anchor="middle" class="node-done">✓ 완료</text>
+              </g>
+              <g class="svg-node" data-node="3" data-arm="left" data-state="idle">
+                <rect x="579" y="175" width="132" height="58" rx="12" class="node-glow"/>
+                <rect x="583" y="179" width="124" height="50" rx="10" class="node-box"/>
+                <text x="645" y="200" text-anchor="middle" class="node-title">04 컵 집기</text>
+                <text x="645" y="218" text-anchor="middle" class="node-sub"><tspan class="dot-l">●</tspan> 왼팔</text>
+                <text x="645" y="218" text-anchor="middle" class="node-done">✓ 완료</text>
+              </g>
+              <g class="svg-node" data-node="4" data-arm="both" data-state="idle">
+                <rect x="449" y="239" width="132" height="58" rx="12" class="node-glow"/>
+                <rect x="453" y="243" width="124" height="50" rx="10" class="node-box"/>
+                <text x="515" y="264" text-anchor="middle" class="node-title">05 컵 넘기기</text>
+                <text x="515" y="282" text-anchor="middle" class="node-sub"><tspan class="dot-l">●</tspan> 왼팔 → <tspan class="dot-r">●</tspan> 오른팔</text>
+                <text x="515" y="282" text-anchor="middle" class="node-done">✓ 완료</text>
+              </g>
+              <g class="svg-node" data-node="5" data-arm="right" data-state="idle">
+                <rect x="299" y="247" width="132" height="58" rx="12" class="node-glow"/>
+                <rect x="303" y="251" width="124" height="50" rx="10" class="node-box"/>
+                <text x="365" y="272" text-anchor="middle" class="node-title">06 바구니에 붓기</text>
+                <text x="365" y="290" text-anchor="middle" class="node-sub"><tspan class="dot-r">●</tspan> 오른팔</text>
+                <text x="365" y="290" text-anchor="middle" class="node-done">✓ 완료</text>
+              </g>
+              <g class="svg-node" data-node="6" data-arm="both" data-state="idle">
+                <rect x="149" y="239" width="132" height="58" rx="12" class="node-glow"/>
+                <rect x="153" y="243" width="124" height="50" rx="10" class="node-box"/>
+                <text x="215" y="264" text-anchor="middle" class="node-title">07 컵 돌려주기</text>
+                <text x="215" y="282" text-anchor="middle" class="node-sub"><tspan class="dot-r">●</tspan> 오른팔 → <tspan class="dot-l">●</tspan> 왼팔</text>
+                <text x="215" y="282" text-anchor="middle" class="node-done">✓ 완료</text>
+              </g>
+              <g class="svg-node" data-node="7" data-arm="left" data-state="idle">
+                <rect x="49" y="175" width="132" height="58" rx="12" class="node-glow"/>
+                <rect x="53" y="179" width="124" height="50" rx="10" class="node-box"/>
+                <text x="115" y="200" text-anchor="middle" class="node-title">08 컵 내려놓기</text>
+                <text x="115" y="218" text-anchor="middle" class="node-sub"><tspan class="dot-l">●</tspan> 왼팔</text>
+                <text x="115" y="218" text-anchor="middle" class="node-done">✓ 완료</text>
+              </g>
+            </svg>
+          </div>
+
+          <!-- Shared Enlarged Sub-steps Card (Visible in BOTH Operator & Fullscreen) -->
+          <div class="flow-footer">
+            <div class="steps-card">
+              <div class="steps-card-head">
+                <div class="steps-head-left">
+                  <span class="steps-heading">세부 동작</span>
+                  <span id="steps-progress" class="steps-progress" hidden></span>
+                </div>
+                <span id="steps-arm-hint" class="steps-arm-hint fs-only"></span>
+              </div>
+              <div id="steps-list" class="steps-list"></div>
+            </div>
+            <div class="status-meta-row op-only">
+              <div class="status-summary">
+                <strong id="action-status" role="status">대기 중</strong>
+                <p id="action-detail" class="detail" hidden></p>
+              </div>
+              <dl class="tech-metrics">
+                <div><dt>phase</dt><dd id="phase">—</dd></div>
+                <div><dt>마지막 완료</dt><dd id="last-step">—</dd></div>
+                <div><dt>컨트롤러</dt><dd id="controllers">—</dd></div>
+              </dl>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Vision Panel: Operator has Auto/Cell/Plan tabs; Fullscreen is 100% Automatic Unified Vision (no tabs, no port numbers) -->
+        <div class="wing-right">
+          <div class="right-mode-tabs op-only" role="group" aria-label="오른손 화면 전환">
+            <button type="button" data-right-tab="auto" aria-pressed="true">자동 전환</button>
+            <button type="button" data-right-tab="right" aria-pressed="false">셀 (8767)</button>
+            <button type="button" data-right-tab="grasp" aria-pressed="false">계획 (8766)</button>
+          </div>
+          <figure id="cam-card-right" class="camera-card" data-side="right" data-active="false" data-highlight="false">
+            <figcaption class="cam-header">
+              <div class="cam-header-top">
+                <div class="cam-badges">
+                  <span id="right-hand-pill" class="hand-pill" data-hand="right">● 오른손</span>
+                  <span id="right-sensor-pill" class="sensor-pill">RGB</span>
+                  <span id="right-cam-title-inline" class="cam-role op-only">셀 인식</span>
+                  <span id="right-cam-port" class="cam-port op-only">(8767)</span>
+                </div>
+                <div class="cam-status-group">
+                  <span id="right-cam-highlight" class="cam-highlight-badge" data-accent="right" hidden>★ 강조</span>
+                  <span id="feed-right" class="signal" data-tone="muted">수신 대기</span>
+                </div>
+              </div>
+              <div class="cam-header-sub fs-only">
+                <strong id="right-cam-label" class="cam-role-title">셀 인식</strong>
+              </div>
+            </figcaption>
+            <div class="feed">
+              <img id="camera-right" alt="손목 카메라 실시간 및 인식 영상" hidden>
+              <p id="camera-right-note">영상 대기 중</p>
+              <div id="fs-cam-caption" class="fs-cam-caption fs-only" data-accent="right">
+                <strong id="fs-cam-caption-head">오른손 RGB</strong>
+                <span aria-hidden="true">·</span>
+                <span id="fs-cam-caption-text">바구니 속 셀을 실시간 탐지</span>
+              </div>
+            </div>
+          </figure>
         </div>
-        <pre id="terminal-output" tabindex="0" aria-label="로봇 로그">로그 수신 대기 중</pre>
+      </div>
+
+      <!-- Collapsible Robot Terminal (operator only) -->
+      <section class="panel terminal op-only">
+        <details id="terminal-drawer">
+          <summary class="terminal-summary">
+            <span class="terminal-heading">
+              <strong>로봇 터미널</strong>
+              <span class="muted">운영자 전용 · 전체화면 숨김</span>
+            </span>
+          </summary>
+          <div class="terminal-body">
+            <div class="terminal-toolbar">
+              <div class="log-tabs" role="group" aria-label="로그 소스">
+                <button type="button" data-log="events" aria-pressed="true">작업 이벤트</button>
+                <button type="button" data-log="demo" aria-pressed="false">Full Demo</button>
+                <button type="button" data-log="bringup" aria-pressed="false">Bringup</button>
+              </div>
+              <button id="follow-log" type="button" aria-pressed="true">자동 스크롤 켜짐</button>
+            </div>
+            <pre id="terminal-output" tabindex="0" aria-label="로봇 로그">로그 수신 대기 중</pre>
+          </div>
+        </details>
       </section>
     </div>
   </div>
