@@ -63,6 +63,8 @@ CAMERA_PATHS = {
 }
 MAX_CELLS = 10  # demo.max_cell_rounds default; the node refuses more than its own limit.
 MOVEIT_READY = b"You can start planning now!"
+CLEANUP_SIGTERM_DELAY_SEC = 12.0  # Let ros2 launch finish its own ~10s shutdown escalation first.
+CLEANUP_SIGKILL_DELAY_SEC = 3.0   # Force-kill only stubborn remaining demo processes after SIGTERM.
 
 
 class Conflict(Exception):
@@ -674,6 +676,7 @@ class LiveControl(Control):
         self.robot_at = 0
         self.proc_cache = []
         self.proc_poll = 0
+        self.cleanup_stage = None
         self.cleanup_deadline = None
         self.goal_future = self.handle = self.result_future = self.cancel_future = None
         self.cancel_requested = False
@@ -768,26 +771,27 @@ class LiveControl(Control):
         self.bringup_error = ""
         self.manager_future = self.pool.submit(self.manager.request, up)
 
-    def signal_demo_processes(self, sig):
+    def signal_demo_processes(self, sig, include_pgids=True):
         signaled = []
         pgids = set()
         procs = scan_demo_processes()
         self.proc_cache = procs
-        # The file outlives a container restart, after which its number can belong to another program.
-        saved = read_saved_demo_pgid()
-        if saved in {proc["pgid"] for proc in procs}:
-            pgids.add(saved)
-        if self.process is not None and self.process.poll() is None:
-            pgids.add(self.process.pid)
-        for pgid in pgids:
-            try:
-                if pgid != os.getpgid(os.getpid()):
-                    os.killpg(pgid, sig)
-                    signaled.append(f"pgid:{pgid}")
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                pass
+        if include_pgids:
+            # The file outlives a container restart, after which its number can belong to another program.
+            saved = read_saved_demo_pgid()
+            if saved in {proc["pgid"] for proc in procs}:
+                pgids.add(saved)
+            if self.process is not None and self.process.poll() is None:
+                pgids.add(self.process.pid)
+            for pgid in pgids:
+                try:
+                    if pgid != os.getpgid(os.getpid()):
+                        os.killpg(pgid, sig)
+                        signaled.append(f"pgid:{pgid}")
+                except ProcessLookupError:
+                    pass
+                except PermissionError:
+                    pass
         for proc in procs:
             try:
                 os.kill(proc["pid"], sig)
@@ -803,7 +807,8 @@ class LiveControl(Control):
         self.demo_attached = False
         self.demo_error = ""
         self.demo_stop_at = time.monotonic()
-        self.cleanup_deadline = self.demo_stop_at + 4.0 if signaled else None
+        self.cleanup_stage = "sigterm" if signaled else None
+        self.cleanup_deadline = self.demo_stop_at + CLEANUP_SIGTERM_DELAY_SEC if signaled else None
         if not signaled:
             clear_saved_demo_pgid()
             self.robot = {}
@@ -837,6 +842,7 @@ class LiveControl(Control):
             self.moveit_ready, self.demo_scan = False, 0
             self.demo_state, self.demo_error = "starting", ""
             self.demo_attached = False
+            self.cleanup_stage = None
             self.cleanup_deadline = None
             self.robot_at = 0
             self.robot = {}
@@ -1006,12 +1012,20 @@ class LiveControl(Control):
                                 "현장에서 로봇 정지를 확인한 뒤 웹 정지 잠금을 해제하세요.")
             self.goal_future = self.result_future = self.cancel_future = self.handle = None
             self.cycle_future = self.response_deadline = None
-            clean_stop = self.demo_state == "stopping" and self.process.returncode in {0, -2, -15, 130, 143}
-            self.demo_state = "off" if clean_stop else "failed"
-            self.demo_error = "" if clean_stop else f"Full Demo 종료: {self.process.returncode}"
+            returncode = self.process.returncode
             self.process = None
-            clear_saved_demo_pgid()
+            self.proc_cache = scan_demo_processes()
             self.robot = {}  # The last status came from the dead node.
+            if self.demo_state == "stopping" and self.proc_cache:
+                # Keep stopping until stubborn child processes are also gone (SIGTERM -> SIGKILL).
+                self.demo_error = ""
+            else:
+                clean_stop = self.demo_state == "stopping" and returncode in {0, -2, -15, 130, 143}
+                self.demo_state = "off" if clean_stop else "failed"
+                self.demo_error = "" if clean_stop else f"Full Demo 종료: {returncode}"
+                self.cleanup_stage = None
+                self.cleanup_deadline = None
+                clear_saved_demo_pgid()
         # Auto re-attach to an already running full_demo (e.g., after browser/SSH reconnect).
         if (
             self.process is None and self.demo_state in {"off", "failed"}
@@ -1035,15 +1049,24 @@ class LiveControl(Control):
                 self.demo_state = "off"
                 self.demo_attached = False
                 self.demo_error = ""
+                self.cleanup_stage = None
                 self.cleanup_deadline = None
                 clear_saved_demo_pgid()
                 self.robot = {}
                 self.event("Full Demo 프로세스 정리 완료")
             elif self.cleanup_deadline is not None and now >= self.cleanup_deadline:
-                signaled = self.signal_demo_processes(signal.SIGTERM)
-                self.cleanup_deadline = None
-                if signaled:
-                    self.event(f"잔여 Full Demo 프로세스 종료 요청 (SIGTERM): {', '.join(signaled[:6])}")
+                if self.cleanup_stage == "sigterm":
+                    signaled = self.signal_demo_processes(signal.SIGTERM)
+                    self.cleanup_stage = "sigkill" if signaled else None
+                    self.cleanup_deadline = now + CLEANUP_SIGKILL_DELAY_SEC if signaled else None
+                    if signaled:
+                        self.event(f"잔여 Full Demo 프로세스 종료 요청 (SIGTERM): {', '.join(signaled[:6])}")
+                elif self.cleanup_stage == "sigkill":
+                    signaled = self.signal_demo_processes(signal.SIGKILL, include_pgids=False)
+                    self.cleanup_stage = "done"
+                    self.cleanup_deadline = None
+                    if signaled:
+                        self.event(f"잔여 Full Demo 프로세스 강제 종료 (SIGKILL): {', '.join(signaled[:6])}")
             elif now - self.demo_stop_at >= 20:
                 self.demo_error = "Full Demo 종료 확인 지연 · 프로세스 목록을 확인하세요."
         if self.goal_future is not None and self.goal_future.done():
