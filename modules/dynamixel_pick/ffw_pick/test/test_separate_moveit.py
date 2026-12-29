@@ -10,7 +10,7 @@ from ffw_grasp.grasp_planner import GraspParams
 from ffw_pick.analytic_ik import ArmIK
 from ffw_pick.config import ArmConfig, PickConfig, from_file, ros_parameters
 from ffw_pick.kinematics import Chain
-from ffw_pick.pick_moveit import pick_result_code, plan_kind
+from ffw_pick.pick_moveit import pick_result_code, plan_kind, time_path
 from ffw_pick.separate_moveit import solve_separation_push
 
 HERE = os.path.dirname(__file__)
@@ -93,6 +93,14 @@ class TestSeparateMoveitIK(unittest.TestCase):
         got_end = fk_end[:3, 3] - TIP_BELOW * fk_end[:3, 2]
         self.assertLess(float(np.linalg.norm(got_start - start_tip)), 1e-3)
         self.assertLess(float(np.linalg.norm(got_end - end_tip)), 1e-3)
+        # Verify time_path produces monotonic rest-to-rest samples with the exact limits tuple.
+        limits = (min(CHAIN.velocity(n) for n in ARM_JOINTS),
+                  ARM_CFG.max_acceleration, ARM_CFG.max_fingertip_speed)
+        for seg in (sol.approach, sol.descend, sol.push, sol.release, sol.ret):
+            samples = time_path(CHAIN, ARM_JOINTS, seg, TIP_BELOW, 0.2, 0.2, limits)
+            self.assertGreaterEqual(len(samples), 2)
+            self.assertEqual(samples[0][0], 0.0)
+            self.assertGreater(samples[-1][0], 0.0)
 
     def test_center_cluster_solves_full_sg2_ik(self):
         cells = [

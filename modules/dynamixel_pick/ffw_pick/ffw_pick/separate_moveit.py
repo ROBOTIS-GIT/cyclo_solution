@@ -240,19 +240,25 @@ def main(argv=None, hooks=None):
     """CLI / PickServer entry point for executing one cell separation recovery."""
     import os
     from ament_index_python.packages import get_package_share_directory
-    import rclpy
     from control_msgs.action import FollowJointTrajectory
     from geometry_msgs.msg import Pose, PoseStamped
     from moveit_msgs.action import ExecuteTrajectory
-    from moveit_msgs.msg import CollisionObject, DisplayTrajectory, PlanningScene, RobotState
+    from moveit_msgs.msg import (
+        CollisionObject,
+        DisplayTrajectory,
+        PlanningScene,
+        RobotState,
+        RobotTrajectory,
+    )
     from moveit_msgs.srv import ApplyPlanningScene, GetStateValidity
-    from rclpy.action import ActionClient
     from rclpy.qos import DurabilityPolicy, QoSProfile
     from sensor_msgs.msg import JointState
     from shape_msgs.msg import SolidPrimitive
     from std_msgs.msg import String
     from std_srvs.srv import Trigger
     from trajectory_msgs.msg import JointTrajectoryPoint
+
+    from ffw_pick.resources import PickResources
 
     def installed(package, *parts):
         return os.path.join(get_package_share_directory(package), *parts)
@@ -291,13 +297,16 @@ def main(argv=None, hooks=None):
     arm_joints = list(arm_cfg.arm_joints)
     chain = Chain(urdf, arm_cfg.base_frame, arm_cfg.end_effector_link)
     arm = ArmIK(chain, arm_joints, margin=arm_cfg.joint_margin)
-    limits = chain.limits(arm_joints)
+    limits = (
+        min(chain.velocity(n) for n in arm_joints),
+        arm_cfg.max_acceleration,
+        arm_cfg.max_fingertip_speed,
+    )
 
-    own_rclpy = hooks is None and not rclpy.ok()
-    if own_rclpy:
-        rclpy.init()
-    resources = hooks.resources if hooks is not None else None
-    node = resources.node if resources is not None else rclpy.create_node('separate_moveit')
+    own_resources = hooks is None or hooks.resources is None
+    resources = PickResources() if own_resources else hooks.resources
+    resources.start(signal_handlers=own_resources)
+    node = resources.node
     latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
     got = {'joints': {}, 'plan_json': None, 'plan_seq': 0}
@@ -311,14 +320,14 @@ def main(argv=None, hooks=None):
             got['plan_json'] = msg.data
             got['plan_seq'] += 1
 
-    sub_js = node.create_subscription(JointState, '/joint_states', on_js, 10)
-    sub_sep = node.create_subscription(String, f'{ns}/separation_plan', on_sep, latched)
-    plan_client = node.create_client(Trigger, f'{ns}/plan_separation')
-    valid_client = node.create_client(GetStateValidity, '/check_state_validity')
-    scene_client = node.create_client(ApplyPlanningScene, '/apply_planning_scene')
-    execute_client = ActionClient(node, ExecuteTrajectory, '/execute_trajectory')
-    gripper_client = ActionClient(node, FollowJointTrajectory, arm_cfg.gripper_action)
-    display_pub = node.create_publisher(DisplayTrajectory, '/display_planned_path', 1)
+    resources.subscribe(JointState, '/joint_states', on_js, 10)
+    resources.subscribe(String, f'{ns}/separation_plan', on_sep, latched)
+    plan_client = resources.client(Trigger, f'{ns}/plan_separation')
+    valid_client = resources.client(GetStateValidity, '/check_state_validity')
+    scene_client = resources.client(ApplyPlanningScene, '/apply_planning_scene')
+    execute_client = resources.action(ExecuteTrajectory, '/execute_trajectory')
+    gripper_client = resources.action(FollowJointTrajectory, arm_cfg.gripper_action)
+    display_pub = resources.publisher(DisplayTrajectory, '/display_planned_path', 1)
 
     def spin_until(seconds, cond):
         deadline = time.monotonic() + seconds
@@ -327,7 +336,7 @@ def main(argv=None, hooks=None):
                 hooks.check_cancel()
             if cond():
                 return True
-            rclpy.spin_once(node, timeout_sec=0.02)
+            resources.executor.spin_once(timeout_sec=0.02)
         return cond()
 
     def call_srv(client, req, timeout=15.0):
@@ -383,15 +392,21 @@ def main(argv=None, hooks=None):
             ps.world.collision_objects = objs
             call_srv(scene_client, ApplyPlanningScene.Request(scene=ps), timeout=5.0)
 
+        def full_robot_state(values, gripper_rad=None):
+            merged = dict(now)
+            merged.update(values)
+            if gripper_rad is not None:
+                merged[arm_cfg.gripper_joint] = float(gripper_rad)
+            rs = RobotState()
+            rs.joint_state.name = list(merged.keys())
+            rs.joint_state.position = [float(merged[k]) for k in rs.joint_state.name]
+            return rs
+
         def validate_states(states):
             if not valid_client.wait_for_service(timeout_sec=5.0):
                 return 'check_state_validity unavailable'
             for i in range(0, len(states), 3):
-                st = states[i]
-                rs = RobotState()
-                rs.joint_state.name = arm_joints + [arm_cfg.gripper_joint]
-                rs.joint_state.position = ([float(st[j]) for j in arm_joints]
-                                           + [CLOSED_GRIPPER_RAD])
+                rs = full_robot_state(states[i], gripper_rad=CLOSED_GRIPPER_RAD)
                 res = call_srv(valid_client, GetStateValidity.Request(
                     robot_state=rs, group_name=arm_cfg.group), timeout=3.0)
                 if res is None:
@@ -411,11 +426,22 @@ def main(argv=None, hooks=None):
 
         # Build timed RobotTrajectory segments (slow descend/push for controlled contact).
         def build_traj(states, speed_scale):
-            return time_path(
+            samples = time_path(
                 chain, arm_joints, states, tip_below,
                 speed * speed_scale, accel * speed_scale,
                 limits, dt=SAMPLE_DT,
             )
+            out = RobotTrajectory()
+            out.joint_trajectory.joint_names = list(arm_joints)
+            for t, values, vel in samples:
+                pt = JointTrajectoryPoint(
+                    positions=[float(values[n]) for n in arm_joints],
+                    velocities=vel,
+                )
+                pt.time_from_start.sec = int(t)
+                pt.time_from_start.nanosec = int((t % 1.0) * 1e9)
+                out.joint_trajectory.points.append(pt)
+            return out
 
         segs = [
             ('SEPARATE_APPROACH', build_traj(sol.approach, 0.8)),
@@ -425,14 +451,30 @@ def main(argv=None, hooks=None):
             ('SEPARATE_RETURN', build_traj(sol.ret, 0.8)),
         ]
 
-        start_rs = RobotState()
-        start_rs.joint_state.name = arm_joints
-        start_rs.joint_state.position = [float(now[j]) for j in arm_joints]
+        cand = plan.candidates[sol.candidate_index]
+        total_s = sum(
+            t.joint_trajectory.points[-1].time_from_start.sec
+            + t.joint_trajectory.points[-1].time_from_start.nanosec * 1e-9
+            for _, t in segs if t.joint_trajectory.points
+        )
+        summary = (
+            f'cand#{sol.candidate_index} cell#{cand.cell_id} '
+            f'{"broad" if cand.is_broad else "narrow"} '
+            f'off {cand.offset*1000:+.0f}mm ang {cand.angle_deg:+d}deg '
+            f'len {cand.length*1000:.0f}mm tip {cand.tip_above_floor*1000:.0f}mm '
+            f'tilt {sol.tilt_deg:.0f}deg wall {sol.wall_gap_m*1000:.1f}mm '
+            f'excursion {sol.max_excursion_deg:.1f}deg dur {total_s:.1f}s'
+        )
+        node.get_logger().info(f'separate_moveit: {summary}')
+
+        start_rs = full_robot_state(now, gripper_rad=CLOSED_GRIPPER_RAD)
         display_pub.publish(DisplayTrajectory(
             trajectory=[t for _, t in segs], trajectory_start=start_rs))
 
         if not args.run:
-            node.get_logger().info('separate_moveit: dry-run plan ok (no motion sent)')
+            if hooks is None:
+                spin_until(0.5, lambda: False)
+            print(f'plan ok: {summary} (shown in RViz; pass --run to move)')
             return 0
 
         if not execute_client.wait_for_server(timeout_sec=5.0) or not gripper_client.wait_for_server(timeout_sec=5.0):
@@ -503,16 +545,10 @@ def main(argv=None, hooks=None):
         return fail('SEPARATE_EXECUTION_FAILED', str(exc),
                     stop_confirmed=hooks.stop_confirmed if hooks is not None else False)
     finally:
-        node.destroy_subscription(sub_js)
-        node.destroy_subscription(sub_sep)
-        node.destroy_client(plan_client)
-        node.destroy_client(valid_client)
-        node.destroy_client(scene_client)
-        node.destroy_publisher(display_pub)
-        if resources is None:
-            node.destroy_node()
-        if own_rclpy:
-            rclpy.shutdown()
+        if own_resources:
+            resources.close()
+        else:
+            resources.end_request()
 
 
 if __name__ == '__main__':
