@@ -105,7 +105,7 @@ add_library(
 )
 # TaskManager owns action routing, arbitration and status reporting.
 add_library(demo_tasks SHARED src/tasks/task_manager.cpp src/tasks/cup_actions.cpp src/tasks/demo_runner.cpp src/tasks/demo_server.cpp
-  src/tasks/recovery/cup_recovery.cpp src/tasks/recovery/grasp_recovery.cpp src/tasks/pick_client.cpp src/tasks/demo_flow.cpp src/tasks/demo_run.cpp
+  src/tasks/recovery/cup_recovery.cpp src/tasks/recovery/grasp_recovery.cpp src/tasks/recovery/cell_recovery.cpp src/tasks/pick_client.cpp src/tasks/demo_flow.cpp src/tasks/demo_run.cpp
   src/tasks/head_director.cpp src/tasks/grasp_checker.cpp
   src/tasks/side_slot.cpp src/tasks/fault_latch.cpp)
 foreach(target demo_runtime demo_motions demo_tasks)

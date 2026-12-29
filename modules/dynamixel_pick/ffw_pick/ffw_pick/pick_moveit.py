@@ -87,6 +87,9 @@ def pick_result_code(status, hooks=None):
         if status == 'basket empty':
             hooks.error_code = 'BASKET_EMPTY'  # Not retryable; the demo checks the basket view.
             hooks.message = 'Basket empty in consecutive observations'
+        elif status == 'cluster':
+            hooks.error_code = 'PICK_CLUSTER_BLOCKED'
+            hooks.message = hooks.message or 'Cells clustered: no collision-free grasp pose'
         elif status == 'stuck':
             hooks.error_code = 'PICK_PLAN_FAILED'
             hooks.message = hooks.message or 'No remaining graspable DYNAMIXEL'
@@ -283,7 +286,7 @@ def search_tiers(options, home_rot):
     return normal, backups
 
 
-PLAN_KINDS = ('empty', 'unsure', 'objects', 'skipped', 'view')  # of a failed ffw_grasp plan
+PLAN_KINDS = ('empty', 'unsure', 'objects', 'cluster', 'skipped', 'view')  # of a failed ffw_grasp plan
 
 
 def bounded_arm(arm, start, cfg):
@@ -1625,6 +1628,8 @@ def _main(argv, hooks, resources):
                 if kind == 'skipped':  # every object left out after NO SOLUTION: same again
                     return 'stuck'
                 if attempt == pick_cfg.plan_tries:
+                    if kind == 'cluster':
+                        return 'cluster'
                     return 'stuck' if kind in ('objects', 'unsure') else 'stop'
                 continue
             spin(3.0, lambda: all(k in poses for k in ('grasp', 'hover', 'basket'))

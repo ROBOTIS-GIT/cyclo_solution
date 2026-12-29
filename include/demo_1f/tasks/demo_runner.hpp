@@ -96,6 +96,7 @@ private:
     StepProgress steps{"PICK_DYNAMIXEL"};
     bool owned{false}; // PICK_DYNAMIXEL has taken over this request.
     bool early{false}; // REFINE_CUP requested this pick before stage takeover; a cancel clears it.
+    bool separate{false}; // Cell cluster separation push (no grasp/handover follows).
     bool held_at_entry{false};
     bool grasp_checked{false};     // The grasp check of this pick was started.
     bool handover_prepared{false}; // LIFT feedback asked for the handover's first bundle.
@@ -196,6 +197,19 @@ private:
   std::optional<TimePoint> cup_fresh_after_; // APPROACH_CUP uses only cup images after this.
   bool cup_via_done_{false}; // The left arm reached left_home_via for this recovery approach.
 
+  // recovery/cell_recovery.cpp: PICK_CLUSTER_BLOCKED: push exposed edge cell, return to observe,
+  // and re-observe in the same PICK_DYNAMIXEL round (at most demo.cell_recovery_limit per round).
+  struct CellRecovery {
+    int number{0};
+    bool sent{false};
+    TimePoint started_at{};
+  };
+  void start_cell_recovery(const std::string & detail);
+  void tick_cell_recovery();
+  std::string send_cell_recovery_goal();
+  int demo_cell_recoveries_{0};      // Used in this round (not reset by retries).
+  int demo_cell_recovery_limit_{0};  // demo.cell_recovery_limit; 0 = disabled by default.
+
   // PICK_DYNAMIXEL requested at REFINE_CUP start; held before motion until released.
   bool demo_prepare_pick_{false};
   struct DemoFinish {
@@ -214,8 +228,8 @@ private:
     DemoFinish finish;
     TimePoint deadline;
   };
-  using DemoProgress =
-      std::variant<BetweenStages, StageRunning, RetryWait, CupRecovery, PlaceGate, Finishing>;
+  using DemoProgress = std::variant<
+      BetweenStages, StageRunning, RetryWait, CupRecovery, CellRecovery, PlaceGate, Finishing>;
   DemoProgress progress_;
   template <class State> bool in() const { return std::holds_alternative<State>(progress_); }
 

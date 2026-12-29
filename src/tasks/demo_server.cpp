@@ -36,6 +36,12 @@ void DemoRunner::setup_demo_server() {
   const auto recovery_error =
       cup_recovery_config_error(demo_cup_recovery_limit_, demo_cup_recover_timeout_);
   if (!recovery_error.empty()) throw std::invalid_argument(recovery_error);
+  demo_cell_recovery_limit_ =
+      node_.declare_parameter<int>("demo.cell_recovery_limit", 0, read_only);
+  if (const auto cell_error = cell_recovery_config_error(demo_cell_recovery_limit_);
+      !cell_error.empty()) {
+    throw std::invalid_argument(cell_error);
+  }
   if (demo_max_retries_ < 0 || demo_retry_delay_ < 0 || demo_pick_timeout_ <= 0 ||
       demo_max_cell_rounds_ < 1 ||
       !(demo_basket_empty_max_age_ > 0)) {
@@ -141,6 +147,7 @@ void DemoRunner::begin_demo_goal(const std::shared_ptr<DemoHandle> & handle) {
   demo_cancel_requested_ = hooks_.shutting_down();
   demo_retries_ = 0;
   demo_cup_recoveries_ = 0; // Start and resume both get the full recovery count.
+  demo_cell_recoveries_ = 0;
   cup_via_done_ = false; // A resumed recovery approach moves to left_home_via again.
   forget_empty_grasps(); // A resume may pick the skipped cells again.
   // Run boundary for tools/demo_run_logger.py.

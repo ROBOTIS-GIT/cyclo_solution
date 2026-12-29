@@ -42,6 +42,13 @@ inline bool demo_cup_recovery(
   return lost && used < limit;
 }
 
+// PICK_CLUSTER_BLOCKED after stage retries are used up: push one exposed edge cell to open grasp
+// space, return to observe, and resume PICK_DYNAMIXEL in the same round.
+inline bool demo_cell_recovery(
+    const std::string & stage, const std::string & code, int used, int limit) {
+  return stage == "PICK_DYNAMIXEL" && code == "PICK_CLUSTER_BLOCKED" && used < limit;
+}
+
 // CUP_MOVED again after the last recovery of the round: the operator message counts them.
 inline bool demo_recoveries_used_up(
     const std::string & stage, const std::string & code, int used, int limit) {
@@ -90,10 +97,12 @@ struct StageFailure {
   int retries{0}, max_retries{0};
   bool side_port{false}; // The cup recovery needs the left return.
   int recoveries{0}, recovery_limit{0};
+  int cell_recoveries{0}, cell_recovery_limit{0};
 };
 enum class FailureAction {
   Retry,        // The same stage after demo.retry_delay.
   CupRecovery,  // Left arm home holding the cell, new cup, APPROACH_CUP again.
+  CellRecovery, // Closed-finger eccentric diagonal push, return to observe, pick again.
   OperatorWait, // The demo ends; resume continues at this stage.
   End,          // The demo ends without resume.
 };
@@ -105,6 +114,8 @@ inline FailureAction decide_stage_failure(const StageFailure & failure) {
   if (!operator_only && failure.retries < failure.max_retries) return FailureAction::Retry;
   if (failure.side_port && demo_cup_recovery(stage, failure.code, failure.recoveries,
           failure.recovery_limit)) return FailureAction::CupRecovery;
+  if (demo_cell_recovery(stage, failure.code, failure.cell_recoveries,
+          failure.cell_recovery_limit)) return FailureAction::CellRecovery;
   return FailureAction::OperatorWait;
 }
 
@@ -114,6 +125,12 @@ inline std::string cup_recovery_config_error(int recoveries, double timeout) {
   if (!std::isfinite(timeout) || timeout <= 0 || timeout > 30) {
     return "approach.cup_recover_timeout must be in (0, 30] s";
   }
+  return {};
+}
+
+// Empty when demo.cell_recovery_limit is valid.
+inline std::string cell_recovery_config_error(int recoveries) {
+  if (recoveries < 0 || recoveries > 3) return "demo.cell_recovery_limit must be 0..3";
   return {};
 }
 } // namespace demo_1f

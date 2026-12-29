@@ -4,6 +4,7 @@ demo_manager:
     demo:
       max_retries: 2       # Stage retries before any motion.
       retry_delay: 1.0     # s
+      cell_recovery_limit: 0  # Max cluster-separation pushes per round after retries (0 = off, 1 = on).
       grasp_check: # After PICK_DYNAMIXEL
         recover: true     # false: only logged.
         max_retries: 2
