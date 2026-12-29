@@ -165,9 +165,12 @@ ros2 run ffw_vision web_select --ros-args \
 | `port` | 8765 | |
 | `jpeg_quality` | 80 | 화면 전송용 압축 품질 (원본 좌표에는 영향 없음) |
 | `retention_sec` | 120 | 일시정지한 프레임의 header 를 보관하는 시간 |
-| `display_topic` | `''` | 화면에 띄울 토픽. 비우면 `image_topic`. `debug_image` 처럼 원본과 stamp 가 같은 영상이어야 클릭 선택이 맞는다 |
+| `display_topic` | `''` | 화면에 띄울 토픽. 비우면 `image_topic`(원본 카메라 직결). `debug_image` 처럼 원본과 stamp 가 같은 영상이어야 클릭 선택이 맞는다 |
+| `observations_topic` | `''` | `ObjectObservationArray` 토픽(예: `object_observations`). 지정하면 번호·점수 없이 회전 인식 박스만 영상 위에 덧씌운다 (`draw_observation_boxes`) |
+| `observations_timeout_sec` | 0.6 | 마지막 검출 후 이 시간이 지나면 잔상 박스를 숨긴다 |
 
-- 화면은 0.1 초마다 최신 프레임을 받는다. 각 프레임과 함께 stamp, frame_id, 원본 크기가 전달된다.
+- HTTP 엔드포인트: `/frame`(단발 JPEG), `/stream`(MJPEG `multipart/x-mixed-replace`, 최대 30 FPS), `/info`, `/select`. `/frame?rotate=ccw` 와 `/stream?rotate=ccw` 는 반시계 90° 회전 후 JPEG 인코딩을 1 회만 수행한다.
+- 단독 웹 페이지(`/`)는 0.1 초마다 `/frame` 으로 최신 프레임을 받는다. 각 프레임과 함께 stamp, frame_id, 원본 크기가 전달된다.
 - 일시정지하면 화면의 프레임과 그 stamp 가 고정된다. 클릭하면 **화면에 보이는 프레임의 stamp** 로 요청한다.
 - Jetson 은 받은 프레임의 header 를 stamp 로 보관하고 있다가 그 값으로 응답한다. 최신 프레임의 header 로 바꾸지 않는다.
 - 좌표 환산: `u = floor(x · W / 표시 폭)`, `v = floor(y · H / 표시 높이)`. 클릭한 위치 아래 원본 픽셀을 고르며, 정수 값은 그 픽셀의 중심이다.
@@ -238,7 +241,7 @@ ros2 launch ffw_vision auto_detect.launch.py \
 ros2 topic echo /ffw_vision/right_wrist/object_observations --once
 ```
 
-`object_detector`, `pixel_observer`, `web_select`(화면 = `debug_image`)가 함께 실행된다. 브라우저 클릭 선택도 그대로 쓸 수 있다.
+`object_detector`, `pixel_observer`, `web_select`(원본 `image_topic` 직결 + `object_observations` 박스 오버레이)가 함께 실행된다. 검출 추론 속도와 분리되어 영상은 최대 30 FPS 로 유지되며, 브라우저 클릭 선택도 그대로 쓸 수 있다.
 
 ## 자동 검출 `object_detector` (`detector: yolo_seg`)
 

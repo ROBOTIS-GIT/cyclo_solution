@@ -20,10 +20,10 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.logging import get_logger
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, qos_profile_sensor_data, QoSProfile
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import Image
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 
 SERVICE_TIMEOUT_SEC = 2.0
 SPIN_TIMEOUT_SEC = 0.1
@@ -49,6 +49,7 @@ class WebSelectNode(Node):
         self.declare_parameter('display_topic', '')  # same stamps as image_topic, e.g. debug_image
         self.declare_parameter('observations_topic', '')  # ObjectObservationArray box overlay
         self.declare_parameter('observations_timeout_sec', 0.6)  # hide stale boxes after this
+        self.declare_parameter('boxes_default', True)  # False when gated by show_boxes topic
         self.declare_parameter('info_topic', '')  # std_msgs/String shown next to the image
         self.declare_parameter('guide_topic', '')  # std_msgs/String JSON outline drawn on the image
         self.config = load_camera_config(self)
@@ -61,6 +62,7 @@ class WebSelectNode(Node):
         self.stopping = False
         self.latest = None  # (FrameInfo, BGR image)
         self.observations = None  # (receive time, ObjectObservationArray)
+        self.show_boxes = bool(self.get_parameter('boxes_default').value)
         page_path = os.path.join(get_package_share_directory('ffw_vision'), 'web', 'index.html')
         with open(page_path, 'rb') as page:
             self.page = page.read()
@@ -71,6 +73,9 @@ class WebSelectNode(Node):
         obs_topic = self.get_parameter('observations_topic').value
         if obs_topic:
             self.create_subscription(ObjectObservationArray, obs_topic, self.on_observations, 10)
+            self.create_subscription(
+                Bool, 'show_boxes', self.on_show_boxes,
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.info_text = None
         if self.get_parameter('info_topic').value:
             self.create_subscription(String, self.get_parameter('info_topic').value,
@@ -98,6 +103,12 @@ class WebSelectNode(Node):
         with self.lock:
             self.observations = (time.monotonic(), msg)
 
+    def on_show_boxes(self, msg):
+        with self.frame_cond:
+            self.show_boxes = bool(msg.data)
+            self.frame_seq += 1
+            self.frame_cond.notify_all()
+
     def on_info(self, msg):
         with self.lock:
             self.info_text = msg.data
@@ -110,13 +121,14 @@ class WebSelectNode(Node):
         with self.lock:
             self.guide = (time.monotonic(), guide)
 
-    def _encode_frame(self, latest, observations, guide, rotate_ccw=False):
+    def _encode_frame(self, latest, observations, guide, rotate_ccw=False, show_boxes=True):
         if latest is None:
             return None, None
         image = latest[1]
         now = time.monotonic()
         copied = False
-        if (observations is not None
+        if (show_boxes
+                and observations is not None
                 and now - observations[0] < self.observations_timeout
                 and observations[1].objects):
             image = draw_observation_boxes(image, observations[1].objects)
@@ -136,8 +148,9 @@ class WebSelectNode(Node):
 
     def latest_jpeg(self, rotate_ccw=False):
         with self.lock:
-            latest, observations, guide = self.latest, self.observations, self.guide
-        return self._encode_frame(latest, observations, guide, rotate_ccw=rotate_ccw)
+            latest, observations, guide, show_boxes = (
+                self.latest, self.observations, self.guide, self.show_boxes)
+        return self._encode_frame(latest, observations, guide, rotate_ccw=rotate_ccw, show_boxes=show_boxes)
 
     def next_jpeg(self, last_seq, rotate_ccw=False, timeout=1.0):
         with self.frame_cond:
@@ -148,8 +161,9 @@ class WebSelectNode(Node):
             seq = self.frame_seq
             if seq == last_seq:
                 return seq, None, None
-            latest, observations, guide = self.latest, self.observations, self.guide
-        info, data = self._encode_frame(latest, observations, guide, rotate_ccw=rotate_ccw)
+            latest, observations, guide, show_boxes = (
+                self.latest, self.observations, self.guide, self.show_boxes)
+        info, data = self._encode_frame(latest, observations, guide, rotate_ccw=rotate_ccw, show_boxes=show_boxes)
         return seq, info, data
 
     def select(self, request):
