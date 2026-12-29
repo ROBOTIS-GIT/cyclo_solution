@@ -951,12 +951,111 @@ body[data-fullscreen="true"] .wing-right {
   min-height: 0;
   gap: 0;
 }
-body[data-fullscreen="true"] .wing-right .camera-card { min-height: 0; height: 100%; }
+body[data-fullscreen="true"] .wing-right[data-spotlight="true"] { gap: 10px; }
+body[data-fullscreen="true"] .wing-right .camera-card { min-height: 0; flex: 1 1 100%; height: auto; }
+body[data-fullscreen="true"] .wing-right[data-spotlight="true"] .spotlight-card { flex: 1 1 52%; }
+body[data-fullscreen="true"] .wing-right[data-spotlight="true"] #cam-card-right { flex: 1 1 48%; }
+body[data-fullscreen="true"] .spotlight-card[hidden] { display: none !important; }
+@keyframes spotlightPop {
+  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+body[data-fullscreen="true"] .spotlight-card:not([hidden]) {
+  animation: spotlightPop 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
 body[data-fullscreen="true"] .wing-right .feed {
   flex: 1 1 0%;
   height: 0;
   min-height: 0;
   padding: 0;
+}
+
+/* Fullscreen Topbar Quick Controls (시작 / 초기 자세 / 정지) */
+.fs-quick-actions {
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+  margin-right: 2px;
+  border-right: 1px solid var(--border);
+}
+.fs-quick-actions button {
+  min-height: 36px;
+  padding: 6px 13px;
+  font-size: 13px;
+  font-weight: 800;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.fs-act-start {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #090f1d;
+}
+.fs-act-start:hover:enabled { filter: brightness(1.08); }
+.fs-act-initial {
+  background: var(--sub);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+/* Red Alert State (Demo Fault / Operator Stop / Offline) */
+@keyframes screenAlertPulse {
+  0%, 100% { box-shadow: inset 0 0 0 5px rgba(239, 68, 68, 0.90), inset 0 0 46px rgba(239, 68, 68, 0.28); }
+  50% { box-shadow: inset 0 0 0 7px rgba(248, 113, 113, 1), inset 0 0 78px rgba(239, 68, 68, 0.44); }
+}
+body[data-alert]:not([data-alert="none"]) {
+  --bg: #260b10;
+  --panel: #1e0d12;
+  --sub: #2c131a;
+  --border: rgba(239, 68, 68, 0.65);
+  --border-strong: rgba(248, 113, 113, 0.85);
+}
+:root[data-theme="light"] body[data-alert]:not([data-alert="none"]) {
+  --bg: #fef2f2;
+  --panel: #fff5f5;
+  --sub: #fee2e2;
+  --border: rgba(220, 38, 38, 0.55);
+  --border-strong: rgba(220, 38, 38, 0.85);
+}
+body[data-alert]:not([data-alert="none"])::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 999;
+  animation: screenAlertPulse 1.5s ease-in-out infinite;
+}
+body[data-alert]:not([data-alert="none"]) .brand-title h1,
+body[data-alert]:not([data-alert="none"]) .fs-stage-title,
+body[data-alert]:not([data-alert="none"]) .fs-stage-en,
+body[data-alert]:not([data-alert="none"]) .fs-arm-label,
+body[data-alert]:not([data-alert="none"]) .svg-center-title,
+body[data-alert]:not([data-alert="none"]) .svg-center-kicker {
+  color: var(--red);
+  fill: var(--red);
+}
+.alert-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 20px;
+  background: rgba(220, 38, 38, 0.94);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 850;
+  letter-spacing: -0.01em;
+}
+.alert-banner[hidden] { display: none !important; }
+.alert-banner-tag {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  white-space: nowrap;
 }
 body[data-fullscreen="true"] .flow-diagram-wrap {
   flex: 1;
@@ -1054,6 +1153,7 @@ body[data-fullscreen="true"] .sensor-pill { font-size: 11.5px; padding: 3px 8px;
 
   /* Fullscreen Mode on Tablet: Keep 2-column NO-SCROLL layout (63% diagram / 37% unified vision) */
   body[data-fullscreen="true"] .topbar-inner { padding: 8px 14px; }
+  body[data-fullscreen="true"] .fs-quick-actions button { min-height: 40px; padding: 6px 11px; font-size: 12.5px; }
   body[data-fullscreen="true"] .shell { padding: 10px 12px 12px; }
   body[data-fullscreen="true"] .stage-grid {
     grid-template-columns: minmax(0, 63%) minmax(260px, 37%);

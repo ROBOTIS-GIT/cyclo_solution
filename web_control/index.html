@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
-<body data-fullscreen="false">
+<body data-fullscreen="false" data-alert="none">
 <header class="topbar">
   <div class="topbar-inner">
     <div class="brand">
@@ -20,10 +20,16 @@
       </div>
     </div>
     <div class="topbar-controls">
-      <div class="fs-header-metrics" aria-label="반복 현황">
+      <div class="fs-header-metrics" aria-label="상태 배지">
         <span id="fs-live-badge" class="pill-badge" data-tone="good">LIVE</span>
         <span id="fs-header-elapsed" class="pill-badge mono" data-tone="muted" hidden>—</span>
         <span id="fs-header-cycle" class="pill-badge" data-tone="info" hidden>—</span>
+      </div>
+      <div class="fs-quick-actions fs-only" role="group" aria-label="전시 빠른 제어">
+        <button id="fs-btn-start" type="button" class="fs-act-start" data-action="loop" disabled>▶ 시작</button>
+        <button id="fs-btn-initial" type="button" class="fs-act-initial" data-action="recovery" title="10초 천천히 초기 자세로 복귀" disabled>복귀 자세</button>
+        <button id="fs-btn-unlock" type="button" class="unlock-btn" data-command="reset_stop" hidden disabled>🔓 잠금 해제</button>
+        <button id="fs-btn-stop" type="button" class="stop" data-command="operator_stop" disabled>■ 정지</button>
       </div>
       <p id="connection" class="signal op-only" data-tone="muted" role="status">연결 확인 중</p>
       <button id="theme-toggle" type="button" class="tool-btn" aria-label="다크/라이트 모드 전환">☀ 라이트</button>
@@ -33,6 +39,10 @@
     </div>
   </div>
 </header>
+<div id="alert-banner" class="alert-banner" role="alert" hidden>
+  <span id="alert-banner-text"></span>
+  <span class="alert-banner-tag">관리자 알림</span>
+</div>
 
 <main class="shell">
   <form id="auth" class="panel auth" hidden>
@@ -96,9 +106,10 @@
         <div class="buttons pair">
           <button type="button" data-action="start" disabled>▶ 1회 실행</button>
           <button type="button" data-action="initial" disabled>시작 자세</button>
+          <button type="button" data-action="recovery" title="양손 열기 후 10초 천천히 초기 자세로 복귀" disabled>복귀 자세 (10초)</button>
           <button type="button" data-command="stop_after_cycle" disabled>이번 회차까지만</button>
-          <button type="button" data-action="resume" disabled>데모 재개</button>
         </div>
+        <button type="button" class="full" data-action="resume" disabled>데모 재개</button>
         <button type="button" class="full cancel" data-command="cancel" disabled>현재 액션 취소</button>
 
         <div class="cells-control" role="group" aria-label="다음 회차 셀 개수">
@@ -216,10 +227,6 @@
               </div>
             </div>
             <div class="fs-center-stats">
-              <div class="fs-mini-card">
-                <span>이번 회차</span>
-                <strong id="fs-card-cells">—</strong>
-              </div>
               <div class="fs-mini-card">
                 <span>반복 회차</span>
                 <strong id="fs-card-cycle" class="accent">—</strong>
@@ -372,20 +379,46 @@
           </div>
         </section>
 
-        <!-- Right Vision Panel: Operator has Auto/Cell/Plan tabs; Fullscreen is 100% Automatic Unified Vision (no tabs, no port numbers) -->
-        <div class="wing-right">
+        <!-- Right Vision Panel: Operator has Auto/Cell/Plan tabs; Fullscreen keeps 8767 always-on + top pop-in spotlight -->
+        <div id="wing-right" class="wing-right" data-spotlight="false">
           <div class="right-mode-tabs op-only" role="group" aria-label="오른손 화면 전환">
             <button type="button" data-right-tab="auto" aria-pressed="true">자동 전환</button>
             <button type="button" data-right-tab="right" aria-pressed="false">셀 (8767)</button>
             <button type="button" data-right-tab="grasp" aria-pressed="false">계획 (8766)</button>
           </div>
+          <!-- Fullscreen Top Pop-in Spotlight (Grasp Plan / Left Depth Cup) -->
+          <figure id="cam-card-spotlight" class="camera-card spotlight-card fs-only" data-side="grasp" data-highlight="true" hidden>
+            <figcaption class="cam-header">
+              <div class="cam-header-top">
+                <div class="cam-badges">
+                  <span id="spotlight-hand-pill" class="hand-pill" data-hand="right">● 오른손</span>
+                  <span id="spotlight-sensor-pill" class="sensor-pill">RGB + Depth</span>
+                  <strong id="spotlight-cam-label" class="cam-role">파지 위치 계획</strong>
+                </div>
+                <div class="cam-status-group">
+                  <span id="spotlight-badge" class="cam-highlight-badge" data-accent="grasp">★ 파지 확정</span>
+                  <span id="feed-spotlight" class="signal" data-tone="muted" hidden>수신 대기</span>
+                </div>
+              </div>
+            </figcaption>
+            <div class="feed">
+              <img id="camera-spotlight" alt="파지 위치 및 컵 인식 강조 영상" hidden>
+              <p id="camera-spotlight-note">영상 대기 중</p>
+              <div id="spotlight-caption" class="fs-cam-caption fs-only" data-accent="grasp">
+                <strong id="spotlight-caption-head">오른손 RGB + Depth</strong>
+                <span aria-hidden="true">·</span>
+                <span id="spotlight-caption-text">확정된 그리퍼 진입 위치와 각도</span>
+              </div>
+            </div>
+          </figure>
+          <!-- Always-on Live 8767 in Fullscreen / Switchable Right Camera in Operator Mode -->
           <figure id="cam-card-right" class="camera-card" data-side="right" data-active="false" data-highlight="false">
             <figcaption class="cam-header">
               <div class="cam-header-top">
                 <div class="cam-badges">
                   <span id="right-hand-pill" class="hand-pill" data-hand="right">● 오른손</span>
                   <span id="right-sensor-pill" class="sensor-pill">RGB</span>
-                  <span id="right-cam-title-inline" class="cam-role op-only">셀 인식</span>
+                  <span id="right-cam-title-inline" class="cam-role">실시간 영상</span>
                   <span id="right-cam-port" class="cam-port op-only">(8767)</span>
                 </div>
                 <div class="cam-status-group">
@@ -393,18 +426,10 @@
                   <span id="feed-right" class="signal" data-tone="muted">수신 대기</span>
                 </div>
               </div>
-              <div class="cam-header-sub fs-only">
-                <strong id="right-cam-label" class="cam-role-title">셀 인식</strong>
-              </div>
             </figcaption>
             <div class="feed">
-              <img id="camera-right" alt="손목 카메라 실시간 및 인식 영상" hidden>
+              <img id="camera-right" alt="오른손 손목 실시간 영상" hidden>
               <p id="camera-right-note">영상 대기 중</p>
-              <div id="fs-cam-caption" class="fs-cam-caption fs-only" data-accent="right">
-                <strong id="fs-cam-caption-head">오른손 RGB</strong>
-                <span aria-hidden="true">·</span>
-                <span id="fs-cam-caption-text">바구니 속 셀을 실시간 탐지</span>
-              </div>
             </div>
           </figure>
         </div>

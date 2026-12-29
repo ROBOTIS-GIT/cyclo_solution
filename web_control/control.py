@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 ACTIONS = {
-    "initial": "1", "pick_cell": "2", "handover_cell": "3", "approach_cup": "4",
+    "initial": "1", "recovery": "b", "pick_cell": "2", "handover_cell": "3", "approach_cup": "4",
     "refine_cup": "5", "pick_cup": "6", "handover_cup": "7", "pour_cup": "8",
     "handover_cup_back": "9", "place_cup": "0", "start": "d", "loop": "l", "resume": "r",
 }
@@ -186,6 +186,7 @@ class Control:
         self.job = None
         self.halted = False
         self.operator_halted = False
+        self.stop_unconfirmed_acked = False
         self.robot = {}
         self.cycle_message = ""
         self.output = RobotOutput()
@@ -228,20 +229,35 @@ class Control:
             ),
         }
 
-    def busy(self):
+    def active_job(self):
         return self.job is not None and self.job["state"] in {
-            "pending", "running", "cancelling", "unconfirmed",
+            "pending", "running", "cancelling",
         }
 
-    def robot_busy(self):
+    def busy(self):
+        return self.active_job() or (
+            self.job is not None and self.job["state"] == "unconfirmed"
+        )
+
+    def robot_moving(self):
         return (
             self.robot.get("task_state") in {"RUNNING", "RECOVERING", "CANCELLING"}
             or self.robot.get("execution_state", "").lower() in {"running", "cancelling"}
-            or self.robot.get("error_code") == "STOP_UNCONFIRMED"
+        )
+
+    def robot_busy(self):
+        return (
+            self.robot_moving()
+            or (self.robot.get("error_code") == "STOP_UNCONFIRMED" and not self.stop_unconfirmed_acked)
         )
 
     def status(self):
         idle = not self.busy() and not self.robot_busy()
+        can_stop_services = (
+            not self.active_job()
+            and not self.robot_moving()
+            and getattr(self, "result_future", None) is None
+        )
         bringup_ready, demo_ready = self.bringup_ready(), self.demo_ready()
         monitor = self.monitor()
         processes = monitor.get("processes", [])
@@ -249,20 +265,23 @@ class Control:
         own_off = self.demo_state in {"off", "failed"}
         bringup_external, demo_external = self.external() if own_off else (False, self.demo_attached)
         has_demo_procs = bool(processes) or demo_external
-        if not self.bringup_transition and idle:
-            if self.bringup_up is True:
+        if not self.bringup_transition:
+            if self.bringup_up is True and can_stop_services:
                 enabled.append("bringup_down")
-            elif self.bringup_up is False and own_off and not has_demo_procs and not self.halted and not bringup_external:
+            elif self.bringup_up is False and idle and own_off and not has_demo_procs and not self.halted and not bringup_external:
                 enabled.append("bringup_up")
-            if own_off and not has_demo_procs and bringup_ready and not self.halted:
+            if idle and own_off and not has_demo_procs and bringup_ready and not self.halted:
                 enabled.append("demo_up")
         if self.bringup_error or self.bringup_up is None:
             enabled.append("refresh_bringup")
-        if (self.demo_state in {"starting", "running"} or demo_external) and idle and self.demo_can_stop():
+        if (self.demo_state in {"starting", "running"} or demo_external) and can_stop_services and self.demo_can_stop():
             enabled.append("demo_down")
-        if (has_demo_procs or self.demo_state in {"starting", "running", "stopping"}) and idle:
+        if (has_demo_procs or self.demo_state in {"starting", "running", "stopping"}) and can_stop_services:
             enabled.append("cleanup_demo")
-        if self.busy():
+        if self.active_job() or (
+            self.job is not None and self.job["state"] == "unconfirmed"
+            and getattr(self, "handle", None) is not None
+        ):
             enabled.append("cancel")
             if self.job["action"] == "loop" and self.job["state"] == "running":
                 enabled.append("stop_after_cycle")
@@ -274,12 +293,7 @@ class Control:
             if cells < MAX_CELLS:
                 enabled.append("cells_up")
         enabled.append("operator_stop")
-        can_reset_unconfirmed = (
-            self.job is not None and self.job["state"] == "unconfirmed"
-            and getattr(self, "result_future", None) is None
-            and not self.robot_busy()
-        )
-        if self.halted and (idle or can_reset_unconfirmed) and not self.bringup_transition:
+        if self.halted and can_stop_services and not self.bringup_transition:
             enabled.append("reset_stop")
         return {
             "mode": "live" if self.live else "mock",
@@ -288,7 +302,8 @@ class Control:
             "bringup_external": bringup_external, "demo_external": demo_external,
             "demo_attached": self.demo_attached,
             "demo_state": self.demo_state, "demo_ready": demo_ready, "demo_error": self.demo_error,
-            "halted": self.halted, "job": self.job, "robot": self.robot,
+            "halted": self.halted, "stop_unconfirmed_acked": self.stop_unconfirmed_acked,
+            "job": self.job, "robot": self.robot,
             "monitor": monitor,
             "cycle_message": self.cycle_message, "enabled": enabled,
             "actions": list(ACTIONS) if idle and demo_ready and not self.halted else [],
@@ -304,6 +319,7 @@ class Control:
         status = self.status()
         if command == "action":
             require(action in status["actions"], "현재 실행할 수 없는 액션입니다.")
+            self.stop_unconfirmed_acked = False
             self.start_action(action)
             self.event(f"명령 · {action}")
             return
@@ -316,6 +332,7 @@ class Control:
         elif command == "reset_stop":
             self.halted = False
             self.operator_halted = False
+            self.stop_unconfirmed_acked = True
             if self.job is not None and self.job["state"] == "unconfirmed":
                 self.job.update(state="cancelled", detail="운영자가 정지 잠금을 해제했습니다.")
         elif command in {"bringup_up", "bringup_down"}:
@@ -364,7 +381,7 @@ MOCK_STAGES = [
     ("PLACE_CUP", ["place_carry", "place_lower", "place_open", "place_retreat"]),
 ]
 MOCK_ACTION_STAGES = {
-    "initial": "INITIALIZE_ROBOT", "pick_cell": "PICK_DYNAMIXEL", "handover_cell": "HANDOVER",
+    "initial": "INITIALIZE_ROBOT", "recovery": "INITIALIZE_ROBOT", "pick_cell": "PICK_DYNAMIXEL", "handover_cell": "HANDOVER",
     "approach_cup": "APPROACH_CUP", "refine_cup": "REFINE_CUP", "pick_cup": "PICK_CUP",
     "handover_cup": "HANDOVER_CUP", "pour_cup": "POUR_CUP",
     "handover_cup_back": "HANDOVER_CUP_BACK", "place_cup": "PLACE_CUP",
@@ -690,6 +707,7 @@ class LiveControl(Control):
         self.show_boxes_pub.publish(self.bool_msg(data=enabled))
 
     def on_robot(self, msg):
+        prev_error = self.robot.get("error_code")
         self.robot = {name: getattr(msg, name) for name in (
             "task_state", "phase", "stage", "execution_state", "error_code", "detail",
             "robot_state_fresh", "last_completed_step",
@@ -699,6 +717,10 @@ class LiveControl(Control):
             {"name": step.name, "state": int(step.state)}
             for step in getattr(msg, "steps", ())
         ]
+        if self.robot.get("error_code") != "STOP_UNCONFIRMED":
+            self.stop_unconfirmed_acked = False
+        elif prev_error != "STOP_UNCONFIRMED":
+            self.stop_unconfirmed_acked = False
         self.robot_at = time.monotonic()
         self.publish_show_boxes(is_observing_cell(self.robot))
 
@@ -863,6 +885,7 @@ class LiveControl(Control):
 
     def unconfirmed(self, detail):
         self.halted = True
+        self.stop_unconfirmed_acked = False
         self.job.update(state="unconfirmed", detail=detail)
         self.response_deadline = None
 

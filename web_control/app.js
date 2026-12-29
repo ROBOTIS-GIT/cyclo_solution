@@ -32,7 +32,7 @@ const STAGE_MAP = {
 };
 
 const ACTION_TO_STAGE = {
-  initial: "INITIALIZE_ROBOT", pick_cell: "PICK_DYNAMIXEL", handover_cell: "HANDOVER",
+  initial: "INITIALIZE_ROBOT", recovery: "INITIALIZE_ROBOT", pick_cell: "PICK_DYNAMIXEL", handover_cell: "HANDOVER",
   approach_cup: "APPROACH_CUP", refine_cup: "REFINE_CUP", pick_cup: "PICK_CUP",
   handover_cup: "HANDOVER_CUP", pour_cup: "POUR_CUP",
   handover_cup_back: "HANDOVER_CUP_BACK", place_cup: "PLACE_CUP",
@@ -118,6 +118,7 @@ const CAMERA_META = {
 const feeds = [
   { key: "left", image: document.querySelector("#camera-left"), note: "#camera-left-note", url: null, loading: false, timer: null, streamController: null, streamEndpoint: null },
   { key: "right", image: document.querySelector("#camera-right"), note: "#camera-right-note", url: null, loading: false, timer: null, streamController: null, streamEndpoint: null },
+  { key: "spotlight", image: document.querySelector("#camera-spotlight"), note: "#camera-spotlight-note", url: null, loading: false, timer: null, streamController: null, streamEndpoint: null },
 ];
 
 let token = "";
@@ -186,7 +187,7 @@ function applyFullscreenState(active) {
   isFullscreen = Boolean(active);
   document.body.dataset.fullscreen = String(isFullscreen);
   fullscreenButton.setAttribute("aria-pressed", String(isFullscreen));
-  fullscreenButton.textContent = isFullscreen ? "✕ 전체화면 종료 (ESC)" : "⛶ 전체화면";
+  fullscreenButton.textContent = isFullscreen ? "✕ 종료" : "⛶ 전체화면";
   renderCameras();
 }
 
@@ -426,7 +427,7 @@ function render() {
     show("#controllers", "—");
     for (const id of [
       "#loop-cycle", "#loop-elapsed", "#cells-now", "#cells-next", "#cells-next-kpi",
-      "#fs-card-elapsed", "#fs-card-cycle", "#fs-card-cells",
+      "#fs-card-elapsed", "#fs-card-cycle",
     ]) show(id, "—");
     document.querySelector("#fs-header-elapsed").hidden = true;
     document.querySelector("#fs-header-cycle").hidden = true;
@@ -435,6 +436,9 @@ function render() {
     document.querySelector("#cells-hint").dataset.pending = "false";
     document.querySelector("#halt-banner").hidden = true;
     document.querySelector("#top-reset-stop").hidden = true;
+    document.querySelector("#fs-btn-unlock").hidden = true;
+    document.querySelector("#fs-btn-start").hidden = false;
+    document.querySelector("#fs-btn-initial").hidden = false;
     document.querySelector("#controls-hint").hidden = true;
     document.querySelector("#bringup-error-box").hidden = true;
     show("#bringup-hw", "컨트롤러 0/4 · 카메라 0/2");
@@ -445,6 +449,7 @@ function render() {
     }
     show("#action-status", "현재 작업 확인 불가");
     document.querySelector("#action-detail").hidden = true;
+    applyAlertState("offline", "⚠ 관제 서버 연결이 끊겼습니다 — 네트워크 및 서버 상태를 확인하세요");
     renderFlow(false, {}, null);
     renderCameras();
     return;
@@ -490,8 +495,13 @@ function render() {
   const canResetStop = status.enabled.includes("reset_stop");
   document.querySelector("#halt-banner").hidden = !status.halted;
   document.querySelector("#top-reset-stop").hidden = !status.halted;
+  document.querySelector("#fs-btn-unlock").hidden = !status.halted;
+  document.querySelector("#fs-btn-start").hidden = Boolean(status.halted);
+  document.querySelector("#fs-btn-initial").hidden = Boolean(status.halted);
   show("#halt-banner-text", canResetStop
-    ? "작업 정지 잠금 중입니다. 로봇이 멈췄는지 확인한 뒤 [정지 잠금 해제]를 누르세요."
+    ? (robot.error_code === "STOP_UNCONFIRMED"
+      ? "로봇 정지 미확인(STOP_UNCONFIRMED) 상태입니다. 로봇 정지를 확인한 뒤 [정지 잠금 해제] 또는 [Full Demo 끄기]를 누르세요."
+      : "작업 정지 잠금 중입니다. 로봇이 멈췄는지 확인한 뒤 [정지 잠금 해제]를 누르세요.")
     : "작업 정지 처리 중입니다. 로봇이 완전히 멈추면 잠금 해제 버튼이 활성화됩니다.");
 
   let hintText = "";
@@ -532,7 +542,7 @@ function render() {
   show("#controllers", monitor.controllers.length ? `${monitor.controllers.length}/4 활성` : "—");
 
   const looping = fresh && robot.loop_cycle > 0;
-  const cycleText = looping ? robot.loop_cycle + "회째" : "—";
+  const cycleText = looping ? robot.loop_cycle + "회차" : "—";
   const elapsedText = looping ? duration(robot.loop_elapsed) : "—";
   const cellsNowText = looping ? cellCount(robot.cells_per_cycle) : "—";
   const cellsNextText = fresh ? cellCount(robot.next_cells_per_cycle) : "—";
@@ -555,21 +565,45 @@ function render() {
     ? `이번 회차(${cellsNowText}) 종료 후 ${cellsNextText} 적용`
     : "시작 전이면 다음 데모부터 · 실행 중이면 다음 회차부터");
 
-  // Fullscreen loop metrics
+  // Fullscreen loop metrics ('이번 회차 3개' excluded in fullscreen; '*회차' applied)
   show("#fs-card-elapsed", elapsedText);
   show("#fs-card-cycle", cycleText);
-  show("#fs-card-cells", cellsNowText);
   const fsHeaderElapsed = document.querySelector("#fs-header-elapsed");
   const fsHeaderCycle = document.querySelector("#fs-header-cycle");
-  fsHeaderElapsed.hidden = !looping;
-  fsHeaderCycle.hidden = !looping;
-  if (looping) {
-    show("#fs-header-elapsed", "⏱ " + elapsedText);
-    show("#fs-header-cycle", "↻ " + cycleText);
+  fsHeaderElapsed.hidden = true;
+  fsHeaderCycle.hidden = true;
+
+  // Red Alert State: fault / abnormal stop / operator stop (normal IDLE or acknowledged unlock stays calm)
+  const unackedStop = robot.error_code === "STOP_UNCONFIRMED" && !status.stop_unconfirmed_acked;
+  const robotFault = fresh && (
+    robot.task_state === "FAULT" ||
+    robot.task_state === "WAITING_FOR_OPERATOR" ||
+    unackedStop ||
+    (robot.task_state === "FAILED" && !(status.stop_unconfirmed_acked && robot.error_code === "STOP_UNCONFIRMED"))
+  );
+  const jobFault = job && (job.state === "failed" || job.state === "unconfirmed");
+  if (robotFault || jobFault) {
+    const code = robot.error_code || job?.error_code || robot.task_state || "FAULT";
+    applyAlertState("fault", `⚠ 데모가 오류로 멈췄습니다 — 관리자 확인이 필요합니다 (${code})`);
+    tone("#fs-live-badge", "⚠ 오류 정지", "bad");
+  } else if (status.halted) {
+    applyAlertState("halted", "■ 작업 정지 상태입니다 — 로봇 정지를 확인한 뒤 잠금을 해제하세요");
+    tone("#fs-live-badge", "■ 정지됨", "bad");
+  } else {
+    applyAlertState("none", "");
   }
 
   renderFlow(fresh, robot, job);
   renderCameras();
+}
+
+function applyAlertState(state, message) {
+  document.body.dataset.alert = state || "none";
+  const banner = document.querySelector("#alert-banner");
+  if (!banner) return;
+  const active = Boolean(state && state !== "none" && message);
+  banner.hidden = !active;
+  if (active) show("#alert-banner-text", message);
 }
 
 function renderProcesses(processes, orphaned) {
@@ -711,6 +745,10 @@ function clearFrame(feed, note) {
   document.querySelector(feed.note).hidden = false;
 }
 
+function isObservingCellNow() {
+  return activeStageKey === "PICK_DYNAMIXEL" && activeStepName === "detect_cell";
+}
+
 function resolveLeftVision() {
   const useRim =
     (activeStageKey === "REFINE_CUP" && (!activeStepName || activeStepName === "find_rim" || activeStepName === "correct_center")) ||
@@ -718,41 +756,37 @@ function resolveLeftVision() {
   return useRim ? "left_rim" : "left";
 }
 
-// Plan A: fine-grained sub-step automatic switching & highlight rules.
-function resolveRightVision() {
-  if (!isFullscreen) {
-    if (rightTab === "grasp") return { endpoint: "grasp", highlight: true };
-    if (rightTab === "right") return { endpoint: "right", highlight: false };
-    if (activeStageKey === "PICK_DYNAMIXEL" && activeStepName !== "detect_cell") {
-      return { endpoint: "grasp", highlight: true };
-    }
-    return { endpoint: "right", highlight: false };
-  }
-  // Fullscreen exhibition mode: 100% automatic Plan A unified vision (right RGB + grasp plan + left Depth cup)
+// Fullscreen Top Pop-in Spotlight (Grasp Plan / Left Depth Cup) — shown ONLY during active perception/planning moments.
+function resolveSpotlightEndpoint() {
+  if (!isFullscreen || !activeStageKey) return null;
   if (activeStageKey === "PICK_DYNAMIXEL") {
-    if (activeStepName === "detect_cell") return { endpoint: "right", highlight: false };
-    return { endpoint: "grasp", highlight: true };
+    return activeStepName === "detect_cell" ? null : "grasp";
   }
   if (activeStageKey === "APPROACH_CUP") {
-    if (activeStepName === "find_rim" || activeStepName === "correct_center") {
-      return { endpoint: "left_rim", highlight: true };
-    }
-    if (!activeStepName || activeStepName === "find_cup" || activeStepName === "move_to_observe") {
-      return { endpoint: "left", highlight: true };
-    }
-    return { endpoint: "right", highlight: false };
+    if (activeStepName === "find_rim" || activeStepName === "correct_center") return "left_rim";
+    if (!activeStepName || activeStepName === "find_cup" || activeStepName === "move_to_observe") return "left";
+    return null;
   }
   if (activeStageKey === "REFINE_CUP") {
-    if (activeStepName === "find_cup" || activeStepName === "move_to_observe") {
-      return { endpoint: "left", highlight: true };
-    }
-    if (!activeStepName || activeStepName === "find_rim" || activeStepName === "correct_center") {
-      return { endpoint: "left_rim", highlight: true };
-    }
-    return { endpoint: "right", highlight: false };
+    if (activeStepName === "find_cup" || activeStepName === "move_to_observe") return "left";
+    if (!activeStepName || activeStepName === "find_rim" || activeStepName === "correct_center") return "left_rim";
+    return null;
   }
   if (activeStageKey === "PICK_CUP" && activeStepName === "observe_cup") {
-    return { endpoint: "left_rim", highlight: true };
+    return "left_rim";
+  }
+  return null;
+}
+
+// Fullscreen keeps 8767 live RGB always-on; Operator Mode retains Auto / Cell / Plan switcher tabs.
+function resolveRightVision() {
+  if (isFullscreen) {
+    return { endpoint: "right", highlight: false };
+  }
+  if (rightTab === "grasp") return { endpoint: "grasp", highlight: true };
+  if (rightTab === "right") return { endpoint: "right", highlight: false };
+  if (activeStageKey === "PICK_DYNAMIXEL" && activeStepName !== "detect_cell") {
+    return { endpoint: "grasp", highlight: true };
   }
   return { endpoint: "right", highlight: false };
 }
@@ -762,12 +796,46 @@ function updateLeftHeader(endpoint) {
   show("#left-cam-label", meta.title);
 }
 
+function updateSpotlightHeader(endpoint) {
+  const wing = document.querySelector("#wing-right");
+  const card = document.querySelector("#cam-card-spotlight");
+  if (!card || !wing) return;
+  if (!endpoint) {
+    card.hidden = true;
+    wing.dataset.spotlight = "false";
+    return;
+  }
+  const meta = CAMERA_META[endpoint] || CAMERA_META.grasp;
+  card.hidden = false;
+  wing.dataset.spotlight = "true";
+  card.dataset.side = meta.side;
+  card.dataset.highlight = "true";
+  const handPill = document.querySelector("#spotlight-hand-pill");
+  if (handPill) {
+    handPill.dataset.hand = meta.hand;
+    handPill.textContent = `● ${meta.handLabel}`;
+  }
+  show("#spotlight-sensor-pill", meta.sensor);
+  show("#spotlight-cam-label", meta.title);
+  const badge = document.querySelector("#spotlight-badge");
+  if (badge) {
+    badge.dataset.accent = meta.accent;
+    badge.textContent = `★ ${meta.badgeText}`;
+  }
+  const captionBox = document.querySelector("#spotlight-caption");
+  if (captionBox) {
+    captionBox.dataset.accent = meta.accent;
+    show("#spotlight-caption-head", `${meta.handLabel} ${meta.sensor}`);
+    show("#spotlight-caption-text", meta.caption);
+  }
+}
+
 function updateRightHeader(endpoint, highlight = false) {
   const meta = CAMERA_META[endpoint] || CAMERA_META.right;
   const card = document.querySelector("#cam-card-right");
   const handPill = document.querySelector("#right-hand-pill");
   const highlightBadge = document.querySelector("#right-cam-highlight");
-  const captionBox = document.querySelector("#fs-cam-caption");
+  const observing = endpoint === "right" && isObservingCellNow();
 
   card.dataset.side = meta.side;
   card.dataset.highlight = String(Boolean(highlight));
@@ -776,23 +844,34 @@ function updateRightHeader(endpoint, highlight = false) {
     handPill.textContent = `● ${meta.handLabel}`;
   }
   show("#right-sensor-pill", meta.sensor);
-  show("#right-cam-title-inline", meta.title);
+  const titleText = endpoint === "right"
+    ? (observing ? "셀 탐지 중" : (isFullscreen ? "실시간 영상" : meta.title))
+    : meta.title;
+  show("#right-cam-title-inline", titleText);
   show("#right-cam-port", meta.opPort);
-  show("#right-cam-label", meta.title);
   if (highlightBadge) {
-    highlightBadge.hidden = !highlight;
-    highlightBadge.dataset.accent = meta.accent;
-    highlightBadge.textContent = `★ ${meta.badgeText}`;
-  }
-  if (captionBox) {
-    captionBox.dataset.accent = meta.accent;
-    show("#fs-cam-caption-head", `${meta.handLabel} ${meta.sensor}`);
-    show("#fs-cam-caption-text", meta.caption);
+    if (observing && isFullscreen) {
+      highlightBadge.hidden = false;
+      highlightBadge.dataset.accent = "grasp";
+      highlightBadge.textContent = "● 탐지 박스 ON";
+    } else if (highlight) {
+      highlightBadge.hidden = false;
+      highlightBadge.dataset.accent = meta.accent;
+      highlightBadge.textContent = `★ ${meta.badgeText}`;
+    } else {
+      highlightBadge.hidden = true;
+    }
   }
 }
 
+function endpointForFeed(feed) {
+  if (feed.key === "left") return isFullscreen ? null : resolveLeftVision();
+  if (feed.key === "spotlight") return resolveSpotlightEndpoint();
+  return resolveRightVision().endpoint;
+}
+
 function wantsFrame(feed, endpoint) {
-  if (feed.key === "left" && isFullscreen) return false;
+  if (!endpoint) return false;
   return status?.mode === "live" && status.demo_state === "running" && status.monitor.cameras[endpoint];
 }
 
@@ -806,7 +885,9 @@ function scheduleFeed(feed, delay) {
 
 function renderCameras() {
   for (const feed of feeds) {
-    if (feed.key === "left" && isFullscreen) {
+    const endpoint = endpointForFeed(feed);
+    if (feed.key === "spotlight") updateSpotlightHeader(endpoint);
+    if (!endpoint) {
       stopStream(feed);
       if (feed.timer !== null) {
         clearTimeout(feed.timer);
@@ -814,11 +895,9 @@ function renderCameras() {
       }
       continue;
     }
-    const rightChoice = feed.key === "right" ? resolveRightVision() : null;
-    const endpoint = feed.key === "right" ? rightChoice.endpoint : resolveLeftVision();
-    const highlight = feed.key === "right" ? rightChoice.highlight : false;
+    const highlight = feed.key === "right" ? resolveRightVision().highlight : feed.key === "spotlight";
     if (feed.key === "right") updateRightHeader(endpoint, highlight);
-    else updateLeftHeader(endpoint);
+    else if (feed.key === "left") updateLeftHeader(endpoint);
 
     const receiving = status?.monitor.cameras[endpoint];
     tone("#feed-" + feed.key, status?.mode === "mock" ? "모의 모드" :
@@ -841,17 +920,15 @@ function renderCameras() {
 }
 
 async function pollFeed(feed) {
-  if (feed.key === "left" && isFullscreen) return;
-  const rightChoice = feed.key === "right" ? resolveRightVision() : null;
-  const endpoint = feed.key === "right" ? rightChoice.endpoint : resolveLeftVision();
-  const highlight = feed.key === "right" ? rightChoice.highlight : false;
+  const endpoint = endpointForFeed(feed);
+  if (!endpoint) return;
+  const highlight = feed.key === "right" ? resolveRightVision().highlight : feed.key === "spotlight";
   if (!wantsFrame(feed, endpoint)) {
     scheduleFeed(feed, 500);
     return;
   }
   if (STREAM_ENDPOINTS.has(endpoint)) {
     if (feed.streamEndpoint !== endpoint) {
-      // Try single frame immediately so UI shows something even if stream reconnects.
       await updateFrame(feed, endpoint, highlight);
       if (wantsFrame(feed, endpoint) && feed.streamEndpoint !== endpoint) {
         startStream(feed, endpoint);
@@ -860,8 +937,8 @@ async function pollFeed(feed) {
     return;
   }
   const shown = await updateFrame(feed, endpoint, highlight);
-  const nextEndpoint = shown || (feed.key === "right" ? resolveRightVision().endpoint : resolveLeftVision());
-  scheduleFeed(feed, CAMERA_POLL_MS[nextEndpoint] ?? 350);
+  const nextEndpoint = shown || endpointForFeed(feed);
+  if (nextEndpoint) scheduleFeed(feed, CAMERA_POLL_MS[nextEndpoint] ?? 350);
 }
 
 async function updateFrame(feed, endpoint, highlight = false) {
@@ -873,9 +950,9 @@ async function updateFrame(feed, endpoint, highlight = false) {
     try {
       frame = await request("/api/camera/" + endpoint, null, true);
     } catch (firstError) {
-      // In auto mode (or fullscreen), fall back smoothly to live right RGB if snapshot isn't ready yet.
-      const isAutoRight = feed.key === "right" && (isFullscreen || rightTab === "auto") && endpoint !== "right";
-      if (isAutoRight) {
+      // In operator auto mode, fall back smoothly to live right RGB if grasp snapshot isn't ready yet.
+      const isOperatorAutoRight = feed.key === "right" && !isFullscreen && rightTab === "auto" && endpoint !== "right";
+      if (isOperatorAutoRight) {
         shown = "right";
         shownHighlight = false;
         frame = await request("/api/camera/right", null, true);
@@ -885,7 +962,8 @@ async function updateFrame(feed, endpoint, highlight = false) {
     }
     if (!wantsFrame(feed, shown)) return shown;
     if (feed.key === "right") updateRightHeader(shown, shownHighlight);
-    else updateLeftHeader(shown);
+    else if (feed.key === "left") updateLeftHeader(shown);
+    else if (feed.key === "spotlight") updateSpotlightHeader(shown);
     displayBlob(feed, frame);
     return shown;
   } catch (exception) {
