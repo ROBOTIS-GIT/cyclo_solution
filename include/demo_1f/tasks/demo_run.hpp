@@ -25,6 +25,7 @@ struct DemoRun {
   double cell_seconds{0}, cup_seconds{0};
   std::vector<std::pair<std::string, double>> stage_seconds; // Non-cell stages, in order.
   Time started{}, stage_entered{};
+  Time loop_started{}; // The command itself; started moves with every cycle.
 
   struct RoundTimes {
     int number;

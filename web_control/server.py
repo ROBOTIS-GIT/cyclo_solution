@@ -23,7 +23,7 @@ STATIC = {
 }
 COMMANDS = {
     "bringup_up", "bringup_down", "demo_up", "demo_down", "action",
-    "cancel", "stop_after_cycle", "operator_stop", "reset_stop",
+    "cancel", "stop_after_cycle", "cells_down", "cells_up", "operator_stop", "reset_stop",
 }
 LOCAL_HOST = re.compile(r"(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?", re.IGNORECASE)
 

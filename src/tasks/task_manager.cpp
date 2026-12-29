@@ -307,6 +307,7 @@ void TaskManager::publish_status() {
   status.holding_state = "UNVERIFIED";
   status.error_code = state.error_code;
   status.detail = state.detail;
+  status.next_cells_per_cycle = node_.get_parameter("demo.cells_per_basket").as_int();
   if (demo_->active()) {
     demo_->describe_progress(status);
   } else if (state.task_state == "RUNNING" && (active_goal_handle_ || cup_goal_)) {

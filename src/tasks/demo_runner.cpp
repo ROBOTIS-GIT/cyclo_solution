@@ -403,6 +403,11 @@ void DemoRunner::start_next_cycle() {
   log_cycle_done();
   log_demo_summary();
   run_.start_cycle(Clock::now());
+  read_cells_per_basket();
+}
+
+void DemoRunner::read_cells_per_basket() {
+  demo_cells_per_basket_ = node_.get_parameter("demo.cells_per_basket").as_int();
 }
 
 void DemoRunner::fail_demo_stage(const std::string & code,
@@ -840,6 +845,11 @@ bool DemoRunner::finish_demo_step(DemoStep::Kind kind) {
 
 void DemoRunner::describe_progress(msg::DemoStatus & status) const {
   status.stage = to_string(run_.stage);
+  status.cells_per_cycle = demo_cells_per_basket_;
+  if (run_.loop) {
+    status.loop_cycle = run_.cycles + 1;
+    status.loop_elapsed = elapsed(run_.loop_started);
+  }
   if (!in<StageRunning>() || demo_cancel_requested_ || status.task_state != "RUNNING") return;
   if (run_.stage == Stage::PickDynamixel) {
     const auto request = pick();

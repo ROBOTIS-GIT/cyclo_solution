@@ -102,7 +102,17 @@
           <div><dt>현재 단계</dt><dd id="phase">—</dd></div>
           <div><dt>마지막 완료 단계</dt><dd id="last-step">—</dd></div>
           <div><dt>활성 컨트롤러</dt><dd id="controllers">—</dd></div>
+          <div><dt>반복 회차</dt><dd id="loop-cycle">—</dd></div>
+          <div><dt>반복 시간</dt><dd id="loop-elapsed">—</dd></div>
+          <div><dt>이번 회차 셀</dt><dd id="cells-now">—</dd></div>
         </dl>
+        <div class="cells" role="group" aria-label="다음 회차 셀 개수">
+          <span>다음 회차 셀</span>
+          <button data-command="cells_down" aria-label="셀 하나 줄이기" disabled>−</button>
+          <output id="cells-next">—</output>
+          <button data-command="cells_up" aria-label="셀 하나 늘리기" disabled>+</button>
+          <span class="muted">시작 전이면 다음 데모부터</span>
+        </div>
       </section>
       <section class="panel cameras">
         <div class="section-head">

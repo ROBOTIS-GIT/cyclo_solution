@@ -9,7 +9,12 @@ void DemoRunner::setup_demo_server() {
   demo_pick_timeout_ = node_.declare_parameter<double>("demo.pick_timeout", 180.0);
   demo_blend_cup_ = node_.declare_parameter<bool>("demo.blend_cup_lift_into_handover", false);
   demo_max_cell_rounds_ = node_.declare_parameter<int>("demo.max_cell_rounds", 10);
-  demo_cells_per_basket_ = node_.declare_parameter<int>("demo.cells_per_basket", 0);
+  rcl_interfaces::msg::ParameterDescriptor cells_descriptor; // Also checks runtime changes.
+  cells_descriptor.integer_range.resize(1);
+  cells_descriptor.integer_range[0].to_value = demo_max_cell_rounds_;
+  cells_descriptor.integer_range[0].step = 1;
+  demo_cells_per_basket_ =
+      node_.declare_parameter<int>("demo.cells_per_basket", 0, cells_descriptor);
   demo_basket_empty_max_age_ = node_.declare_parameter<double>("demo.basket_empty_max_age", 5.0);
   demo_prepare_pick_ = node_.declare_parameter<bool>("demo.prepare_pick_during_refine", false);
   rcl_interfaces::msg::ParameterDescriptor read_only;
@@ -32,7 +37,7 @@ void DemoRunner::setup_demo_server() {
       cup_recovery_config_error(demo_cup_recovery_limit_, demo_cup_recover_timeout_);
   if (!recovery_error.empty()) throw std::invalid_argument(recovery_error);
   if (demo_max_retries_ < 0 || demo_retry_delay_ < 0 || demo_pick_timeout_ <= 0 ||
-      demo_max_cell_rounds_ < 1 || demo_cells_per_basket_ < 0 ||
+      demo_max_cell_rounds_ < 1 ||
       !(demo_basket_empty_max_age_ > 0)) {
     throw std::invalid_argument("Invalid demo retry/timeout parameters");
   }
@@ -143,6 +148,7 @@ void DemoRunner::begin_demo_goal(const std::shared_ptr<DemoHandle> & handle) {
       handle->get_goal()->command.c_str());
   if (handle->get_goal()->command != "resume") {
     run_.start(handle->get_goal()->command, Clock::now());
+    read_cells_per_basket();
     demo_cup_inserted_ = false;
     head_->reset_settling();
     demo_cup_id_ = handle->get_goal()->cup_id.empty() ? "cup" : handle->get_goal()->cup_id;

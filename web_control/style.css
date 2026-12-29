@@ -68,6 +68,9 @@ summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .metrics { display: grid; grid-template-columns: 1.1fr 1.1fr 1.35fr; gap: 12px; border-top: 1px solid var(--border); margin-top: 12px; padding-top: 10px; }
 .metrics dt { color: var(--muted); font-size: 12px; }
 .metrics dd { margin-top: 2px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.cells { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 12px; }
+.cells button { min-width: 44px; font-weight: 700; }
+.cells output { min-width: 66px; text-align: center; font-size: 17px; font-weight: 700; }
 .camera-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 8px; }
 figure { border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
 figcaption { display: flex; align-items: center; justify-content: space-between; padding: 6px 9px; font-size: 13px; }

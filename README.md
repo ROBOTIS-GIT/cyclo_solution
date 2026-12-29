@@ -27,7 +27,7 @@ flowchart LR
     J --> K[시작 자세]
 ```
 
-- 셀을 담는 횟수는 `config/demo.yaml`의 `cells_per_basket`으로 정합니다.
+- 셀을 담는 횟수는 `config/demo.yaml`의 `cells_per_basket`으로 정합니다. 실행 중에는 [웹 관제](web_control/README.md)에서 다음 회차의 횟수를 바꿀 수 있습니다.
 - 반복 모드(`l`)에서는 컵을 내려놓은 뒤 시작 자세를 거치지 않고 바로 다음 셀을 집습니다.
 
 ### 세부 동작 상태

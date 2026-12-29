@@ -36,6 +36,15 @@ function showError(message) {
   error.hidden = !message;
 }
 
+function cellCount(count) {
+  return count === undefined ? "—" : count ? count + "개" : "빌 때까지";
+}
+
+function duration(seconds) {
+  const total = Math.floor(seconds), hours = Math.floor(total / 3600);
+  return (hours ? hours + "시간 " : "") + Math.floor(total / 60) % 60 + "분 " + total % 60 + "초";
+}
+
 function render() {
   for (const button of commandButtons) {
     const { command, action } = button.dataset;
@@ -50,6 +59,7 @@ function render() {
     show("#phase", "—");
     show("#last-step", "—");
     show("#controllers", "—");
+    for (const id of ["#loop-cycle", "#loop-elapsed", "#cells-now", "#cells-next"]) show(id, "—");
     show("#action-status", "현재 작업 확인 불가");
     document.querySelector("#action-detail").hidden = true;
     renderCameras();
@@ -88,6 +98,11 @@ function render() {
   show("#phase", fresh ? robot.phase || "—" : "—");
   show("#last-step", fresh ? robot.last_completed_step || "—" : "—");
   show("#controllers", monitor.controllers.length ? monitor.controllers.join(", ") : "—");
+  const looping = fresh && robot.loop_cycle > 0;
+  show("#loop-cycle", looping ? robot.loop_cycle + "회째" : "—");
+  show("#loop-elapsed", looping ? duration(robot.loop_elapsed) : "—");
+  show("#cells-now", looping ? cellCount(robot.cells_per_cycle) : "—");
+  show("#cells-next", fresh ? cellCount(robot.next_cells_per_cycle) : "—");
   renderCameras();
 }
 

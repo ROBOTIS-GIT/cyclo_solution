@@ -34,6 +34,7 @@ LOG_ID = re.compile(r"[0-9]{4}(?:_[0-9]{2}){4}(?:_[0-9]+)?")
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 # Same images as http://<jetson>:8765/all: left initial-pose cup view, right DYNAMIXEL detection.
 CAMERA_PATHS = {"left": (8765, "/depth/left_init.jpg"), "right": (8767, "/frame")}
+MAX_CELLS = 10  # demo.max_cell_rounds default; the node refuses more than its own limit.
 MOVEIT_READY = b"You can start planning now!"
 
 
@@ -141,6 +142,12 @@ class Control:
             enabled.append("cancel")
             if self.job["action"] == "loop" and self.job["state"] == "running":
                 enabled.append("stop_after_cycle")
+        if self.cells_ready():
+            cells = self.robot.get("next_cells_per_cycle", 0)
+            if cells > 1:
+                enabled.append("cells_down")
+            if cells < MAX_CELLS:
+                enabled.append("cells_up")
         enabled.append("operator_stop")
         if self.halted and idle and not self.bringup_transition:
             enabled.append("reset_stop")
@@ -184,6 +191,8 @@ class Control:
             self.cancel()
         elif command == "stop_after_cycle":
             self.stop_after_cycle()
+        elif command in {"cells_down", "cells_up"}:
+            self.set_cells(self.robot["next_cells_per_cycle"] + (1 if command == "cells_up" else -1))
         self.event(f"명령 · {command}")
 
     def new_job(self, action):
@@ -209,7 +218,9 @@ class MockControl(Control):
     def set_demo(self, up):
         self.demo_state = "running" if up else "off"
         self.output.append("demo", f"[mock] full_demo.launch.py {'시작 · /run_demo 준비 완료' if up else '종료'}")
-        self.robot = {"robot_state_fresh": True, "task_state": "IDLE"} if up else {}
+        self.robot = {
+            "robot_state_fresh": True, "task_state": "IDLE", "next_cells_per_cycle": 3,
+        } if up else {}
 
     def start_action(self, action):
         self.new_job(action)
@@ -223,7 +234,21 @@ class MockControl(Control):
     def stop_after_cycle(self):
         self.cycle_message = "모의 동작이 이번 회차 뒤 종료됩니다."
 
+    def cells_ready(self):
+        return self.demo_ready()
+
+    def set_cells(self, cells):
+        self.robot["next_cells_per_cycle"] = cells
+
+    def start_cycle(self):
+        self.robot.update(
+            loop_cycle=self.robot.get("loop_cycle", 0) + 1,
+            cells_per_cycle=self.robot["next_cells_per_cycle"],
+        )
+
     def tick(self):
+        if self.robot.get("loop_cycle"):
+            self.robot["loop_elapsed"] = time.monotonic() - self.loop_started
         if not self.busy() or time.monotonic() < self.deadline:
             return
         state = self.job["state"]
@@ -231,14 +256,20 @@ class MockControl(Control):
             self.job.update(state="running", detail="모의 동작 실행 중")
             self.robot.update(task_state="RUNNING", phase="MOCK_EXECUTE")
             self.deadline = time.monotonic() + 3.0
+            if self.job["action"] == "loop":
+                self.loop_started = time.monotonic()
+                self.start_cycle()
         elif state == "cancelling":
             self.job.update(state="cancelled", detail="모의 취소 완료")
-            self.robot.update(task_state="IDLE", phase="")
+            self.robot.update(task_state="IDLE", phase="", loop_cycle=0)
             self.output.append("demo", "[mock] 액션 취소 완료")
         elif self.job["action"] != "loop" or self.cycle_message:
             self.job.update(state="succeeded", detail="모의 동작 완료")
-            self.robot.update(task_state="IDLE", phase="", last_completed_step=self.job["action"])
+            self.robot.update(task_state="IDLE", phase="", loop_cycle=0, last_completed_step=self.job["action"])
             self.output.append("demo", "[mock] 액션 완료")
+        else:
+            self.start_cycle()
+            self.deadline = time.monotonic() + 3.0
 
     def close(self):
         pass
@@ -334,7 +365,9 @@ class LiveControl(Control):
         from controller_manager_msgs.srv import ListControllers
         from demo_1f.action import ApproachCup, Handover, RunDemo
         from demo_1f.msg import DemoStatus
+        from rcl_interfaces.srv import SetParameters
         from rclpy.action import ActionClient
+        from rclpy.parameter import Parameter
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
         from rclpy.signals import SignalHandlerOptions
         from sensor_msgs.msg import Image
@@ -375,6 +408,10 @@ class LiveControl(Control):
         self.cycle_client = self.node.create_client(Trigger, "/demo_manager/stop_after_cycle")
         self.cycle_request = Trigger.Request
         self.cycle_future = None
+        self.cells_client = self.node.create_client(SetParameters, "/demo_manager/set_parameters")
+        self.cells_request = lambda cells: SetParameters.Request(
+            parameters=[Parameter("demo.cells_per_basket", value=cells).to_parameter_msg()])
+        self.cells_future = None
         self.manager = manager
         self.pool = ThreadPoolExecutor(max_workers=1)
         self.manager_future = None
@@ -390,6 +427,7 @@ class LiveControl(Control):
         self.robot = {name: getattr(msg, name) for name in (
             "task_state", "phase", "execution_state", "error_code", "detail",
             "robot_state_fresh", "last_completed_step",
+            "loop_cycle", "loop_elapsed", "cells_per_cycle", "next_cells_per_cycle",
         )}
         self.robot_at = time.monotonic()
 
@@ -517,6 +555,30 @@ class LiveControl(Control):
         self.cycle_future = self.cycle_client.call_async(self.cycle_request())
         self.cycle_message = "회차 종료 요청 중"
 
+    def cells_ready(self):
+        return (
+            self.cells_future is None and "next_cells_per_cycle" in self.robot
+            and time.monotonic() - self.robot_at < 2 and self.cells_client.service_is_ready()
+        )
+
+    def set_cells(self, cells):
+        self.cells_wanted = cells
+        self.cells_future = self.cells_client.call_async(self.cells_request(cells))
+
+    def read_cells(self):
+        future, self.cells_future = self.cells_future, None
+        try:
+            result = future.result().results[0]
+        except Exception as error:
+            self.cycle_message = f"셀 개수 변경 응답 오류: {error}"
+            return
+        if not result.successful:
+            self.cycle_message = f"셀 개수 변경 거절: {result.reason}"
+            return
+        if self.robot:
+            self.robot["next_cells_per_cycle"] = self.cells_wanted  # Before the next status arrives.
+        self.event(f"다음 회차 셀 {self.cells_wanted}개")
+
     def read_goal(self):
         future, self.goal_future = self.goal_future, None
         try:
@@ -630,6 +692,11 @@ class LiveControl(Control):
                 self.cycle_message = future.result().message
             except Exception as error:
                 self.cycle_message = f"회차 종료 응답 오류: {error}"
+        if self.cells_future is not None:
+            if self.cells_future.done():
+                self.read_cells()
+            elif now - self.robot_at >= 2:
+                self.cells_future = None  # The node is gone; no answer will come.
 
     def demo_ready_signals(self):
         # Actions need move_group; its readiness is only visible in the Full Demo output.

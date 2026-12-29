@@ -224,6 +224,7 @@ private:
   // Loop mode (command "loop"): after RETURN_INITIAL the next cycle starts at PICK_DYNAMIXEL.
   void log_cycle_done();
   void start_next_cycle();
+  void read_cells_per_basket(); // Only at a new demo or cycle: the running one keeps its count.
   void log_demo_summary();
   // Loop PLACE_CUP -> PICK_DYNAMIXEL: the pick starts once place_left_return was sent;
   // a refusal before motion (or a stop request) goes to RETURN_INITIAL instead.

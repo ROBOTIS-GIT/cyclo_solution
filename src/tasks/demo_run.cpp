@@ -17,7 +17,7 @@ void DemoRun::start(const std::string & command, Time now) {
   pick_only = command == "pick";
   initial_only = command == "initial";
   loop = command == "loop"; // Resume keeps it.
-  started = now;
+  started = loop_started = now;
   enter(pick_only ? Stage::PickDynamixel : Stage::InitializeRobot, now);
 }
 
