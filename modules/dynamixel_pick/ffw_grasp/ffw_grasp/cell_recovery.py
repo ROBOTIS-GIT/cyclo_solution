@@ -226,20 +226,31 @@ def stroke_wall_clearance(start_xy, end_xy, tip_above_floor, params):
 def score_candidate(cell, is_broad, normal, offset, angle_deg, length, tip_above_floor,
                     start_xy, end_xy, wall_clearance, neighbor_clearance, cluster_center,
                     rim_half):
-    """Pure geometric v2 score (validated in MuJoCo: 94.5% <=2 attempts, 0 collisions)."""
+    """Option A geometric score: prefer wall-to-center pushes whenever safe wall clearance exists.
+
+    Strongly penalizes pushing into nearby walls, saturates wall clearance at 25 mm so safe
+    wall-side entries beat unnecessarily distant center-side entries, and falls back smoothly to
+    open-side diagonal pushes when flush against a wall (while preserving broad-side symmetric
+    behavior in the basket center).
+    """
     direction = (end_xy - start_xy) / max(length, 1e-9)
     eccentric_pair = (offset * angle_deg < 0)
 
     descent_safe = min(neighbor_clearance / 0.025, 1.0)
-    wall_margin = min(wall_clearance / 0.050, 1.0)
+    wall_safe = min(wall_clearance / 0.025, 1.0)
 
     norm_center = cluster_center / rim_half
-    corner_weight = min(float(np.linalg.norm(norm_center)), 1.0)
+    c_norm = float(np.linalg.norm(norm_center))
+    corner_weight = min(c_norm, 1.0)
+    toward_center = float(np.dot(direction, -norm_center / c_norm)) if c_norm > 0.05 else 0.0
 
-    # Peel off a cell on the open (basket-center-facing) side of the cluster.
+    start_r = float(np.linalg.norm(start_xy / rim_half))
+    end_r = float(np.linalg.norm(end_xy / rim_half))
+    progress_inward = start_r - end_r
+
+    # Peel off a cell on the open side when wall-side entry is unavailable.
     peel_cell = float(np.dot(-norm_center, (cell.center - cluster_center) / 0.04))
-    # Prefer strokes with an inward/open-interior component.
-    inward_dir = float(np.dot(direction, -norm_center))
+    wall_push_penalty = -4.0 * corner_weight * max(0.0, -toward_center)
     end_wall_margin = min(
         (rim_half[0] - abs(float(end_xy[0]))) / rim_half[0],
         (rim_half[1] - abs(float(end_xy[1]))) / rim_half[1],
@@ -255,11 +266,13 @@ def score_candidate(cell, is_broad, normal, offset, angle_deg, length, tip_above
         5.0 * float(eccentric_pair)
         + 2.0 * len_score
         + 1.0 * tip_score
-        + 1.8 * float(is_broad) * (1.0 - 0.4 * corner_weight)
+        + 1.8 * float(is_broad) * (1.0 - 0.35 * corner_weight)
         + 2.5 * descent_safe
-        + 2.2 * wall_margin
-        + 1.6 * peel_cell
-        + 1.0 * inward_dir
+        + 1.0 * wall_safe
+        + 0.6 * peel_cell
+        + 3.2 * corner_weight * toward_center
+        + wall_push_penalty
+        + 2.0 * progress_inward
         + 0.8 * end_wall_margin
         + 0.4 * lever
     )

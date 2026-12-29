@@ -101,17 +101,33 @@ class TestPlanSeparation(unittest.TestCase):
         self.assertTrue(plan_bot.ok)
         c_top = plan_top.candidates[0]
         c_bot = plan_bot.candidates[0]
-        # Left-top cluster must stay clear of top/left walls and peel the open-side cell (#4)
-        self.assertEqual(c_top.cell_id, 4)
+        # Left-top cluster (flush to left & top walls) stays clear of walls and pushes right (-x_b)
+        # into open basket interior.
         self.assertGreater(c_top.start_xy[1], -0.075)
-        self.assertGreaterEqual(c_top.wall_clearance, 0.010)
-        # Left-bottom cluster peels its open-side cell (#4) from the opposite Y side
-        self.assertEqual(c_bot.cell_id, 4)
+        self.assertGreaterEqual(c_top.wall_clearance, 0.015)
+        self.assertLess(c_top.end_xy[0], c_top.start_xy[0] - 0.010)  # pushes right (-x_b = toward center)
+        # Left-bottom cluster pushes right (-x_b) from the mirrored Y side.
         self.assertLess(c_bot.start_xy[1], 0.075)
-        self.assertGreaterEqual(c_bot.wall_clearance, 0.010)
-        # Entry Y positions should mirror across y=0 for symmetric clusters
+        self.assertGreaterEqual(c_bot.wall_clearance, 0.015)
+        self.assertLess(c_bot.end_xy[0], c_bot.start_xy[0] - 0.010)
+        # Entry/end Y positions should mirror across y=0 for symmetric clusters.
         self.assertAlmostEqual(c_top.start_xy[1], -c_bot.start_xy[1], places=4)
         self.assertAlmostEqual(c_top.end_xy[1], -c_bot.end_xy[1], places=4)
+
+    def test_left_cluster_with_wall_room_pushes_from_wall_side_toward_center(self):
+        # Cluster on the left side (+x_b ~ 65 mm) with safe space between it and the left wall
+        # (inner rim at +150 mm, floor edge at +126 mm). Must push from wall side (+x) to center (-x).
+        cells = [
+            make_cell(1, 0.070, -0.019),
+            make_cell(2, 0.070, 0.019),
+            make_cell(3, 0.020, 0.0),
+        ]
+        plan = plan_separation(cells, self.origin, self.rot, self.params)
+        self.assertTrue(plan.ok)
+        best = plan.candidates[0]
+        self.assertGreaterEqual(best.wall_clearance, 0.015)
+        # Start on the wall side (larger +x), end closer to basket center (smaller x).
+        self.assertLess(best.end_xy[0], best.start_xy[0] - 0.015)
 
     def test_unstable_track_blocks_descent_but_is_not_chosen_as_target(self):
         # Cell #3 is unstable (few frames) sitting right next to cell #1's +y face
