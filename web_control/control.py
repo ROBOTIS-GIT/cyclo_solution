@@ -78,6 +78,21 @@ def clean_log(text):
     return ANSI_ESCAPE.sub("", text).replace("\x1b", "")
 
 
+def is_observing_cell(robot):
+    """True only while the right arm is actively observing DYNAMIXEL cells."""
+    if not robot or not robot.get("robot_state_fresh"):
+        return False
+    if robot.get("task_state") not in {"RUNNING", "RECOVERING"}:
+        return False
+    if robot.get("stage") != "PICK_DYNAMIXEL":
+        return False
+    steps = robot.get("steps") or []
+    active = next((s.get("name") for s in steps if s.get("state") == 1), "")
+    if active:
+        return active == "detect_cell"
+    return robot.get("phase") in {"PICK_OBSERVATION_POSE", "PICK_OBSERVE", "PICK_RESELECT"}
+
+
 def scan_demo_processes():
     """Inspect /proc inside the demo container for running full_demo processes."""
     self_pid = os.getpid()
@@ -602,6 +617,7 @@ class LiveControl(Control):
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
         from rclpy.signals import SignalHandlerOptions
         from sensor_msgs.msg import Image
+        from std_msgs.msg import Bool
         from std_srvs.srv import Trigger
 
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -610,9 +626,15 @@ class LiveControl(Control):
         finally:
             sys.path.pop(0)
 
-        self.rclpy, self.goal_status = rclpy, GoalStatus
+        self.rclpy, self.goal_status, self.bool_msg = rclpy, GoalStatus, Bool
         rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
         self.node = rclpy.create_node("demo_web_control")
+        latched_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.show_boxes_pub = self.node.create_publisher(
+            Bool, "/ffw_vision/right_wrist/show_boxes", latched_qos,
+        )
+        self.last_show_boxes = None
+        self.publish_show_boxes(False)
         self.selection = selection
         # The client needs the generated action type; Goal supplies only the request message.
         action_types = {"demo": RunDemo, "handover": Handover}
@@ -657,6 +679,13 @@ class LiveControl(Control):
         self.cancel_requested = False
         self.response_deadline = None
 
+    def publish_show_boxes(self, enabled):
+        enabled = bool(enabled)
+        if self.last_show_boxes == enabled:
+            return
+        self.last_show_boxes = enabled
+        self.show_boxes_pub.publish(self.bool_msg(data=enabled))
+
     def on_robot(self, msg):
         self.robot = {name: getattr(msg, name) for name in (
             "task_state", "phase", "stage", "execution_state", "error_code", "detail",
@@ -668,6 +697,7 @@ class LiveControl(Control):
             for step in getattr(msg, "steps", ())
         ]
         self.robot_at = time.monotonic()
+        self.publish_show_boxes(is_observing_cell(self.robot))
 
     def on_depth(self, topic, msg):
         self.depth_times[topic] = (
@@ -741,13 +771,14 @@ class LiveControl(Control):
     def signal_demo_processes(self, sig):
         signaled = []
         pgids = set()
+        procs = scan_demo_processes()
+        self.proc_cache = procs
+        # The file outlives a container restart, after which its number can belong to another program.
         saved = read_saved_demo_pgid()
-        if saved:
+        if saved in {proc["pgid"] for proc in procs}:
             pgids.add(saved)
         if self.process is not None and self.process.poll() is None:
             pgids.add(self.process.pid)
-        procs = scan_demo_processes()
-        self.proc_cache = procs
         for pgid in pgids:
             try:
                 if pgid != os.getpgid(os.getpid()):
@@ -960,6 +991,8 @@ class LiveControl(Control):
     def tick(self):
         self.rclpy.spin_once(self.node, timeout_sec=0)
         now = time.monotonic()
+        if not self.robot or now - self.robot_at >= 2:
+            self.publish_show_boxes(False)
         self.tick_manager(now)
         self.tick_controllers(now)
         if now >= self.proc_poll:
