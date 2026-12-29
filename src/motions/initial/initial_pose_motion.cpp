@@ -7,6 +7,7 @@
 namespace demo_1f {
 namespace {
 const char * const sequence_detail = "Moving arms, head and lift to the DYNAMIXEL observation pose";
+const char * const recovery_detail = "Slowly returning arms, head and lift to the initial pose (10 s)";
 
 // Joint -> last target and tolerance in the initial_pose sequence.
 std::map<std::string, std::pair<double, double>> initial_targets(const Config & config) {
@@ -27,10 +28,35 @@ std::map<std::string, std::pair<double, double>> initial_targets(const Config & 
 }
 } // namespace
 
-bool InitialPoseMotion::is_ready_to_start(std::string & reason) const {
-  const auto it = config_.motion_sequences.find("initial_pose");
-  if (it == config_.motion_sequences.end()) {
-    reason = "Initial pose sequence is not configured";
+bool InitialPoseMotion::resolve_sequence(
+    const std::string & sequence_name, MotionSequence & out, std::string & reason) const {
+  const auto it = config_.motion_sequences.find(sequence_name);
+  if (it != config_.motion_sequences.end() && !it->second.steps.empty()) {
+    out = it->second;
+    return true;
+  }
+  if (sequence_name == "recovery_pose") {
+    const auto base = config_.motion_sequences.find("initial_pose");
+    if (base != config_.motion_sequences.end() && !base->second.steps.empty()) {
+      out = base->second;
+      out.direction = "recovery_pose";
+      for (auto & step : out.steps) {
+        if (step.type == "joint_group") {
+          step.min_duration = 10.0;
+          step.timeout = std::max(step.timeout, 60.0);
+        }
+      }
+      return true;
+    }
+  }
+  reason = "Sequence is not configured: " + sequence_name;
+  return false;
+}
+
+bool InitialPoseMotion::is_ready_to_start(
+    std::string & reason, const std::string & sequence_name) const {
+  MotionSequence sequence;
+  if (!resolve_sequence(sequence_name, sequence, reason)) {
     return false;
   }
   if (releasing_) {
@@ -41,7 +67,7 @@ bool InitialPoseMotion::is_ready_to_start(std::string & reason) const {
     reason = "Planning scene busy or unavailable";
     return false;
   }
-  return SequenceMotion::is_ready_to_start(it->second, reason);
+  return SequenceMotion::is_ready_to_start(sequence, reason);
 }
 
 bool InitialPoseMotion::at_initial_pose(const std::string & arm, std::string & reason) const {
@@ -102,13 +128,14 @@ std::optional<ArmTarget> initial_arm_target(
   return out;
 }
 
-bool InitialPoseMotion::start(std::string & reason) {
-  if (!is_ready_to_start(reason)) return false;
+bool InitialPoseMotion::start(std::string & reason, const std::string & sequence_name) {
+  if (!is_ready_to_start(reason, sequence_name)) return false;
+  if (!resolve_sequence(sequence_name, active_sequence_, reason)) return false;
+  active_detail_ = sequence_name == "recovery_pose" ? recovery_detail : sequence_detail;
   release_result_ = {};
   cancel_requested_ = false;
   if (!scene_) {
-    return SequenceMotion::start(
-        config_.motion_sequences.at("initial_pose"), reason, sequence_detail);
+    return SequenceMotion::start(active_sequence_, reason, active_detail_);
   }
   if (!scene_->apply(make_cup_release_scene(config_))) {
     reason = "Cannot release held cup model";
@@ -142,8 +169,7 @@ void InitialPoseMotion::tick() {
     return;
   }
   std::string reason;
-  if (!SequenceMotion::start(
-          config_.motion_sequences.at("initial_pose"), reason, sequence_detail)) {
+  if (!SequenceMotion::start(active_sequence_, reason, active_detail_)) {
     release_result_.state = "FAILED";
     release_result_.code = "NOT_READY";
     release_result_.detail = reason;

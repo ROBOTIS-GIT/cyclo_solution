@@ -467,22 +467,24 @@ void TrajectoryExecutor::execute_planned_pose(const std::shared_ptr<Operation> &
   std::string reason;
   if (!context_.ready(reason)) throw std::runtime_error(reason);
   const auto snapshot = context_.snapshot();
-  const auto & trajectory = planned.joint_trajectory;
-  const auto & controlled = config_.arms.at(op->step.arm).joints;
-  if (!planned.multi_dof_joint_trajectory.points.empty() ||
+  auto trajectory_msg = planned;
+  auto & trajectory = trajectory_msg.joint_trajectory;
+  const auto & controlled = op->step.type == "joint_group"
+      ? op->step.joint_names : config_.arms.at(op->step.arm).joints;
+  if (!trajectory_msg.multi_dof_joint_trajectory.points.empty() ||
       trajectory.joint_names.size() != controlled.size()) {
-    throw std::runtime_error("Unexpected joint group in correction plan");
+    throw std::runtime_error("Unexpected joint group in planned trajectory");
   }
   std::set<std::string> names;
   for (size_t i = 0; i < trajectory.joint_names.size(); ++i) {
     const auto & name = trajectory.joint_names[i];
     if (!names.insert(name).second ||
         std::find(controlled.begin(), controlled.end(), name) == controlled.end()) {
-      throw std::runtime_error("Unexpected joint in correction plan: " + name);
+      throw std::runtime_error("Unexpected joint in planned trajectory: " + name);
     }
     for (const auto & point : trajectory.points) {
       if (point.positions.size() != trajectory.joint_names.size() || !std::isfinite(point.positions[i])) {
-        throw std::runtime_error("Invalid correction trajectory positions");
+        throw std::runtime_error("Invalid planned trajectory positions");
       }
     }
     const auto joint = snapshot.joints.find(name);
@@ -490,17 +492,34 @@ void TrajectoryExecutor::execute_planned_pose(const std::shared_ptr<Operation> &
         !context_.joint_ready_for_motion(name, joint->second, reason) ||
         std::abs(joint->second.position - trajectory.points.front().positions[i]) >
             config_.continuous_start_tolerance) {
-      throw std::runtime_error("Robot moved before correction execution: " + name + "; " + reason);
+      throw std::runtime_error("Robot moved before planned execution: " + name + "; " + reason);
     }
     op->joint_targets[name] = trajectory.points.back().positions[i];
   }
-  const double duration = rclcpp::Duration(trajectory.points.back().time_from_start).seconds();
+  double max_delta = 0.0;
+  const auto & first_pts = trajectory.points.front().positions;
+  const auto & last_pts = trajectory.points.back().positions;
+  for (size_t i = 0; i < first_pts.size() && i < last_pts.size(); ++i) {
+    max_delta = std::max(max_delta, std::abs(last_pts[i] - first_pts[i]));
+  }
+  double duration = rclcpp::Duration(trajectory.points.back().time_from_start).seconds();
+  if (op->step.min_duration > 0 && max_delta > op->step.tolerance &&
+      std::isfinite(duration) && duration > 0.05 && duration < op->step.min_duration) {
+    const double scale = op->step.min_duration / duration;
+    for (auto & point : trajectory.points) {
+      const double t = rclcpp::Duration(point.time_from_start).seconds() * scale;
+      point.time_from_start = rclcpp::Duration::from_seconds(t);
+      for (double & v : point.velocities) v /= scale;
+      for (double & a : point.accelerations) a /= (scale * scale);
+    }
+    duration = op->step.min_duration;
+  }
   if (!std::isfinite(duration) || duration <= 0 ||
       duration + config_.settle_time >= op->step.timeout - elapsed(op->started)) {
-    throw std::runtime_error("Correction plan duration exceeds remaining motion timeout");
+    throw std::runtime_error("Planned trajectory duration exceeds remaining motion timeout");
   }
   Execute::Goal goal;
-  goal.trajectory = planned; // Execute exactly the validated MoveIt path; no extra smoothing.
+  goal.trajectory = trajectory_msg; // Execute the validated MoveIt path (stretched if min_duration set).
   gate_main(op, trajectory, [this, op, goal, duration]() {
     planned_trajectory_publisher_->publish(goal.trajectory.joint_trajectory);
     RCLCPP_INFO(node_.get_logger(), "Executing planned %s, duration %.3f s", op->step.name.c_str(),

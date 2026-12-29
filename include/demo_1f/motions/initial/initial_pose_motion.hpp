@@ -22,10 +22,11 @@ public:
   InitialPoseMotion(const Config & config, RobotContext & context, ExecutorPort & executor,
       ApproachScenePort * scene = nullptr)
       : SequenceMotion(config, context, executor), context_(context), scene_(scene) {}
-  bool is_ready_to_start(std::string & reason) const;
+  bool is_ready_to_start(
+      std::string & reason, const std::string & sequence_name = "initial_pose") const;
   // One arm (and the lift) within the initial pose's tolerance and stationary.
   bool at_initial_pose(const std::string & arm, std::string & reason) const;
-  bool start(std::string & reason);
+  bool start(std::string & reason, const std::string & sequence_name = "initial_pose");
   void tick();
   void cancel();
   bool running() const { return releasing_ || SequenceMotion::running(); }
@@ -34,9 +35,13 @@ public:
   }
 
 private:
+  bool resolve_sequence(
+      const std::string & sequence_name, MotionSequence & out, std::string & reason) const;
   RobotContext & context_;
   ApproachScenePort * scene_;
   bool releasing_{false}, cancel_requested_{false};
+  MotionSequence active_sequence_;
+  std::string active_detail_;
   MotionResult release_result_; // IDLE unless the release step is running or ended the motion.
 };
 } // namespace demo_1f

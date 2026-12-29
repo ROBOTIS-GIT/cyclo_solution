@@ -111,9 +111,10 @@ bool TrajectoryExecutor::ready(const MotionSequence & sequence, std::string & re
       reason = "MoveIt action server is unavailable";
       return false;
     }
-    if (step.type == "pose" && step.tcp_path_margin > 0 &&
+    if (((step.type == "pose" && step.tcp_path_margin > 0) ||
+            (step.type == "joint_group" && step.min_duration > 0)) &&
         !execute_client_->action_server_is_ready()) {
-      reason = "Trajectory execution server is unavailable for planned correction";
+      reason = "Trajectory execution server is unavailable for planned motion";
       return false;
     }
     if (step.type == "gripper") {
@@ -256,8 +257,9 @@ void TrajectoryExecutor::begin_main(const std::shared_ptr<Operation> & op) {
   if (step.type == "joint" || step.type == "pose" || step.type == "linear" ||
       step.type == "dual_joint" || step.type == "joint_gripper" ||
       step.type == "dual_joint_gripper" || step.type == "joint_group") {
-    // Corridor corrections, and arm moves beside a live side path, are planned first.
+    // Corridor corrections, min-duration slow recovery moves, and arm moves beside a live side path are planned first.
     const bool plan_first = (step.type == "pose" && step.tcp_path_margin > 0) ||
+        (step.type == "joint_group" && step.min_duration > 0) ||
         (side_live() && (step.type == "joint" || step.type == "pose" || step.type == "linear"));
     send_move(op, plan_first);
   } else if (step.type == "gripper") {

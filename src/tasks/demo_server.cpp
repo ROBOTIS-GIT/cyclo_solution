@@ -99,15 +99,17 @@ void DemoRunner::setup_demo_server() {
 rclcpp_action::GoalResponse DemoRunner::accept_demo_goal(const DemoAction::Goal & request) {
   std::string reason;
   const bool resume = request.command == "resume";
-  const bool initial_only = request.command == "initial" || (resume && run_.initial_only);
-  const bool valid = resume || request.command == "initial" ||
+  const bool recovery = request.command == "recovery";
+  const bool initial_only = request.command == "initial" || recovery || (resume && run_.initial_only);
+  const bool valid = resume || request.command == "initial" || recovery ||
       request.command == "start" || request.command == "loop" ||
       request.command == "pick";
+  const std::string init_seq = recovery ? "recovery_pose" : "initial_pose";
   if (!valid || hooks_.shutting_down() || demo_busy() || side_.active() || hooks_.others_busy(reason) ||
       (resume && !demo_resumable_) ||
       !context_.ready(reason) ||
       (!resume && request.command != "pick" &&
-          (!initial_motion_ || !initial_motion_->is_ready_to_start(reason))) ||
+          (!initial_motion_ || !initial_motion_->is_ready_to_start(reason, init_seq))) ||
       // A resumed cell round picks again after REFINE_CUP.
       (!initial_only &&
           (!resume || run_.stage == Stage::InitializeRobot || is_cell_stage(run_.stage)) &&

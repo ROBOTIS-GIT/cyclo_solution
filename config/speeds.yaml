@@ -6,6 +6,8 @@ demo_manager:
       sequences: # motion_sequences/<sequence>/<step>; omitted scales inherit default.
         initial_pose:
           observe_robot: {velocity: 0.35, acceleration: 0.35}
+        recovery_pose:
+          observe_robot: {velocity: 0.15, acceleration: 0.15}
         look_right:
           turn_head: {velocity: 0.3, acceleration: 0.3} # 4–9/0/d/l turn_head.
         look_left:

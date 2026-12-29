@@ -74,6 +74,7 @@ struct Step {
   std::vector<double> target;
   std::string frame;
   double duration{1.0};
+  double min_duration{0.0};     // Optional minimum execution duration (s) for planned moves.
   double timeout{15.0};
   double tolerance{0.02};       // Measured completion tolerance.
   double planning_tolerance{0}; // Optional tighter joint planning goal; zero inherits tolerance.

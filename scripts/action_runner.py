@@ -26,6 +26,7 @@ MENU = """
                → 바구니에 붓기 → 컵 오른손→왼손 → 컵 제자리 → 시작 자세
 
   1  시작 자세 (양손 열기, 양팔·리프트·헤드 이동)
+  b  복귀 자세 (양손 열기, 10초 천천히 초기 자세로 복귀)
   2  현재 자세에서 오른손 셀 픽
   3  오른손 → 왼손 핸드오버
   4  왼손 컵 접근 (저장된 컵 위치 사용: approach.yaml cup_source)
@@ -45,7 +46,7 @@ MENU = """
 
 
 def selection(command, cup_id):
-    demo_commands = {"1": "initial", "2": "pick", "d": "start", "l": "loop", "r": "resume"}
+    demo_commands = {"1": "initial", "b": "recovery", "2": "pick", "d": "start", "l": "loop", "r": "resume"}
     if command in demo_commands:
         return "demo", RunDemo.Goal(command=demo_commands[command], cup_id=cup_id)
     if command == "3":

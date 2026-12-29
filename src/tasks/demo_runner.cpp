@@ -100,7 +100,8 @@ void DemoRunner::start_demo_stage() {
   std::string reason;
   if (run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) {
     head_->cancel(); // The initial sequence moves the head through MoveIt on the same controller.
-    if (!initial_motion_ || !initial_motion_->start(reason)) {
+    const std::string seq = run_.recovery_pose ? "recovery_pose" : "initial_pose";
+    if (!initial_motion_ || !initial_motion_->start(reason, seq)) {
       finish_demo(false, "NOT_READY", reason.empty() ? "Initial pose module missing" : reason, true);
     }
     return;
@@ -821,7 +822,9 @@ bool DemoRunner::finish_demo_step(DemoStep::Kind kind) {
   using Kind = DemoStep::Kind;
   switch (kind) {
     case Kind::InitialDone:
-      finish_demo(true, "", "Initial pose reached; no pick started");
+      finish_demo(true, "", run_.recovery_pose
+          ? "Recovery pose reached (10 s); no pick started"
+          : "Initial pose reached; no pick started");
       return true;
     case Kind::PickDone:
       finish_demo(true, "", "Pick complete; resume continues with handover", true);

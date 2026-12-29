@@ -465,7 +465,7 @@ Config load_config(rclcpp::Node & node, const SpeedConfig & speeds) {
   }
   // cup_<giver>_to_<receiver> runs up to the receiver closing; *_release follows the scene swap.
   for (const std::string direction : {"look_right", "look_left", "look_middle",
-           "left_to_right", "right_to_left", "initial_pose",
+           "left_to_right", "right_to_left", "initial_pose", "recovery_pose",
            "cup_left_to_right", "cup_left_to_right_grasp", "cup_left_to_right_release",
            "cup_left_to_right_continuous",
            "cup_right_to_left", "cup_right_to_left_grasp",
@@ -514,6 +514,7 @@ Config load_config(rclcpp::Node & node, const SpeedConfig & speeds) {
       step.fallback_attempts =
           node.declare_parameter<int>(q + "fallback_attempts", 0, descriptor);
       step.duration = node.declare_parameter<double>(q + "duration", 1.0, descriptor);
+      step.min_duration = node.declare_parameter<double>(q + "min_duration", 0.0, descriptor);
       step.timeout = node.declare_parameter<double>(q + "timeout", 15.0, descriptor);
       step.tolerance = node.declare_parameter<double>(q + "tolerance", 0.02, descriptor);
       step.planning_tolerance =

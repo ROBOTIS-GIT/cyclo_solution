@@ -14,7 +14,7 @@ enum class BasketVerdict { Unknown, HasCell, EmptyConfirmed };
 struct DemoRun {
   using Time = std::chrono::steady_clock::time_point; // TimePoint, without the ROS types.
   Stage stage{Stage::None}, completed{Stage::None};
-  bool pick_only{false}, initial_only{false}, loop{false}, stop_after_cycle{false};
+  bool pick_only{false}, initial_only{false}, recovery_pose{false}, loop{false}, stop_after_cycle{false};
   int cycles{0};       // Completed cycles of this loop run.
   int rounds{0};       // Toward demo.max_cell_rounds; a resume after the limit restarts it.
   int total_rounds{0}; // Cell rounds in this cycle.
