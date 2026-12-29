@@ -44,9 +44,11 @@ inline bool demo_cup_recovery(
 
 // PICK_CLUSTER_BLOCKED after stage retries are used up: push one exposed edge cell to open grasp
 // space, return to observe, and resume PICK_DYNAMIXEL in the same round.
+// limit < 0 means unlimited attempts; 0 disables cell recovery.
 inline bool demo_cell_recovery(
     const std::string & stage, const std::string & code, int used, int limit) {
-  return stage == "PICK_DYNAMIXEL" && code == "PICK_CLUSTER_BLOCKED" && used < limit;
+  return stage == "PICK_DYNAMIXEL" && code == "PICK_CLUSTER_BLOCKED" &&
+         (limit < 0 || used < limit);
 }
 
 // CUP_MOVED again after the last recovery of the round: the operator message counts them.
@@ -128,9 +130,9 @@ inline std::string cup_recovery_config_error(int recoveries, double timeout) {
   return {};
 }
 
-// Empty when demo.cell_recovery_limit is valid.
+// Empty when demo.cell_recovery_limit is valid (-1 = unlimited, 0 = off, >0 = max per round).
 inline std::string cell_recovery_config_error(int recoveries) {
-  if (recoveries < 0 || recoveries > 3) return "demo.cell_recovery_limit must be 0..3";
+  if (recoveries < -1) return "demo.cell_recovery_limit must be >= -1 (-1 = unlimited, 0 = off)";
   return {};
 }
 } // namespace demo_1f

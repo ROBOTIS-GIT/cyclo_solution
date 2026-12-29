@@ -2,12 +2,12 @@ demo_manager:
   ros__parameters:
     pour_fixed: {enabled: true, speed_scale: 1.0, basket_tolerance: 0.03} # Menu 8 replay; tolerance: basket XY m.
     demo:
-      max_retries: 2       # Stage retries before any motion.
+      max_retries: 1       # Stage retries before any motion.
       retry_delay: 1.0     # s
-      cell_recovery_limit: 2  # Max cluster-separation pushes per round after retries (0 = off, 1..3 = on).
+      cell_recovery_limit: -1  # Max cluster-separation pushes per round (-1 = unlimited, 0 = off).
       grasp_check: # After PICK_DYNAMIXEL
         recover: true     # false: only logged.
-        max_retries: 2
+        max_retries: 1
         service: /ffw_grasp/right_wrist/check_grasp
         empty_angle: 0.985 # rad
         min_near: 0.5     # Held 1.00, one finger folded 0.00.

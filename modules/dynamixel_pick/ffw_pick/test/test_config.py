@@ -44,7 +44,7 @@ class TestInstalledSettings(unittest.TestCase):
         pick = from_file(PickConfig, os.path.join(CONFIG, 'pick.yaml'))
         self.assertEqual(pick, PickConfig(
             ns='/ffw_grasp/right_wrist', above=0.02, lift=0.15, speed=0.3, accel=0.3,
-            turn_window=5.0, budget=30.0, hold=2.0, home_lift=0.10, plan_tries=3,
+            turn_window=5.0, budget=30.0, hold=2.0, home_lift=0.10, plan_tries=2,
             retry_wait=2.0, empty_tries=3, state_tolerance=0.01, rim_margin=0.010,
             rim_raises=(0.03, 0.05, 0.0), max_excursion_deg=120., max_travel_deg=180.))
         self.assertIsInstance(pick.plan_tries, int)

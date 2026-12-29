@@ -1,10 +1,16 @@
 #include "demo_1f/tasks/demo_runner.hpp"
 
 namespace demo_1f {
+namespace {
+std::string cell_recovery_label(int number, int limit) {
+  return limit < 0 ? ("#" + std::to_string(number)) :
+                     (std::to_string(number) + "/" + std::to_string(limit));
+}
+} // namespace
+
 void DemoRunner::start_cell_recovery(const std::string & detail) {
   const int number = ++demo_cell_recoveries_;
-  const std::string count =
-      std::to_string(number) + "/" + std::to_string(demo_cell_recovery_limit_);
+  const std::string count = cell_recovery_label(number, demo_cell_recovery_limit_);
   RCLCPP_WARN(node_.get_logger(),
       "Cell recovery %s: %s; pushing one edge cell and returning to observe",
       count.c_str(), detail.c_str());
@@ -44,8 +50,7 @@ std::string DemoRunner::send_cell_recovery_goal() {
 
 void DemoRunner::tick_cell_recovery() {
   auto & recovery = std::get<CellRecovery>(progress_);
-  const std::string count =
-      std::to_string(recovery.number) + "/" + std::to_string(demo_cell_recovery_limit_);
+  const std::string count = cell_recovery_label(recovery.number, demo_cell_recovery_limit_);
 
   if (!recovery.sent) {
     // Serialize with any in-flight side return or prior pick request.

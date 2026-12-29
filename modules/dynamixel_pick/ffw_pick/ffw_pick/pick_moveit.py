@@ -1627,9 +1627,9 @@ def _main(argv, hooks, resources):
                     return 'basket empty'
                 if kind == 'skipped':  # every object left out after NO SOLUTION: same again
                     return 'stuck'
+                if kind == 'cluster':  # DemoRunner handles the single re-observation before recovery
+                    return 'cluster'
                 if attempt == pick_cfg.plan_tries:
-                    if kind == 'cluster':
-                        return 'cluster'
                     return 'stuck' if kind in ('objects', 'unsure') else 'stop'
                 continue
             spin(3.0, lambda: all(k in poses for k in ('grasp', 'hover', 'basket'))

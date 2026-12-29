@@ -268,7 +268,7 @@ class GraspPlannerNode(Node):
         self.depth_of = {}  # id(grasp) -> merged depth of that planned object (scene_objects)
         self.last_debug = None  # (grasp, basket, plane, header, image) for selected_option redraw
         self.last_drawn_option = None
-        self.last_separation_push = None  # (start_xy, direction) of last separation attempt in round
+        self.recent_separation_pushes = deque(maxlen=3)  # recent (start_xy, direction) to avoid ping-pong
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
 
@@ -438,7 +438,7 @@ class GraspPlannerNode(Node):
             self.separation_pub.publish(String(data=json.dumps(plan.to_dict())))
             best = plan.candidates[0]
             best_dir = (best.end_xy - best.start_xy) / max(best.length, 1e-9)
-            self.last_separation_push = (best.start_xy.copy(), best_dir)
+            self.recent_separation_pushes.append((best.start_xy.copy(), best_dir))
             elapsed = time.perf_counter() - start
             response.success = True
             response.message = (
@@ -502,7 +502,7 @@ class GraspPlannerNode(Node):
             cells, origin_base, rot_base, self.params,
             stamp_ns=self.get_clock().now().nanoseconds,
             hover_height=self.params.hover_height,
-            previous_push=self.last_separation_push,
+            previous_pushes=self.recent_separation_pushes,
         )
 
     def on_skip_last(self, request, response):
@@ -517,7 +517,7 @@ class GraspPlannerNode(Node):
 
     def on_clear_skips(self, request, response):
         self.skips = []
-        self.last_separation_push = None
+        self.recent_separation_pushes.clear()
         response.success = True
         response.message = '0 skipped'
         return response
@@ -609,7 +609,7 @@ class GraspPlannerNode(Node):
                 if dip is not None:
                     pushable.append((dip, n, targets, which))
                 continue
-            self.last_separation_push = None
+            self.recent_separation_pushes.clear()
             self.separation_pub.publish(String(data=''))
             self.publish_chosen(ranked, frames, result, n)
             others = (f' (object {n} of {len(ranked)}, {order}, {standing} of {seen} standing; '
@@ -631,7 +631,7 @@ class GraspPlannerNode(Node):
             if grasp.chosen is None:
                 reasons.append(f'#{n} forced: {grasp.reason}')
                 continue
-            self.last_separation_push = None
+            self.recent_separation_pushes.clear()
             self.separation_pub.publish(String(data=''))
             self.publish_chosen(ranked, frames, result, n)
             return (f'{result[1]} (object {n} of {len(ranked)} forced, none safe, least dip'

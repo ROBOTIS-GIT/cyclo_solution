@@ -177,16 +177,20 @@ TEST(DemoRecoveryTest, CellRecoveryTriggersOnlyAfterRetriesOnClusterBlocked) {
   EXPECT_EQ(decide_stage_failure(cluster_failure(2, 1, 1)), Action::OperatorWait);
   // Disabled (limit 0) -> OperatorWait.
   EXPECT_EQ(decide_stage_failure(cluster_failure(2, 0, 0)), Action::OperatorWait);
-  // Blocked / faulted -> End.
+  // Unlimited (-1) keeps trying after any number of prior recoveries.
+  EXPECT_EQ(decide_stage_failure(cluster_failure(2, 0, -1)), Action::CellRecovery);
+  EXPECT_EQ(decide_stage_failure(cluster_failure(2, 5, -1)), Action::CellRecovery);
+  // Blocked / faulted -> End even when unlimited.
   EXPECT_EQ(decide_stage_failure(cluster_failure(2, 0, 1, true)), Action::End);
+  EXPECT_EQ(decide_stage_failure(cluster_failure(2, 0, -1, true)), Action::End);
   // Generic PICK_PLAN_FAILED does NOT trigger CellRecovery.
-  auto generic = cluster_failure(2, 0, 1);
+  auto generic = cluster_failure(2, 0, -1);
   generic.code = "PICK_PLAN_FAILED";
   EXPECT_EQ(decide_stage_failure(generic), Action::OperatorWait);
+  EXPECT_TRUE(cell_recovery_config_error(-1).empty());
   EXPECT_TRUE(cell_recovery_config_error(0).empty());
   EXPECT_TRUE(cell_recovery_config_error(1).empty());
-  EXPECT_FALSE(cell_recovery_config_error(-1).empty());
-  EXPECT_FALSE(cell_recovery_config_error(4).empty());
+  EXPECT_FALSE(cell_recovery_config_error(-2).empty());
 }
 } // namespace
 } // namespace demo_1f
