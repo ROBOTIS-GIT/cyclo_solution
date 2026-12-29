@@ -3,6 +3,7 @@ import json
 import os
 import threading
 import time
+from urllib.parse import parse_qs, urlsplit
 
 from ament_index_python.packages import get_package_share_directory
 import cv2
@@ -11,7 +12,8 @@ from ffw_vision.depth_stats import color_from_msg
 from ffw_vision.display_mapping import display_to_source
 from ffw_vision.frame_registry import FrameInfo, FrameRegistry
 from ffw_vision.input_check import NS_PER_SEC
-from ffw_vision.overlay import put_text_cw
+from ffw_vision.overlay import draw_observation_boxes, put_text_cw
+from ffw_vision_msgs.msg import ObjectObservationArray
 from ffw_vision_msgs.srv import SelectPixel
 import numpy as np
 import rclpy
@@ -26,6 +28,12 @@ from std_msgs.msg import String
 SERVICE_TIMEOUT_SEC = 2.0
 SPIN_TIMEOUT_SEC = 0.1
 GUIDE_TIMEOUT_SEC = 3.0
+STREAM_MIN_INTERVAL_SEC = 1.0 / 30.0
+
+
+class _DaemonThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
 
 
 class WebSelectNode(Node):
@@ -39,13 +47,20 @@ class WebSelectNode(Node):
         self.declare_parameter('jpeg_quality', 80)
         self.declare_parameter('retention_sec', 120.0)
         self.declare_parameter('display_topic', '')  # same stamps as image_topic, e.g. debug_image
+        self.declare_parameter('observations_topic', '')  # ObjectObservationArray box overlay
+        self.declare_parameter('observations_timeout_sec', 0.6)  # hide stale boxes after this
         self.declare_parameter('info_topic', '')  # std_msgs/String shown next to the image
         self.declare_parameter('guide_topic', '')  # std_msgs/String JSON outline drawn on the image
         self.config = load_camera_config(self)
         self.jpeg_quality = self.get_parameter('jpeg_quality').value
+        self.observations_timeout = float(self.get_parameter('observations_timeout_sec').value)
         self.registry = FrameRegistry(int(self.get_parameter('retention_sec').value * NS_PER_SEC))
         self.lock = threading.Lock()
+        self.frame_cond = threading.Condition(self.lock)
+        self.frame_seq = 0
+        self.stopping = False
         self.latest = None  # (FrameInfo, BGR image)
+        self.observations = None  # (receive time, ObjectObservationArray)
         page_path = os.path.join(get_package_share_directory('ffw_vision'), 'web', 'index.html')
         with open(page_path, 'rb') as page:
             self.page = page.read()
@@ -53,6 +68,9 @@ class WebSelectNode(Node):
         self.client = self.create_client(SelectPixel, 'select_pixel')
         display_topic = self.get_parameter('display_topic').value or self.config.image_topic
         self.create_subscription(Image, display_topic, self.on_image, qos_profile_sensor_data)
+        obs_topic = self.get_parameter('observations_topic').value
+        if obs_topic:
+            self.create_subscription(ObjectObservationArray, obs_topic, self.on_observations, 10)
         self.info_text = None
         if self.get_parameter('info_topic').value:
             self.create_subscription(String, self.get_parameter('info_topic').value,
@@ -61,8 +79,8 @@ class WebSelectNode(Node):
         if self.get_parameter('guide_topic').value:
             self.create_subscription(String, self.get_parameter('guide_topic').value,
                                      self.on_guide, 1)
-        address =(self.get_parameter('bind_address').value, self.get_parameter('port').value)
-        self.server = ThreadingHTTPServer(address, make_handler(self))
+        address = (self.get_parameter('bind_address').value, self.get_parameter('port').value)
+        self.server = _DaemonThreadingHTTPServer(address, make_handler(self))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.get_logger().info(f'serving http://{address[0]}:{address[1]} for {self.config}')
 
@@ -70,9 +88,15 @@ class WebSelectNode(Node):
         info = FrameInfo(msg.header.stamp.sec, msg.header.stamp.nanosec, msg.header.frame_id,
                          msg.width, msg.height, self.get_clock().now().nanoseconds)
         image = color_from_msg(msg)
-        with self.lock:
+        with self.frame_cond:
             self.registry.add(info)
             self.latest = (info, image)
+            self.frame_seq += 1
+            self.frame_cond.notify_all()
+
+    def on_observations(self, msg):
+        with self.lock:
+            self.observations = (time.monotonic(), msg)
 
     def on_info(self, msg):
         with self.lock:
@@ -86,21 +110,47 @@ class WebSelectNode(Node):
         with self.lock:
             self.guide = (time.monotonic(), guide)
 
-    def latest_jpeg(self):
-        with self.lock:
-            latest, guide = self.latest, self.guide
+    def _encode_frame(self, latest, observations, guide, rotate_ccw=False):
         if latest is None:
             return None, None
         image = latest[1]
-        if guide is not None and time.monotonic() - guide[0] < GUIDE_TIMEOUT_SEC:
-            image = image.copy()
+        now = time.monotonic()
+        copied = False
+        if (observations is not None
+                and now - observations[0] < self.observations_timeout
+                and observations[1].objects):
+            image = draw_observation_boxes(image, observations[1].objects)
+            copied = True
+        if guide is not None and now - guide[0] < GUIDE_TIMEOUT_SEC:
+            if not copied:
+                image = image.copy()
             points = np.round(guide[1]['polygon']).astype(np.int32).reshape(-1, 1, 2)
             color = tuple(guide[1]['color'])
             cv2.polylines(image, [points], True, color, 3)
             put_text_cw(image, guide[1]['label'], (12, 10), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+        if rotate_ccw:
+            image = cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE)
         ok, data = cv2.imencode(
             '.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
         return (latest[0], data.tobytes()) if ok else (None, None)
+
+    def latest_jpeg(self, rotate_ccw=False):
+        with self.lock:
+            latest, observations, guide = self.latest, self.observations, self.guide
+        return self._encode_frame(latest, observations, guide, rotate_ccw=rotate_ccw)
+
+    def next_jpeg(self, last_seq, rotate_ccw=False, timeout=1.0):
+        with self.frame_cond:
+            if not self.stopping and self.frame_seq == last_seq:
+                self.frame_cond.wait(timeout=timeout)
+            if self.stopping:
+                return last_seq, None, None
+            seq = self.frame_seq
+            if seq == last_seq:
+                return seq, None, None
+            latest, observations, guide = self.latest, self.observations, self.guide
+        info, data = self._encode_frame(latest, observations, guide, rotate_ccw=rotate_ccw)
+        return seq, info, data
 
     def select(self, request):
         stamp_ns = int(request['stamp_sec']) * NS_PER_SEC + int(request['stamp_nanosec'])
@@ -149,6 +199,9 @@ class WebSelectNode(Node):
         return future.result()
 
     def shutdown(self):
+        with self.frame_cond:
+            self.stopping = True
+            self.frame_cond.notify_all()
         self.server.shutdown()
         self.server.server_close()
 
@@ -173,10 +226,13 @@ def make_handler(node):
             self.send(code, json.dumps(payload).encode(), 'application/json')
 
         def do_GET(self):
-            if self.path == '/':
+            parts = urlsplit(self.path)
+            path = parts.path
+            rotate_ccw = parse_qs(parts.query).get('rotate', [''])[0] == 'ccw'
+            if path == '/':
                 self.send(200, node.page, 'text/html; charset=utf-8')
-            elif self.path.startswith('/frame'):
-                info, jpeg = node.latest_jpeg()
+            elif path == '/frame':
+                info, jpeg = node.latest_jpeg(rotate_ccw=rotate_ccw)
                 if info is None:
                     self.send_json(503, {'error': 'no frame yet'})
                     return
@@ -184,7 +240,37 @@ def make_handler(node):
                     'X-Stamp-Sec': info.sec, 'X-Stamp-Nanosec': info.nanosec,
                     'X-Frame-Id': info.frame_id, 'X-Width': info.width,
                     'X-Height': info.height, 'X-Camera-Id': node.config.camera_id})
-            elif self.path.startswith('/info'):
+            elif path == '/stream':
+                self.send_response(200)
+                self.send_header('Content-Type', 'multipart/x-mixed-replace; boundary=frame')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Connection', 'close')
+                self.end_headers()
+                last_seq = 0
+                last_sent = 0.0
+                try:
+                    while not node.stopping:
+                        seq, info, jpeg = node.next_jpeg(last_seq, rotate_ccw=rotate_ccw, timeout=1.0)
+                        if info is None or jpeg is None:
+                            continue
+                        last_seq = seq
+                        now = time.monotonic()
+                        wait = STREAM_MIN_INTERVAL_SEC - (now - last_sent)
+                        if wait > 0:
+                            time.sleep(wait)
+                        last_sent = time.monotonic()
+                        header = (
+                            b'--frame\r\n'
+                            b'Content-Type: image/jpeg\r\n'
+                            + f'Content-Length: {len(jpeg)}\r\n\r\n'.encode('ascii')
+                        )
+                        self.wfile.write(header)
+                        self.wfile.write(jpeg)
+                        self.wfile.write(b'\r\n')
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+                    return
+            elif path == '/info':
                 with node.lock:
                     text = node.info_text
                 if text is None:

@@ -48,7 +48,8 @@ def generate_launch_description():
             package='ffw_vision', executable='web_select', name='web_select',
             namespace=namespace, output='screen',
             parameters=[params_file, overrides, {
-                'display_topic': 'debug_image', 'info_topic': 'debug_info',
+                'display_topic': '', 'observations_topic': 'object_observations',
+                'info_topic': 'debug_info',
                 'guide_topic': '/wrist_basket_init/guide',
                 'bind_address': LaunchConfiguration('bind_address'),
                 'port': ParameterValue(LaunchConfiguration('port'), value_type=int)}]),

@@ -68,10 +68,29 @@ def depth_colormap(depth, mask):
     return out, float(low), float(high)
 
 
-def draw_box(image, box, color):
+def draw_box(image, box, color, thickness=1, line_type=cv2.LINE_8):
     u, v, length, width, angle = box
     rect = ((u, v), (length, width), math.degrees(angle))
-    cv2.polylines(image, [np.intp(cv2.boxPoints(rect))], True, color, 1)
+    cv2.polylines(image, [np.intp(cv2.boxPoints(rect))], True, color, thickness, line_type)
+
+
+def draw_observation_boxes(image, objects):
+    """Draw clean oriented detection boxes only (no index or score text)."""
+    out = image.copy()
+    height, width = out.shape[:2]
+    for obj in objects:
+        if not (math.isfinite(obj.u) and math.isfinite(obj.v)
+                and math.isfinite(obj.length) and math.isfinite(obj.width)
+                and math.isfinite(obj.angle)):
+            continue
+        if not (0 <= obj.u < width and 0 <= obj.v < height):
+            continue
+        if obj.length <= 0 or obj.width <= 0:
+            continue
+        color = AMBIGUOUS_COLOR if getattr(obj, 'status', 0) == 3 else VALID_COLOR
+        draw_box(out, (obj.u, obj.v, obj.length, obj.width, obj.angle),
+                 color, thickness=2, line_type=cv2.LINE_AA)
+    return out
 
 
 def draw_blobs(image, blobs, roi=None, floor=float('nan')):
