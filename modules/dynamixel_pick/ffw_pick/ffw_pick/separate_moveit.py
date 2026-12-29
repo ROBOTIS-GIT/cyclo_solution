@@ -33,8 +33,9 @@ from ffw_pick.pick_moveit import (
 CLOSED_GRIPPER_RAD = 0.98
 OPEN_GRIPPER_RAD = 0.0
 RELEASE_BACKOFF_M = 0.018  # Retract along reverse push direction before vertical rise.
-# Try upright first, then mild lean toward robot (-X) to avoid elbow flips on SG2.
-PUSH_TILTS_DEG = (0.0, 20.0, 30.0)
+# Prefer mild lean toward robot (-X), matching SG2's natural pick elbow shape, before upright.
+PUSH_TILTS_DEG = (30.0, 20.0, 35.0, 0.0)
+PUSH_YAWS_DEG = (0.0, -30.0, 30.0)
 MIN_WALL_PATH_GAP = 0.008  # m minimum geometric wall gap along push/descend/rise
 
 
@@ -54,21 +55,25 @@ class PushSolution:
     wall_gap_m: float
 
 
-def push_rotations(home_rotation, tilts_deg=PUSH_TILTS_DEG):
-    """Candidate end-effector rotations: vertical or leaned toward robot (-X)."""
+def push_rotations(home_rotation, tilts_deg=None, yaws_deg=None):
+    """Candidate end-effector rotations: leaned toward robot (-X) or vertical, near home yaw."""
+    tilts = PUSH_TILTS_DEG if tilts_deg is None else tilts_deg
+    yaws = PUSH_YAWS_DEG if yaws_deg is None else yaws_deg
     home_y = home_rotation[:2, 1]
     base_y = np.array([home_y[0], home_y[1], 0.0], dtype=float)
     n = float(np.linalg.norm(base_y))
     base_y = base_y / n if n > 1e-6 else np.array([0.0, 1.0, 0.0])
-    # Lean axis is perpendicular to robot-toward (-X) direction so z tilts toward -X.
     lean_dir = np.array([-1.0, 0.0, 0.0])
     out = []
-    for tilt_deg in tilts_deg:
+    for tilt_deg in tilts:
         rad = math.radians(tilt_deg)
         z_axis = math.cos(rad) * np.array([0.0, 0.0, 1.0]) + math.sin(rad) * lean_dir
         z_axis /= float(np.linalg.norm(z_axis))
-        for sign in (1.0, -1.0):
-            y_axis = sign * base_y
+        for yaw_deg in yaws:
+            yr = math.radians(yaw_deg)
+            c, s = math.cos(yr), math.sin(yr)
+            y_axis = np.array([c * base_y[0] - s * base_y[1],
+                               s * base_y[0] + c * base_y[1], 0.0], dtype=float)
             y_axis = y_axis - float(np.dot(y_axis, z_axis)) * z_axis
             yn = float(np.linalg.norm(y_axis))
             if yn < 1e-6:
