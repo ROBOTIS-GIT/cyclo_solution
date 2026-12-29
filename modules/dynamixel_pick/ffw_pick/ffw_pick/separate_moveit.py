@@ -27,16 +27,22 @@ from ffw_pick.pick_moveit import (
     joint_path,
     limit_margin,
     path_gap,
+    raised_path,
     time_path,
 )
 
 CLOSED_GRIPPER_RAD = 0.98
 OPEN_GRIPPER_RAD = 0.0
+# RH-P12-RN linkage extends +7.87 mm beyond gripper_r_tcp when fully closed (0.98 rad),
+# whereas open (0.0 rad) sits -20.5 mm short of gripper_r_tcp (measured from SG2 URDF/MJCF).
+CLOSED_TIP_EXTENSION_M = 0.008
+MIN_HOVER_ABOVE_FLOOR_M = 0.13  # Always hover well above basket rim before closing gripper.
 RELEASE_BACKOFF_M = 0.018  # Retract along reverse push direction before vertical rise.
 # Prefer mild lean toward robot (-X), matching SG2's natural pick elbow shape, before upright.
 PUSH_TILTS_DEG = (30.0, 20.0, 35.0, 0.0)
 PUSH_YAWS_DEG = (0.0, -30.0, 30.0)
-MIN_WALL_PATH_GAP = 0.008  # m minimum geometric wall gap along push/descend/rise
+MIN_WALL_PATH_GAP = 0.015  # m conservative geometric wall gap along descend/push/release
+TRANSIT_RAISES_M = (0.05, 0.03, 0.0)  # lift midpoint of open-gripper transit over basket rim
 
 
 @dataclass(frozen=True)
@@ -89,25 +95,20 @@ def _as_dicts(arm_joints, template, rows):
 
 
 def solve_separation_push(plan, now, arm, chain, arm_cfg, pick_cfg, tip_below,
-                          state_validator=None, task=None):
+                          state_validator=None, task=None, arm_z_bias=0.0):
     """Solve collision-free joint segments for the highest-ranked feasible push.
+
+    Motion sequence:
+      1. approach (OPEN gripper, raised midpoint): observe -> hover above start
+      2. [close gripper at hover, high above basket rim]
+      3. descend -> push -> release (CLOSED gripper, compensated for +8 mm closed tip extension)
+      4. [open gripper at hover, high above basket rim]
+      5. return (OPEN gripper, raised midpoint): hover -> observe
 
     Parameters
     ----------
-    plan : SeparationPlan
-        Ranked push candidates in basket/base frame.
-    now : dict[str, float]
-        Current joint state (observe pose).
-    arm : ArmIK
-    chain : Chain
-    arm_cfg : ArmConfig
-    pick_cfg : PickConfig
-    tip_below : float
-        TCP-to-fingertip distance along -z_axis (m).
-    state_validator : callable(states) -> str, optional
-        Returns empty string if all states are MoveIt-collision-free, else error text.
-    task : dict, optional
-        ffw_grasp task params for geometric basket wall gap checking.
+    state_validator : callable(states, gripper_rad) -> str, optional
+        Returns empty string if all states are MoveIt-collision-free at gripper_rad.
     """
     if not plan.ok:
         return None, plan.reason or 'no separation candidates'
@@ -117,10 +118,35 @@ def solve_separation_push(plan, now, arm, chain, arm_cfg, pick_cfg, tip_below,
     home_rot = chain.fk(now)[:3, :3]
     local_arm = bounded_arm(arm, start_q, pick_cfg)
     rotations = push_rotations(home_rot)
+    z_bias_vec = np.array([0.0, 0.0, float(arm_z_bias)], dtype=float)
+    min_hover_z = plan.basket_origin_base[2] + plan.floor_height + MIN_HOVER_ABOVE_FLOOR_M
+
+    def check_valid(states, gripper_rad):
+        if state_validator is None:
+            return ''
+        return state_validator(states, gripper_rad)
+
+    def build_transit(start_dict, goal_dict):
+        """Open-gripper transit with midpoint lifted over the basket rim."""
+        for lift_h in TRANSIT_RAISES_M:
+            pts = (raised_path(chain, arm_joints, start_dict, goal_dict, lift_h,
+                               arm_cfg.joint_margin)
+                   if lift_h > 0 else joint_path(arm_joints, start_dict, goal_dict, step=JOINT_STEP))
+            if pts is None:
+                continue
+            full = [start_dict] + pts
+            if min(limit_margin(chain, arm_joints, s) for s in full) < 0.0:
+                continue
+            bad = check_valid(full, OPEN_GRIPPER_RAD)
+            if not bad:
+                return full, ''
+        return None, 'open-gripper transit collides or exceeds limits'
 
     errors = []
     for idx, cand in enumerate(plan.candidates):
         hover_tip, start_tip, end_tip = plan.candidate_base_points(cand)
+        hover_tip = hover_tip.copy()
+        hover_tip[2] = max(hover_tip[2], min_hover_z)
         push_vec = end_tip - start_tip
         push_len = float(np.linalg.norm(push_vec))
         backoff = min(RELEASE_BACKOFF_M, push_len)
@@ -128,7 +154,9 @@ def solve_separation_push(plan, now, arm, chain, arm_cfg, pick_cfg, tip_below,
         rise_tip = np.array([release_tip[0], release_tip[1], hover_tip[2]], dtype=float)
 
         for tilt_deg, rot in rotations:
-            tcp_offset = tip_below * rot[:, 2]
+            # Closed fingertips extend CLOSED_TIP_EXTENSION_M beyond gripper_r_tcp along -z_axis.
+            # Subtract arm_z_bias (reached_z - commanded_z) to match grasp_planner.py.
+            tcp_offset = (tip_below + CLOSED_TIP_EXTENSION_M) * rot[:, 2] - z_bias_vec
             hover_tcp = hover_tip + tcp_offset
             start_tcp = start_tip + tcp_offset
             end_tcp = end_tip + tcp_offset
@@ -144,15 +172,15 @@ def solve_separation_push(plan, now, arm, chain, arm_cfg, pick_cfg, tip_below,
                     + line_points(end_tcp, release_tcp, 0.01)[1:]
                     + line_points(release_tcp, rise_tcp, 0.01)[1:]
                 )
-                # Conservative closed fingertip box in TCP frame (z = -tip_below at tip).
+                # Conservative closed fingertip box extending down to -tip_below - CLOSED_TIP_EXTENSION_M.
                 poses4 = np.zeros((len(tcp_pts), 4, 4), dtype=float)
                 poses4[:, :3, :3] = rot
                 poses4[:, :3, 3] = np.asarray(tcp_pts, dtype=float)
                 poses4[:, 3, 3] = 1.0
                 closed_fingers = [(
                     np.eye(3),
-                    np.array([[0.0, 0.0, -tip_below + 0.025]]),
-                    np.array([[0.008, 0.013, 0.025]]),
+                    np.array([[0.0, 0.0, -(tip_below + CLOSED_TIP_EXTENSION_M) + 0.028]]),
+                    np.array([[0.010, 0.015, 0.028]]),
                 )]
                 wall_gap_m = path_gap(
                     poses4, closed_fingers,
@@ -175,12 +203,6 @@ def solve_separation_push(plan, now, arm, chain, arm_cfg, pick_cfg, tip_below,
                 errors.append(f'cand#{idx} tilt {tilt_deg:.0f}: {why}')
                 continue
 
-            # Build joint-space approach (now -> hover) and return (rise -> now).
-            hover_dict = {**now, **dict(zip(arm_joints, q_path[0]))}
-            rise_dict = {**now, **dict(zip(arm_joints, q_path[-1]))}
-            approach = [now] + joint_path(arm_joints, now, hover_dict, step=JOINT_STEP)
-            ret = [rise_dict] + joint_path(arm_joints, rise_dict, now, step=JOINT_STEP)
-
             # Slice continuous Cartesian path into semantic segments.
             n_desc = len(descend_pts)
             n_push = n_desc + len(push_pts) - 1
@@ -188,7 +210,29 @@ def solve_separation_push(plan, now, arm, chain, arm_cfg, pick_cfg, tip_below,
             push_seg = _as_dicts(arm_joints, now, q_path[n_desc - 1:n_push])
             release_seg = _as_dicts(arm_joints, now, q_path[n_push - 1:])
 
-            all_states = approach + descend[1:] + push_seg[1:] + release_seg[1:] + ret[1:]
+            # Validate closed-gripper descend/push/release first.
+            closed_states = descend + push_seg[1:] + release_seg[1:]
+            if min(limit_margin(chain, arm_joints, s) for s in closed_states) < 0.0:
+                errors.append(f'cand#{idx} tilt {tilt_deg:.0f}: joint limit')
+                continue
+            bad_closed = check_valid(closed_states, CLOSED_GRIPPER_RAD)
+            if bad_closed:
+                errors.append(f'cand#{idx} tilt {tilt_deg:.0f}: closed collision {bad_closed}')
+                continue
+
+            # Build open-gripper transit (approach & return) lifted over the basket rim.
+            hover_dict = descend[0]
+            rise_dict = release_seg[-1]
+            approach, why_app = build_transit(now, hover_dict)
+            if approach is None:
+                errors.append(f'cand#{idx} tilt {tilt_deg:.0f}: approach {why_app}')
+                continue
+            ret, why_ret = build_transit(rise_dict, now)
+            if ret is None:
+                errors.append(f'cand#{idx} tilt {tilt_deg:.0f}: return {why_ret}')
+                continue
+
+            all_states = approach + closed_states[1:] + ret[1:]
             excursion = max(
                 float(np.max(np.abs(np.array([s[n] for n in arm_joints]) - start_q)))
                 for s in all_states
@@ -197,14 +241,6 @@ def solve_separation_push(plan, now, arm, chain, arm_cfg, pick_cfg, tip_below,
             if excursion_deg > pick_cfg.max_excursion_deg:
                 errors.append(f'cand#{idx} tilt {tilt_deg:.0f}: excursion {excursion_deg:.0f}deg')
                 continue
-            if min(limit_margin(chain, arm_joints, s) for s in all_states) < 0.0:
-                errors.append(f'cand#{idx} tilt {tilt_deg:.0f}: joint limit')
-                continue
-            if state_validator is not None:
-                bad = state_validator(all_states)
-                if bad:
-                    errors.append(f'cand#{idx} tilt {tilt_deg:.0f}: collision {bad}')
-                    continue
 
             return PushSolution(
                 candidate_index=idx,
@@ -282,7 +318,8 @@ def main(argv=None, hooks=None):
     accel = pick_cfg.accel if args.accel is None else args.accel
     task = ros_parameters(args.task)
     calib = ros_parameters(args.calibration)
-    tip_below = float(calib.get('tip_below', 0.0))
+    tip_below = float(calib.get('tip_below_end_effector', calib.get('tip_below', 0.0)))
+    arm_z_bias = float(calib.get('arm_z_bias', 0.0))
     gripper = load_gripper(args.table)
 
     def make_pose(frame_id, pos, rot):
@@ -379,7 +416,7 @@ def main(argv=None, hooks=None):
         if not plan.ok:
             return fail('SEPARATE_NO_CANDIDATE', plan.reason or 'empty separation plan')
 
-        # Apply basket wall boxes to planning scene for state validity checks.
+        # Apply basket wall boxes to planning scene (matching pick_moveit.py conventions).
         if scene_client.wait_for_service(timeout_sec=5.0):
             objs = []
             for box_id, dims, center, rot in basket_boxes(task):
@@ -387,13 +424,15 @@ def main(argv=None, hooks=None):
                 co.header.frame_id = arm_cfg.base_frame
                 co.id = f'basket_{box_id}'
                 co.operation = CollisionObject.ADD
-                prim = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[float(d) for d in dims])
-                co.primitives.append(prim)
                 world_c = plan.basket_origin_base + plan.basket_rotation_base @ center
                 world_r = plan.basket_rotation_base @ rot
-                co.primitive_poses.append(make_pose(arm_cfg.base_frame, world_c, world_r).pose)
+                co.pose = make_pose(arm_cfg.base_frame, world_c, world_r).pose
+                prim = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[float(d) for d in dims])
+                co.primitives.append(prim)
+                co.primitive_poses.append(make_pose(arm_cfg.base_frame, np.zeros(3), np.eye(3)).pose)
                 objs.append(co)
             ps = PlanningScene(is_diff=True)
+            ps.robot_state.is_diff = True
             ps.world.collision_objects = objs
             call_srv(scene_client, ApplyPlanningScene.Request(scene=ps), timeout=5.0)
 
@@ -407,11 +446,14 @@ def main(argv=None, hooks=None):
             rs.joint_state.position = [float(merged[k]) for k in rs.joint_state.name]
             return rs
 
-        def validate_states(states):
+        def validate_states(states, gripper_rad):
             if not valid_client.wait_for_service(timeout_sec=5.0):
                 return 'check_state_validity unavailable'
-            for i in range(0, len(states), 3):
-                rs = full_robot_state(states[i], gripper_rad=CLOSED_GRIPPER_RAD)
+            indices = list(range(0, len(states), 2))
+            if states and indices[-1] != len(states) - 1:
+                indices.append(len(states) - 1)
+            for i in indices:
+                rs = full_robot_state(states[i], gripper_rad=gripper_rad)
                 res = call_srv(valid_client, GetStateValidity.Request(
                     robot_state=rs, group_name=arm_cfg.group), timeout=3.0)
                 if res is None:
@@ -424,7 +466,7 @@ def main(argv=None, hooks=None):
 
         sol, why = solve_separation_push(
             plan, now, arm, chain, arm_cfg, pick_cfg, tip_below,
-            state_validator=validate_states, task=task,
+            state_validator=validate_states, task=task, arm_z_bias=arm_z_bias,
         )
         if sol is None:
             return fail('SEPARATE_PLAN_FAILED', why)
@@ -472,7 +514,7 @@ def main(argv=None, hooks=None):
         )
         node.get_logger().info(f'separate_moveit: {summary}')
 
-        start_rs = full_robot_state(now, gripper_rad=CLOSED_GRIPPER_RAD)
+        start_rs = full_robot_state(now, gripper_rad=OPEN_GRIPPER_RAD)
         display_pub.publish(DisplayTrajectory(
             trajectory=[t for _, t in segs], trajectory_start=start_rs))
 
@@ -530,11 +572,19 @@ def main(argv=None, hooks=None):
             if res.error_code.val != 1:
                 raise RuntimeError(f'{phase_name}: MoveIt error {res.error_code.val}')
 
-        run_gripper(CLOSED_GRIPPER_RAD, 'SEPARATE_CLOSE')
-        for phase_name, traj in segs:
-            run_traj(phase_name, traj)
         open_rad = gripper.table[0][0] if gripper.table else OPEN_GRIPPER_RAD
+        traj_by_phase = dict(segs)
+        # 1. Ensure gripper is open, then transit to hover high above the basket rim.
+        if got['joints'].get(arm_cfg.gripper_joint, open_rad) > open_rad + 0.05:
+            run_gripper(open_rad, 'SEPARATE_OPEN')
+        run_traj('SEPARATE_APPROACH', traj_by_phase['SEPARATE_APPROACH'])
+        # 2. Close gripper at hover (130+ mm above floor), then descend -> push -> rise to hover.
+        run_gripper(CLOSED_GRIPPER_RAD, 'SEPARATE_CLOSE')
+        for phase_name in ('SEPARATE_DESCEND', 'SEPARATE_PUSH', 'SEPARATE_RELEASE'):
+            run_traj(phase_name, traj_by_phase[phase_name])
+        # 3. Open gripper at hover before transiting back to observe pose.
         run_gripper(open_rad, 'SEPARATE_OPEN')
+        run_traj('SEPARATE_RETURN', traj_by_phase['SEPARATE_RETURN'])
 
         # Verify return to observe pose within home tolerance.
         spin_until(0.3, lambda: False)

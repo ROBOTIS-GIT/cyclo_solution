@@ -22,11 +22,12 @@ from ffw_grasp.grasp_planner import (
 OFFSETS = (-0.011, 0.011)
 ANGLES_DEG = (-35, 35)
 LENGTHS = (0.044, 0.034)
-TIP_HEIGHTS_ABOVE_FLOOR = (0.014, 0.019)
+TIP_HEIGHTS_ABOVE_FLOOR = (0.018, 0.021)
 FACE_STANDOFF = 0.024  # m from cell face to closed-finger center at descent
 MAX_CONTACT_GAP = 0.012  # m: stroke must pass within this distance of target OBB
-DEFAULT_MIN_WALL_CLEARANCE = 0.010  # m conservative real-world wall margin
+DEFAULT_MIN_WALL_CLEARANCE = 0.015  # m conservative real-world wall margin
 DEFAULT_MIN_DESCENT_GAP = 0.010  # m conservative margin from start_xy to any cell OBB
+DEFAULT_HOVER_HEIGHT = 0.13  # m above inner floor: clear above basket rim when closing gripper
 
 
 @dataclass(frozen=True)
@@ -245,8 +246,7 @@ def score_candidate(cell, is_broad, normal, offset, angle_deg, length, tip_above
     )
 
     len_score = 1.0 if length >= 0.043 else (0.5 if length >= 0.033 else 0.0)
-    tip_score = 1.0 if abs(tip_above_floor - 0.014) < 1e-4 else (
-        0.6 if abs(tip_above_floor - 0.019) < 1e-4 else 0.2)
+    tip_score = 1.0 if tip_above_floor <= 0.019 else 0.7
 
     rel = start_xy - cluster_center
     lever = abs(float(rel[0] * direction[1] - rel[1] * direction[0])) / 0.04
@@ -268,7 +268,7 @@ def score_candidate(cell, is_broad, normal, offset, angle_deg, length, tip_above
 def plan_separation(cells, basket_origin_base, basket_rotation_base, params=None, *,
                     min_wall_clearance=DEFAULT_MIN_WALL_CLEARANCE,
                     min_descent_gap=DEFAULT_MIN_DESCENT_GAP,
-                    max_candidates=12, stamp_ns=0, hover_height=0.10):
+                    max_candidates=12, stamp_ns=0, hover_height=DEFAULT_HOVER_HEIGHT):
     """Generate and rank safe open-side eccentric diagonal push candidates.
 
     Parameters
