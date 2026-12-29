@@ -129,6 +129,25 @@ class TestPlanSeparation(unittest.TestCase):
         # Start on the wall side (larger +x), end closer to basket center (smaller x).
         self.assertLess(best.end_xy[0], best.start_xy[0] - 0.015)
 
+    def test_second_attempt_avoids_repeating_the_same_push(self):
+        cells = [
+            make_cell(1, 0.070, -0.019),
+            make_cell(2, 0.070, 0.019),
+            make_cell(3, 0.020, 0.0),
+        ]
+        first_plan = plan_separation(cells, self.origin, self.rot, self.params)
+        first = first_plan.candidates[0]
+        first_dir = (first.end_xy - first.start_xy) / first.length
+        second_plan = plan_separation(
+            cells, self.origin, self.rot, self.params,
+            previous_push=(first.start_xy, first_dir),
+        )
+        second = second_plan.candidates[0]
+        second_dir = (second.end_xy - second.start_xy) / second.length
+        same_spot = (np.linalg.norm(second.start_xy - first.start_xy) < 0.020
+                     and float(np.dot(second_dir, first_dir)) > 0.85)
+        self.assertFalse(same_spot)
+
     def test_unstable_track_blocks_descent_but_is_not_chosen_as_target(self):
         # Cell #3 is unstable (few frames) sitting right next to cell #1's +y face
         cells = [

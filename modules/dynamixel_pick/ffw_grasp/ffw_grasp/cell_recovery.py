@@ -276,7 +276,8 @@ def score_candidate(cell, is_broad, normal, offset, angle_deg, length, tip_above
 def plan_separation(cells, basket_origin_base, basket_rotation_base, params=None, *,
                     min_wall_clearance=DEFAULT_MIN_WALL_CLEARANCE,
                     min_descent_gap=DEFAULT_MIN_DESCENT_GAP,
-                    max_candidates=12, stamp_ns=0, hover_height=DEFAULT_HOVER_HEIGHT):
+                    max_candidates=12, stamp_ns=0, hover_height=DEFAULT_HOVER_HEIGHT,
+                    previous_push=None):
     """Generate and rank safe open-side eccentric diagonal push candidates.
 
     Parameters
@@ -288,6 +289,9 @@ def plan_separation(cells, basket_origin_base, basket_rotation_base, params=None
         Outer bottom center of the basket in base_link.
     basket_rotation_base : (3, 3) array
         Columns = [basket long axis, basket across axis, up] in base_link.
+    previous_push : (start_xy, direction) tuple, optional
+        Previous push in basket 2D frame; near-duplicate strokes on a retry receive a
+        score penalty so a second attempt tries a different cell or approach face.
     """
     params = params or GraspParams()
     cells = list(cells)
@@ -369,6 +373,11 @@ def plan_separation(cells, basket_origin_base, basket_rotation_base, params=None
                                 start_xy, end_xy, wall_clear, neighbor_gap,
                                 cluster_center, rim_half,
                             )
+                            if previous_push is not None:
+                                prev_start, prev_dir = previous_push
+                                if (float(np.linalg.norm(start_xy - prev_start)) < 0.020
+                                        and float(np.dot(direction, prev_dir)) > 0.85):
+                                    sc -= 3.0
                             all_candidates.append(PushCandidate(
                                 cell_id=cell.cell_id,
                                 is_broad=is_broad,
