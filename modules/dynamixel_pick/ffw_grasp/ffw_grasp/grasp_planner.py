@@ -229,6 +229,7 @@ class GraspOption:
     hover: np.ndarray
     roll: float = 0.0  # rad about the across axis; + = the fingertip on +y (end effector) higher
     backup: bool = False  # narrow, shallow or rolled: tried after every normal option
+    candidate: object = None  # camera-frame Candidate matching this option (for overlay redraw)
 
 
 @dataclass(frozen=True)
@@ -1561,7 +1562,8 @@ def plan_grasp(target, plane, depth, k, d, rays, rotation, translation, ee_y, pa
         return GraspOption(c.name, tilt, c.opening, c.wrist_turn, tip, position,
                            np.column_stack((x_axis, y_axis, z_axis)),
                            position + z_axis * params.hover_height, base_roll,
-                           backup or c.backup or bool(roll))
+                           backup or c.backup or bool(roll),
+                           replace(c, tilt=tilt, roll=roll, tip_height=height))
     # Emit in risk order across openings. ffw_pick keeps backup order and reorders
     # only the normal FREE group by TCP turn. Keep the six-field ROS layout.
     variants = [c for c in usable if c.free_tilts]

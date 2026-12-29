@@ -660,7 +660,7 @@ def _main(argv, hooks, resources):
     from rclpy.qos import DurabilityPolicy, QoSProfile
     from sensor_msgs.msg import JointState
     from shape_msgs.msg import SolidPrimitive
-    from std_msgs.msg import Float64, Float64MultiArray, String
+    from std_msgs.msg import Float64, Float64MultiArray, Int32, String
     from std_srvs.srv import Trigger
     from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
     from visualization_msgs.msg import Marker, MarkerArray
@@ -763,6 +763,7 @@ def _main(argv, hooks, resources):
     sequence = resources.action(MoveGroupSequence, '/sequence_move_group')
     move_group = resources.action(MoveGroup, '/move_action')
     display = resources.publisher(DisplayTrajectory, '/display_planned_path', 1)
+    selected_pub = resources.publisher(Int32, f'{args.ns}/selected_option', 10)
     execute = resources.action(ExecuteTrajectory, '/execute_trajectory')
     follow = resources.action(FollowJointTrajectory, arm_cfg.gripper_action)
     active = {}  # goal handle of the motion running now, cancelled on Ctrl+C
@@ -1271,7 +1272,8 @@ def _main(argv, hooks, resources):
                 row = list(info[width * i:width * i + width]) + [0.0] * (6 - width)
                 opening, tilt, name, turn, roll, backup = row
                 backup = bool(backup) or bool(roll)  # older rows: rolls were the backups
-                out.append({'position': position, 'rotation': rotation, 'opening': opening,
+                out.append({'index': i, 'position': position, 'rotation': rotation,
+                            'opening': opening,
                             'label': f'{"AB"[int(name)]} tilt {math.degrees(tilt):.0f}'
                             + (f' roll {math.degrees(roll):+.0f}' if roll else '')
                             + (f' open {opening * 1000:.0f}' if backup and not roll else ''),
@@ -1279,7 +1281,8 @@ def _main(argv, hooks, resources):
         if not out:
             position, rotation = pose_parts(poses['grasp'])
             tilt = math.degrees(math.acos(np.clip(rotation[2, 2], -1, 1)))
-            out.append({'position': position, 'rotation': rotation, 'opening': got['opening'],
+            out.append({'index': 0, 'position': position, 'rotation': rotation,
+                        'opening': got['opening'],
                         'label': f'grasp_pose tilt {tilt:.0f}', 'turn': 0.0})
         for o in out:
             o['hover'] = o['position'] + task['hover_height'] * o['rotation'][:, 2]
@@ -1763,6 +1766,8 @@ def _main(argv, hooks, resources):
             print('NO SOLUTION: every option above failed; the arm is not moved')
             return 'no path'
         option, rotation, approach, how, grasp_values, lift, outbound = found
+        # Sync 8766 debug_image to the exact grasp option selected by MoveIt/IK search.
+        selected_pub.publish(Int32(data=int(option.get('index', 0))))
         # The last option examined may have a different opening from the winner.
         fingers_for(option['opening'])
         note(f'chosen: {option["label"]} - {how}')

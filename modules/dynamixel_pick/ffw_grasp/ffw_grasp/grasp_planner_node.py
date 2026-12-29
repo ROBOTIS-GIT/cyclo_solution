@@ -1,4 +1,5 @@
 from collections import Counter, deque
+from dataclasses import replace
 import json
 import math
 import re
@@ -32,7 +33,7 @@ from rclpy.qos import DurabilityPolicy, qos_profile_sensor_data, QoSProfile
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
-from std_msgs.msg import Float64, Float64MultiArray, String
+from std_msgs.msg import Float64, Float64MultiArray, Int32, String
 from std_srvs.srv import Trigger
 import tf2_ros
 from visualization_msgs.msg import Marker, MarkerArray
@@ -263,6 +264,8 @@ class GraspPlannerNode(Node):
         self.grasp_timings = {}  # seconds per GRASP_STEPS name in the current plan
         self.check_timings = {}  # plan_grasp collision check counts and seconds (checks_summary)
         self.depth_of = {}  # id(grasp) -> merged depth of that planned object (scene_objects)
+        self.last_debug = None  # (grasp, basket, plane, header, image) for selected_option redraw
+        self.last_drawn_option = None
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
 
@@ -293,6 +296,8 @@ class GraspPlannerNode(Node):
             CameraInfo, self.config.camera_info_topic, self.on_camera_info,
             qos_profile_sensor_data, callback_group=inputs)
         services = MutuallyExclusiveCallbackGroup()  # one at a time: they share the skips
+        self.create_subscription(
+            Int32, 'selected_option', self.on_selected_option, 10, callback_group=services)
         self.create_service(Trigger, 'plan', self.on_plan, callback_group=services)
         self.create_service(Trigger, 'skip_last', self.on_skip_last, callback_group=services)
         self.create_service(Trigger, 'clear_skips', self.on_clear_skips, callback_group=services)
@@ -625,6 +630,8 @@ class GraspPlannerNode(Node):
                        color, xy):
         """Scene and debug image of one planned object; with a grasp also its poses."""
         self.shown = grasp
+        self.last_debug = None
+        self.last_drawn_option = None
         info = self.camera_info
         basket = basket[0]
         self.publish_scene(grasp, basket, plane, rotation, translation, stamp)
@@ -634,6 +641,9 @@ class GraspPlannerNode(Node):
             if basket is not None:
                 out = draw_basket(out, basket, plane[0], info.k, info.d, self.params)
             self.debug_pub.publish(image_msg(color.header, out))
+            if grasp.chosen is not None and grasp.options:
+                self.last_debug = (grasp, basket, plane, color.header, image)
+                self.last_drawn_option = 0
         if grasp.chosen is None:
             return
         self.grasp_pub.publish(pose_msg(self.base_frame, stamp, grasp.position,
@@ -652,6 +662,33 @@ class GraspPlannerNode(Node):
                      float(o.wrist_turn), float(o.roll), float(o.backup)]
         self.info_pub.publish(Float64MultiArray(data=rows))
         self.options_pub.publish(options)
+
+    def on_selected_option(self, msg):
+        """Redraw debug_image with the exact grasp option selected by ffw_pick."""
+        idx = int(msg.data)
+        cached = self.last_debug
+        info = self.camera_info
+        if cached is None or info is None:
+            return
+        grasp, basket, plane, header, image = cached
+        if not grasp.options or idx < 0 or idx >= len(grasp.options):
+            return
+        if idx == self.last_drawn_option:
+            return
+        opt = grasp.options[idx]
+        if opt.candidate is None:
+            return
+        selected = replace(grasp, chosen=opt.candidate, tip_height=opt.candidate.tip_height)
+        out = draw_grasp(image, selected, info.k, info.d, self.params)
+        if basket is not None:
+            out = draw_basket(out, basket, plane[0], info.k, info.d, self.params)
+        self.debug_pub.publish(image_msg(header, out))
+        self.last_drawn_option = idx
+        self.get_logger().info(
+            f'debug_image updated to selected option #{idx} '
+            f'({opt.name} tilt {math.degrees(opt.tilt):.0f} deg '
+            f'roll {math.degrees(opt.roll):+.0f} deg '
+            f'open {opt.opening * 1000:.0f} mm)')
 
     def publish_scene(self, grasp, basket, plane, rotation, translation, stamp):
         """Table under the object, object top and basket bottom, true base frame (camera bias
