@@ -229,6 +229,7 @@ class GraspOption:
     hover: np.ndarray
     roll: float = 0.0  # rad about the across axis; + = the fingertip on +y (end effector) higher
     backup: bool = False  # narrow, shallow or rolled: tried after every normal option
+    candidate: object = None  # camera-frame Candidate matching this option (for overlay redraw)
 
 
 @dataclass(frozen=True)
@@ -362,19 +363,25 @@ def angle_majority(angles, period, agree):
 
 
 def merge_targets(targets, max_jitter, min_count, standing_min_height=0.0,
-                  angle_agree_deg=20.0, strict_angle=True):
+                  angle_agree_deg=20.0, strict_angle=True, angles=None):
     """Median target over frames. Returns (target, kept indices).
 
     Frames whose center is more than max_jitter px from the median are dropped. The pose is
     the majority label (frames with another one dropped), or with standing_min_height > 0 the
     median top height decides it once and every frame stays (a tilted object near the
     threshold flips between labels). Frames that disagree on near square (a measured ratio near
-    the threshold) are kept: the shorter period says which side is long is unsure.
+    the threshold) are kept: the shorter period says which side is long is unsure. With
+    standing_min_height > 0 they are dropped from a lying object when min_count of the others
+    agree on its long side (one noisy top height must not turn it 90 deg).
     The angle is the mean of the largest group within angle_agree_deg (a mean over sides
     swapped 90 deg lands diagonal); a group under min_count fails unless strict_angle is off.
+    angles: plane_angles of the targets, voted on instead of the image angles: in the tilted
+    view both sides of one box are not 90 deg apart. Angle and size are then those of the
+    frame closest to the mean.
     """
     if not targets:
         raise ValueError('no target in any frame')
+    votes = [t.angle for t in targets] if angles is None else angles
     uv = np.array([(t.u, t.v) for t in targets])
     offset = np.hypot(*(uv - np.median(uv, axis=0)).T)
     near = [i for i in range(len(targets)) if offset[i] <= max_jitter]
@@ -393,8 +400,13 @@ def merge_targets(targets, max_jitter, min_count, standing_min_height=0.0,
     period = min(targets[i].angle_period for i in kept)
     if period <= 0:
         raise ValueError('target has no orientation')
-    agree = angle_majority([targets[i].angle for i in kept], period,
-                           math.radians(angle_agree_deg))
+    if standing_min_height > 0 and pose == 'lying':
+        sure = [i for i in kept if targets[i].angle_period >= math.pi - 1e-6]
+        if len(sure) >= min_count and len(angle_majority(
+                [votes[i] for i in sure], math.pi,
+                math.radians(angle_agree_deg))) >= min_count:
+            kept, period = sure, math.pi
+    agree = angle_majority([votes[i] for i in kept], period, math.radians(angle_agree_deg))
     if strict_angle and len(agree) < min_count:
         raise ValueError(f'angles disagree: {len(agree)} of {len(kept)} frames within'
                          f' {angle_agree_deg:g} deg, {min_count} needed')
@@ -404,8 +416,12 @@ def merge_targets(targets, max_jitter, min_count, standing_min_height=0.0,
     def median(name):
         return float(np.median([getattr(t, name) for t in group]))
 
-    angle = normalize_angle(circular_mean([t.angle for t in group], period))
-    return Target(median('u'), median('v'), median('length'), median('width'), angle, period,
+    mean = circular_mean([votes[i] for i in kept], period)
+    length, width, angle = median('length'), median('width'), normalize_angle(mean)
+    if angles is not None:
+        best = targets[min(kept, key=lambda i: abs(normalize_angle(votes[i] - mean, period)))]
+        length, width, angle = best.length, best.width, best.angle
+    return Target(median('u'), median('v'), length, width, angle, period,
                   pose, median('top_height'), median('score')), kept
 
 
@@ -425,18 +441,31 @@ def on_plane(u, v, k, d, normal, plane_d, height):
     return ray * (height - plane_d) / (ray @ normal)
 
 
+def long_axis(t, k, d, normal, plane_d):
+    """(top center, unit long axis) of a target on the plane, camera frame."""
+    center = on_plane(t.u, t.v, k, d, normal, plane_d, t.top_height)
+    # A nearby pixel on the same plane gives the direction of the long axis.
+    toward = on_plane(t.u + 10 * math.cos(t.angle), t.v + 10 * math.sin(t.angle),
+                      k, d, normal, plane_d, t.top_height)
+    return center, (toward - center) / np.linalg.norm(toward - center)
+
+
+def plane_angles(targets, k, d, normal, plane_d):
+    """Long side direction of each target on the plane (rad, plane_axes frame)."""
+    a, b = plane_axes(normal)
+    axes = [long_axis(t, k, d, normal, plane_d)[1] for t in targets]
+    return [math.atan2(axis @ b, axis @ a) for axis in axes]
+
+
 def top_faces(targets, k, d, normal, plane_d):
     """Batch both axes and all observations in each projection/bisection step."""
     if not targets:
         return []
     centers, axes, spans = [], [], []
     for t in targets:
-        center = on_plane(t.u, t.v, k, d, normal, plane_d, t.top_height)
-        # A nearby pixel on the same plane gives the direction of the long axis.
-        toward = on_plane(t.u + 10 * math.cos(t.angle), t.v + 10 * math.sin(t.angle),
-                          k, d, normal, plane_d, t.top_height)
+        center, axis = long_axis(t, k, d, normal, plane_d)
         centers.append(center)
-        axes.append((toward - center) / np.linalg.norm(toward - center))
+        axes.append(axis)
         spans.extend((t.length, t.width))
     # Pairs of long/short axes share the same center. Preserve the scalar solver's
     # 40 steps and the sum of both projected half lengths under lens distortion.
@@ -850,15 +879,18 @@ def wall_gaps(basket, center, close_axis, normal, opening, height, params):
                  for sign in (1, -1))
 
 
-def neighbor_targets(ranked, max_jitter, min_count, standing_min_height, angle_agree_deg):
-    """Stable merged detections for footprint vetoes. Keep failed tracks for depth only."""
+def neighbor_targets(ranked, max_jitter, min_count, standing_min_height, angle_agree_deg,
+                     view=None):
+    """Stable merged detections for footprint vetoes. Keep failed tracks for depth only.
+    view: (k, d, normal, plane_d) to vote on the plane (merge_targets angles)."""
     result = {}
     for n, (targets, _) in enumerate(ranked, 1):
         if len(targets) < min_count:
             continue
         try:
             result[n], _ = merge_targets(targets, max_jitter, min_count, standing_min_height,
-                                         angle_agree_deg)
+                                         angle_agree_deg,
+                                         angles=view and plane_angles(targets, *view))
         except ValueError:
             continue
     return result
@@ -1530,7 +1562,8 @@ def plan_grasp(target, plane, depth, k, d, rays, rotation, translation, ee_y, pa
         return GraspOption(c.name, tilt, c.opening, c.wrist_turn, tip, position,
                            np.column_stack((x_axis, y_axis, z_axis)),
                            position + z_axis * params.hover_height, base_roll,
-                           backup or c.backup or bool(roll))
+                           backup or c.backup or bool(roll),
+                           replace(c, tilt=tilt, roll=roll, tip_height=height))
     # Emit in risk order across openings. ffw_pick keeps backup order and reorders
     # only the normal FREE group by TCP turn. Keep the six-field ROS layout.
     variants = [c for c in usable if c.free_tilts]

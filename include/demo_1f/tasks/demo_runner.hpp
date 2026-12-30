@@ -6,7 +6,7 @@
 #include "demo_1f/motions/handover/handover_motion.hpp"
 #include "demo_1f/motions/initial/initial_pose_motion.hpp"
 #include "demo_1f/tasks/demo_flow.hpp"
-#include "demo_1f/tasks/demo_recovery.hpp"
+#include "demo_1f/tasks/recovery/demo_recovery.hpp"
 #include "demo_1f/tasks/demo_run.hpp"
 #include "demo_1f/tasks/fault_latch.hpp"
 #include "demo_1f/tasks/grasp_checker.hpp"
@@ -96,6 +96,7 @@ private:
     StepProgress steps{"PICK_DYNAMIXEL"};
     bool owned{false}; // PICK_DYNAMIXEL has taken over this request.
     bool early{false}; // REFINE_CUP requested this pick before stage takeover; a cancel clears it.
+    bool separate{false}; // Cell cluster separation push (no grasp/handover follows).
     bool held_at_entry{false};
     bool grasp_checked{false};     // The grasp check of this pick was started.
     bool handover_prepared{false}; // LIFT feedback asked for the handover's first bundle.
@@ -113,7 +114,7 @@ private:
   void on_pick_result(const PickRequest & request);
   // Right-hand grasp after a pick; never blocks. PICK_DYNAMIXEL waits for it if it may recover.
   std::unique_ptr<GraspChecker> grasp_; // Created where the grasp check parameters were read.
-  // grasp_check.cpp: what the demo does with the check (the empty-grasp recovery).
+  // recovery/grasp_recovery.cpp: what the demo does with the check (the empty-grasp recovery).
   bool grasp_pending() const; // PICK_DYNAMIXEL must wait before it may end.
   void handle_empty_grasp();  // Recover and pick again, or end a single pick (menu 2).
   void forget_empty_grasps();
@@ -177,7 +178,7 @@ private:
   double demo_retry_delay_{1.0}, demo_pick_timeout_{180.0};
   TimePoint demo_stage_started_{};
 
-  // cup_recovery.cpp: REFINE_CUP CUP_MOVED: left arm home holding the cell, new cup, APPROACH_CUP again.
+  // recovery/cup_recovery.cpp: REFINE_CUP CUP_MOVED: left arm home holding the cell, new cup, APPROACH_CUP again.
   struct CupRecovery {
     int number{0};
     std::optional<geometry_msgs::msg::Point> previous; // Saved cup that moved.
@@ -195,6 +196,19 @@ private:
   double demo_cup_recover_timeout_{5.0}; // approach.cup_recover_timeout
   std::optional<TimePoint> cup_fresh_after_; // APPROACH_CUP uses only cup images after this.
   bool cup_via_done_{false}; // The left arm reached left_home_via for this recovery approach.
+
+  // recovery/cell_recovery.cpp: PICK_CLUSTER_BLOCKED: push exposed edge cell, return to observe,
+  // and re-observe in the same PICK_DYNAMIXEL round (at most demo.cell_recovery_limit per round).
+  struct CellRecovery {
+    int number{0};
+    bool sent{false};
+    TimePoint started_at{};
+  };
+  void start_cell_recovery(const std::string & detail);
+  void tick_cell_recovery();
+  std::string send_cell_recovery_goal();
+  int demo_cell_recoveries_{0};      // Used in this round (not reset by retries).
+  int demo_cell_recovery_limit_{0};  // demo.cell_recovery_limit; 0 = disabled by default.
 
   // PICK_DYNAMIXEL requested at REFINE_CUP start; held before motion until released.
   bool demo_prepare_pick_{false};
@@ -214,8 +228,8 @@ private:
     DemoFinish finish;
     TimePoint deadline;
   };
-  using DemoProgress =
-      std::variant<BetweenStages, StageRunning, RetryWait, CupRecovery, PlaceGate, Finishing>;
+  using DemoProgress = std::variant<
+      BetweenStages, StageRunning, RetryWait, CupRecovery, CellRecovery, PlaceGate, Finishing>;
   DemoProgress progress_;
   template <class State> bool in() const { return std::holds_alternative<State>(progress_); }
 
@@ -224,6 +238,7 @@ private:
   // Loop mode (command "loop"): after RETURN_INITIAL the next cycle starts at PICK_DYNAMIXEL.
   void log_cycle_done();
   void start_next_cycle();
+  void read_cells_per_basket(); // Only at a new demo or cycle: the running one keeps its count.
   void log_demo_summary();
   // Loop PLACE_CUP -> PICK_DYNAMIXEL: the pick starts once place_left_return was sent;
   // a refusal before motion (or a stop request) goes to RETURN_INITIAL instead.

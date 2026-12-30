@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only, dependency-light browser viewer for the isolated perception test."""
 
+import json
 import math
 import signal
 import threading
@@ -14,10 +15,15 @@ from cv_bridge import CvBridge
 from demo_perception.depth import depth_meters, filter_depth, gray_depth
 from demo_perception.viewer_http import make_handler
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import String
 from wrist_cup_geometry import cup_candidates
+
+
+class _DaemonThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
 
 
 class Viewer(Node):
@@ -26,6 +32,11 @@ class Viewer(Node):
         self.host = self.declare_parameter("host", "127.0.0.1").value
         self.port = self.declare_parameter("port", 8765).value
         self.lock = threading.Lock()
+        self.left_rgb_cond = threading.Condition(self.lock)
+        self.left_rgb_seq = 0
+        self.left_rgb_frame = None  # latest BGR numpy image (encoded lazily only when requested)
+        self.left_rgb_received = None
+        self.stopping = False
         self.bridge = CvBridge()
         self.depth = {}
         self.filter_near = self.declare_parameter("left_depth_min_m", 0.22).value
@@ -69,6 +80,19 @@ class Viewer(Node):
             Image, "/wrist_cup_init/image", self.init_image, qos_profile_sensor_data
         )
         self.create_subscription(String, "/wrist_cup_init/status", self.init_status, 1)
+        # Last cell plan: the merged cell direction, the chosen grasp and the planner's answer.
+        self.grasp = {"jpeg": None, "received": None, "plan": None, "planned": None}
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        grasp_topic = "/ffw_grasp/right_wrist/debug_"
+        self.create_subscription(Image, grasp_topic + "image", self.grasp_image, latched)
+        self.create_subscription(String, grasp_topic + "info", self.grasp_info, latched)
+        color_left_topic = self.declare_parameter(
+            "color_left_topic", "/camera_left/camera_left/color/image_rect_raw"
+        ).value
+        if color_left_topic:
+            self.create_subscription(
+                Image, color_left_topic, self.left_rgb_image, qos_profile_sensor_data
+            )
         self.filtered_publisher = self.create_publisher(
             Image, "~/left/depth_filtered", qos_profile_sensor_data
         )
@@ -107,6 +131,54 @@ class Viewer(Node):
     def init_status(self, message):
         with self.lock:
             self.init["detail"] = message.data
+
+    def grasp_image(self, message):
+        ok, jpeg = cv2.imencode(".jpg", self.bridge.imgmsg_to_cv2(message, "bgr8"))
+        if ok:
+            with self.lock:
+                self.grasp.update(jpeg=jpeg.tobytes(), received=time.monotonic())
+
+    def grasp_info(self, message):
+        with self.lock:
+            self.grasp.update(plan=json.loads(message.data), planned=time.monotonic())
+
+    def left_rgb_image(self, message):
+        try:
+            frame = self.bridge.imgmsg_to_cv2(message, "bgr8")
+        except Exception as error:
+            self.get_logger().warning(
+                f"left rgb decode failed: {error}", throttle_duration_sec=5.0
+            )
+            return
+        with self.left_rgb_cond:
+            self.left_rgb_frame = frame
+            self.left_rgb_received = time.monotonic()
+            self.left_rgb_seq += 1
+            self.left_rgb_cond.notify_all()
+
+    def _encode_left_rgb(self, frame, rotate_ccw=False):
+        if frame is None:
+            return None
+        image = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE) if rotate_ccw else frame
+        ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return jpeg.tobytes() if ok else None
+
+    def latest_left_rgb_jpeg(self, rotate_ccw=False):
+        with self.lock:
+            frame = self.left_rgb_frame
+        return self._encode_left_rgb(frame, rotate_ccw=rotate_ccw)
+
+    def next_left_rgb_jpeg(self, last_seq, rotate_ccw=False, timeout=1.0):
+        with self.left_rgb_cond:
+            if not self.stopping and self.left_rgb_seq == last_seq:
+                self.left_rgb_cond.wait(timeout=timeout)
+            if self.stopping:
+                return last_seq, None
+            seq = self.left_rgb_seq
+            if seq == last_seq:
+                return seq, None
+            frame = self.left_rgb_frame
+        return seq, self._encode_left_rgb(frame, rotate_ccw=rotate_ccw)
 
     def camera_info(self, message):
         with self.lock:
@@ -311,6 +383,14 @@ class Viewer(Node):
                     "detail": self.init["detail"],
                     "age": None if self.init["received"] is None else now - self.init["received"],
                 },
+                "grasp": {
+                    "has_image": self.grasp["jpeg"] is not None,
+                    "plan": self.grasp["plan"],
+                    "age": None if self.grasp["received"] is None else now - self.grasp["received"],
+                    "plan_age": None
+                    if self.grasp["planned"] is None
+                    else now - self.grasp["planned"],
+                },
                 "candidate": {
                     **{k: v for k, v in self.candidate.items() if k not in ("jpeg", "received")},
                     "has_image": self.candidate["jpeg"] is not None,
@@ -326,6 +406,12 @@ class Viewer(Node):
                     "age": None
                     if self.filtered["received"] is None
                     else now - self.filtered["received"],
+                },
+                "left_rgb": {
+                    "has_image": self.left_rgb_frame is not None,
+                    "age": None
+                    if self.left_rgb_received is None
+                    else now - self.left_rgb_received,
                 },
                 "depth": {
                     name: {
@@ -344,7 +430,7 @@ def main():
     viewer = Viewer()
     server = None
     try:
-        server = ThreadingHTTPServer((viewer.host, viewer.port), make_handler(viewer))
+        server = _DaemonThreadingHTTPServer((viewer.host, viewer.port), make_handler(viewer))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         viewer.get_logger().info(f"Read-only viewer: http://{viewer.host}:{viewer.port}")
         rclpy.spin(viewer)
@@ -354,6 +440,9 @@ def main():
         # A terminal interrupt may reach both the launch parent and this child.
         # Ignore a second forwarded SIGINT while closing the HTTP thread.
         signal.signal(signal.SIGINT, signal.SIG_IGN)
+        with viewer.left_rgb_cond:
+            viewer.stopping = True
+            viewer.left_rgb_cond.notify_all()
         if server:
             server.shutdown()
             server.server_close()

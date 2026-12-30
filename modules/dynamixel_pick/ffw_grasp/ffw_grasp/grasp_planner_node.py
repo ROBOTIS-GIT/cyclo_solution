@@ -1,17 +1,22 @@
 from collections import Counter, deque
+from dataclasses import replace
+import json
 import math
+import re
 import threading
 import time
 import warnings
 
+from ffw_grasp.cell_recovery import (
+    basket_base_frame, cells_from_observations, is_cluster_blocked, plan_separation)
 from ffw_grasp.grasp_check import grasp_shares, GraspCheckParams
 from ffw_grasp.grasp_planner import (
     add_time, basket_core, boxes_outside, ceiling_stats, depth_only_neighbors, fit_basket, force_dip, GraspParams,
     in_boxes, is_standing, matrix_to_quat, merge_planes, merge_targets, near_any, neighbor_targets,
-    object_box, on_plane, pick_target, plan_grasp, preference, quat_to_matrix, rank_objects,
-    scene_points, STATES, Target)
+    object_box, on_plane, pick_target, plan_grasp, plane_angles, preference, quat_to_matrix,
+    rank_objects, scene_points, STATES, Target)
 from ffw_grasp.frame_select import select_buffered
-from ffw_grasp.overlay import draw_basket, draw_grasp
+from ffw_grasp.overlay import draw_basket, draw_grasp, grasp_overlay_3d
 from ffw_vision.camera_config import declare_camera_parameters, load_camera_config
 from ffw_vision.depth_stats import color_from_msg, depth_from_msg
 from ffw_vision.input_check import stamp_to_ns
@@ -30,7 +35,7 @@ from rclpy.qos import DurabilityPolicy, qos_profile_sensor_data, QoSProfile
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
-from std_msgs.msg import Float64, Float64MultiArray
+from std_msgs.msg import Float64, Float64MultiArray, Int32, String
 from std_srvs.srv import Trigger
 import tf2_ros
 from visualization_msgs.msg import Marker, MarkerArray
@@ -146,22 +151,26 @@ def grasp_summary(g):
             + neighbor_summary(g))
 
 
+def plan_info(ok, message, grasp):
+    """The last plan for the viewer (JSON). grasp: the published one, None = nothing to show."""
+    info = {'time': time.strftime('%H:%M:%S'), 'ok': ok, 'message': message}
+    if grasp is not None and grasp.chosen is not None:
+        c, frames = grasp.chosen, re.search(r'frames (\d+/\d+)', message)
+        info['grasp'] = {
+            'pose': grasp.target.pose_label, 'height_mm': round(grasp.target.top_height * 1000),
+            'size_mm': [round(grasp.length_m * 1000), round(grasp.width_m * 1000)],
+            'side': c.name, 'open_mm': round(c.opening * 1000),
+            'tilt_deg': round(math.degrees(c.tilt)), 'roll_deg': round(math.degrees(c.roll)),
+            'turn_deg': round(math.degrees(grasp.wrist_turn)), 'forced': c.forced,
+            'xyz': [round(float(v), 3) for v in grasp.position],
+            'frames': frames[1] if frames else ''}
+    return json.dumps(info)
+
+
 def bias_summary(p):
     return (f'tip below ee {p.tip_below_end_effector * 1000:.0f}mm, camera bias x/y/z'
             f' {p.camera_x_bias * 1000:+.0f}/{p.camera_y_bias * 1000:+.0f}/'
             f'{p.camera_z_bias * 1000:+.0f}mm, arm z bias {p.arm_z_bias * 1000:+.0f}mm')
-
-
-def overlay_text(g):
-    if g.chosen is None:
-        return g.reason
-    return (f'{g.target.pose_label} {g.chosen.name} open {g.chosen.opening * 1000:.0f}mm'
-            f' tilt {math.degrees(g.chosen.tilt):.0f}'
-            + (f' roll {math.degrees(g.chosen.roll):+.0f}' if g.chosen.roll else '')
-            + f' turn {math.degrees(g.wrist_turn):+.0f}deg'
-            + (f' centered-{g.chosen.name}' if g.chosen.vertical_retry else '')
-            + (' shallow' if g.chosen.shallow else '')
-            + (' forced' if g.chosen.forced else ''))
 
 
 PLAN_STEPS = ('neighbors', 'object', 'depth', 'basket', 'grasp', 'publish')  # plan_object, publish_object
@@ -257,6 +266,9 @@ class GraspPlannerNode(Node):
         self.grasp_timings = {}  # seconds per GRASP_STEPS name in the current plan
         self.check_timings = {}  # plan_grasp collision check counts and seconds (checks_summary)
         self.depth_of = {}  # id(grasp) -> merged depth of that planned object (scene_objects)
+        self.last_debug = None  # (grasp, basket, plane, header, image) for selected_option redraw
+        self.last_drawn_option = None
+        self.recent_separation_pushes = deque(maxlen=3)  # recent (start_xy, direction) to avoid ping-pong
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
 
@@ -264,6 +276,9 @@ class GraspPlannerNode(Node):
         self.hover_pub = self.create_publisher(PoseStamped, 'hover_pose', LATCHED)
         self.opening_pub = self.create_publisher(Float64, 'gripper_opening', LATCHED)
         self.debug_pub = self.create_publisher(Image, 'debug_image', LATCHED)
+        self.text_pub = self.create_publisher(String, 'debug_info', LATCHED)  # last plan's answer
+        # 3D grasp claw geometry in base_frame for real-time TF2 AR projection on live RGB
+        self.overlay_3d_pub = self.create_publisher(String, 'grasp_overlay_3d', LATCHED)
         self.basket_pub = self.create_publisher(PoseStamped, 'basket_pose', LATCHED)
         self.table_pub = self.create_publisher(PoseStamped, 'table_pose', LATCHED)
         self.object_pub = self.create_publisher(PoseStamped, 'object_pose', LATCHED)
@@ -272,6 +287,8 @@ class GraspPlannerNode(Node):
         self.info_pub = self.create_publisher(Float64MultiArray, 'grasp_candidate_info', LATCHED)
         # every ranked object as a box (ns target/object, id = rank), the basket ceiling, unboxed
         self.scene_pub = self.create_publisher(MarkerArray, 'scene_objects', LATCHED)
+        # latest rule-based separation plan JSON (empty string when no cluster separation applies)
+        self.separation_pub = self.create_publisher(String, 'separation_plan', LATCHED)
         inputs = ReentrantCallbackGroup()
         self.create_subscription(
             ObjectObservationArray, observation_topic, self.on_observations, 10,
@@ -286,7 +303,11 @@ class GraspPlannerNode(Node):
             CameraInfo, self.config.camera_info_topic, self.on_camera_info,
             qos_profile_sensor_data, callback_group=inputs)
         services = MutuallyExclusiveCallbackGroup()  # one at a time: they share the skips
+        self.create_subscription(
+            Int32, 'selected_option', self.on_selected_option, 10, callback_group=services)
         self.create_service(Trigger, 'plan', self.on_plan, callback_group=services)
+        self.create_service(
+            Trigger, 'plan_separation', self.on_plan_separation, callback_group=services)
         self.create_service(Trigger, 'skip_last', self.on_skip_last, callback_group=services)
         self.create_service(Trigger, 'clear_skips', self.on_clear_skips, callback_group=services)
         # beside a plan: it only reads the latest depth
@@ -338,6 +359,7 @@ class GraspPlannerNode(Node):
     def on_plan(self, request, response):
         self.timings, self.grasp_timings, self.check_timings = {}, {}, {}
         self.depth_of = {}
+        self.shown = None
         start = time.perf_counter()
         buffered = self.buffered_frames()
         with self.lock:
@@ -364,6 +386,8 @@ class GraspPlannerNode(Node):
             response.success = False
             response.message = f'{kind}: {len(frames)} frames: {error}'
             self.get_logger().warn(response.message)
+        self.text_pub.publish(String(data=plan_info(response.success, response.message,
+                                                    self.shown)))
         self.get_logger().info(timing_summary(collect, len(frames), compute, self.timings,
                                               self.grasp_timings, self.check_timings,
                                               len(buffered)))
@@ -394,6 +418,95 @@ class GraspPlannerNode(Node):
             now, self.frames, BUFFERED_MAX_MOVE, BUFFERED_MAX_TURN_DEG)
         return [kept[i] for i in which]
 
+    def on_plan_separation(self, request, response):
+        """Fresh observation -> rule-based eccentric diagonal push candidates (no motion)."""
+        self.separation_pub.publish(String(data=''))
+        start = time.perf_counter()
+        with self.lock:
+            self.frames_seen = []  # Always require fresh frames after returning to observe.
+            self.done.clear()
+            self.collecting = True
+        self.done.wait(self.timeout_sec)
+        with self.lock:
+            self.collecting = False
+            frames = self.frames_seen
+        try:
+            plan = self.plan_separation_from_frames(frames)
+            if not plan.ok:
+                response.success = False
+                response.message = f'no_candidate: {len(frames)} frames: {plan.reason}'
+                self.get_logger().warn(f'separation: {response.message}')
+                return response
+            self.separation_pub.publish(String(data=json.dumps(plan.to_dict())))
+            best = plan.candidates[0]
+            best_dir = (best.end_xy - best.start_xy) / max(best.length, 1e-9)
+            self.recent_separation_pushes.append((best.start_xy.copy(), best_dir))
+            elapsed = time.perf_counter() - start
+            response.success = True
+            response.message = (
+                f'separation: {len(plan.candidates)} candidates for {len(plan.cells)} cells; '
+                f'best cell #{best.cell_id} {"broad" if best.is_broad else "narrow"} '
+                f'off {best.offset * 1000:+.0f}mm ang {best.angle_deg:+d}deg '
+                f'len {best.length * 1000:.0f}mm tip {best.tip_above_floor * 1000:.0f}mm '
+                f'wall {best.wall_clearance * 1000:.0f}mm ({elapsed:.2f}s)'
+            )
+            self.get_logger().info(response.message)
+        except (ValueError, tf2_ros.TransformException) as error:
+            response.success = False
+            response.message = f'view: {len(frames)} frames: {error}'
+            self.get_logger().warn(f'separation: {response.message}')
+        return response
+
+    def plan_separation_from_frames(self, frames):
+        """Build a fresh SeparationPlan from collected frames (no grasp execution)."""
+        info = self.camera_info
+        if info is None:
+            raise ValueError('no camera_info yet')
+        if not frames:
+            raise ValueError(f'no observation with depth in {self.timeout_sec:g} s')
+        found, used = [], []
+        for frame in frames:
+            obs = frame[0]
+            valid = [target_from_msg(o) for o in obs.objects
+                     if o.status == ObjectObservation.STATUS_VALID]
+            if pick_target(valid) is not None and obs.has_support_plane:
+                found.append(valid)
+                used.append(frame)
+        if not found:
+            raise ValueError('no usable objects in separation view')
+        plane = merge_planes([frame[0].support_plane for frame in used])
+        ranked = rank_objects(found, self.object_radius_px, self.min_frames,
+                              self.standing_first, self.standing_min_height)
+        stable = neighbor_targets(ranked, self.max_center_jitter_px, self.min_frames,
+                                  self.standing_min_height, self.angle_agree_deg,
+                                  (info.k, info.d, *plane))
+        depth_neighbors = depth_only_neighbors(ranked, stable)
+        last_obs = used[-1][0]
+        rotation, translation = self.lookup(self.base_frame, last_obs.header.frame_id,
+                                            Time.from_msg(last_obs.header.stamp))
+        depths = np.stack([depth_from_msg(f[1], self.depth_scale) for f in used])
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            depth = np.nanmedian(depths, axis=0)
+        color = used[-1][2]
+        image = color_from_msg(color) if color is not None else None
+        if image is None:
+            raise ValueError('no color image for basket fit')
+        basket, basket_reason = fit_basket(image, depth, info.k, info.d,
+                                           self.rays_for(info), plane, self.params)
+        if basket is None:
+            raise ValueError(f'basket not found: {basket_reason}')
+        cells = cells_from_observations(stable, depth_neighbors, basket, plane,
+                                        info.k, info.d, self.params)
+        origin_base, rot_base = basket_base_frame(basket, plane[0], rotation, translation,
+                                                  self.params)
+        return plan_separation(
+            cells, origin_base, rot_base, self.params,
+            stamp_ns=self.get_clock().now().nanoseconds,
+            hover_height=self.params.hover_height,
+            previous_pushes=self.recent_separation_pushes,
+        )
+
     def on_skip_last(self, request, response):
         """Leave the object of the last plan out of the next plans (the arm found no path)."""
         response.success = self.last_xy is not None
@@ -406,6 +519,7 @@ class GraspPlannerNode(Node):
 
     def on_clear_skips(self, request, response):
         self.skips = []
+        self.recent_separation_pushes.clear()
         response.success = True
         response.message = '0 skipped'
         return response
@@ -466,8 +580,10 @@ class GraspPlannerNode(Node):
         order = f'standing first, then {then}' if self.standing_first else then
         # Use only this plan's observations. A skipped cell is still an obstacle.
         start = time.perf_counter()
+        plane = merge_planes([frame[0].support_plane for frame in used])
         stable = neighbor_targets(ranked, self.max_center_jitter_px, self.min_frames,
-                                  self.standing_min_height, self.angle_agree_deg)
+                                  self.standing_min_height, self.angle_agree_deg,
+                                  (info.k, info.d, *plane))
         depth_neighbors = depth_only_neighbors(ranked, stable)
         add_time(self.timings, 'neighbors', start)
 
@@ -476,7 +592,7 @@ class GraspPlannerNode(Node):
             return self.plan_object(targets, [used[i] for i in which], info, len(frames),
                                     force=force, neighbors=others, depth_neighbors=depth_neighbors)
 
-        reasons, failed, skipped, pushable = [], None, 0, []
+        reasons, failed, failed_grasps, skipped, pushable = [], None, [], 0, []
         for n, (targets, which) in enumerate(ranked, 1):
             try:
                 result = try_cell(n, targets, which)
@@ -490,10 +606,13 @@ class GraspPlannerNode(Node):
             if grasp.chosen is None:
                 reasons.append(f'#{n} {grasp_summary(grasp)}')
                 failed = failed or result
+                failed_grasps.append(grasp)
                 dip = force_dip(grasp, self.params)
                 if dip is not None:
                     pushable.append((dip, n, targets, which))
                 continue
+            self.recent_separation_pushes.clear()
+            self.separation_pub.publish(String(data=''))
             self.publish_chosen(ranked, frames, result, n)
             others = (f' (object {n} of {len(ranked)}, {order}, {standing} of {seen} standing; '
                       + '; '.join(reasons) + ')' if n > 1
@@ -514,6 +633,8 @@ class GraspPlannerNode(Node):
             if grasp.chosen is None:
                 reasons.append(f'#{n} forced: {grasp.reason}')
                 continue
+            self.recent_separation_pushes.clear()
+            self.separation_pub.publish(String(data=''))
             self.publish_chosen(ranked, frames, result, n)
             return (f'{result[1]} (object {n} of {len(ranked)} forced, none safe, least dip'
                     f' first of {len(pushable)}; ' + '; '.join(reasons)
@@ -523,7 +644,29 @@ class GraspPlannerNode(Node):
             self.publish_object(*failed)  # the scene and the image of the best object tried
             add_time(self.timings, 'publish', start)
             self.publish_scene_objects(ranked, frames, failed, None)
-        raise PlanFailure('skipped' if skipped == len(ranked) else 'objects',
+        cluster_blocked = is_cluster_blocked(failed_grasps, len(ranked), skipped)
+        if cluster_blocked and failed is not None and failed[2][0] is not None:
+            try:
+                basket = failed[2][0]
+                fail_plane, fail_rot, fail_trans = failed[3], failed[4], failed[5]
+                cells = cells_from_observations(stable, depth_neighbors, basket, fail_plane,
+                                                info.k, info.d, self.params)
+                origin_base, rot_base = basket_base_frame(
+                    basket, fail_plane[0], fail_rot, fail_trans, self.params)
+                sep = plan_separation(
+                    cells, origin_base, rot_base, self.params,
+                    stamp_ns=self.get_clock().now().nanoseconds,
+                    hover_height=self.params.hover_height,
+                )
+                self.separation_pub.publish(String(data=json.dumps(sep.to_dict())))
+            except Exception as err:
+                self.get_logger().warn(f'separation preview failed: {err}')
+        else:
+            self.separation_pub.publish(String(data=''))
+        kind = ('skipped' if skipped == len(ranked)
+                else 'cluster' if cluster_blocked
+                else 'objects')
+        raise PlanFailure(kind,
                           f'{len(ranked)} objects, none graspable: '
                           + '; '.join(reasons))
 
@@ -554,7 +697,9 @@ class GraspPlannerNode(Node):
         start = time.perf_counter()
         planes = [frame[0].support_plane for frame in used]
         target, kept = merge_targets(targets, self.max_center_jitter_px, self.min_frames,
-                                     self.standing_min_height, self.angle_agree_deg)
+                                     self.standing_min_height, self.angle_agree_deg,
+                                     angles=plane_angles(targets, info.k, info.d,
+                                                         *merge_planes(planes)))
         plane = merge_planes([planes[i] for i in kept])
         kept_frames = [used[i] for i in kept]
         first, last = kept_frames[0][0].header, kept_frames[-1][0].header
@@ -610,15 +755,24 @@ class GraspPlannerNode(Node):
     def publish_object(self, grasp, summary, basket, plane, rotation, translation, stamp,
                        color, xy):
         """Scene and debug image of one planned object; with a grasp also its poses."""
+        self.shown = grasp
+        self.last_debug = None
+        self.last_drawn_option = None
         info = self.camera_info
         basket = basket[0]
         self.publish_scene(grasp, basket, plane, rotation, translation, stamp)
         color, image = color
         if image is not None:
-            out = draw_grasp(image, grasp, info.k, info.d, self.params, overlay_text(grasp))
+            out = draw_grasp(image, grasp, info.k, info.d, self.params)
             if basket is not None:
                 out = draw_basket(out, basket, plane[0], info.k, info.d, self.params)
             self.debug_pub.publish(image_msg(color.header, out))
+            if grasp.chosen is not None and grasp.options:
+                self.last_debug = (grasp, basket, plane, color.header, image, rotation, translation)
+                self.last_drawn_option = 0
+        self.overlay_3d_pub.publish(String(data=json.dumps(
+            grasp_overlay_3d(grasp, self.params, rotation, translation, self.base_frame),
+            separators=(',', ':'))))
         if grasp.chosen is None:
             return
         self.grasp_pub.publish(pose_msg(self.base_frame, stamp, grasp.position,
@@ -637,6 +791,36 @@ class GraspPlannerNode(Node):
                      float(o.wrist_turn), float(o.roll), float(o.backup)]
         self.info_pub.publish(Float64MultiArray(data=rows))
         self.options_pub.publish(options)
+
+    def on_selected_option(self, msg):
+        """Redraw debug_image with the exact grasp option selected by ffw_pick."""
+        idx = int(msg.data)
+        cached = self.last_debug
+        info = self.camera_info
+        if cached is None or info is None:
+            return
+        grasp, basket, plane, header, image, rotation, translation = cached
+        if not grasp.options or idx < 0 or idx >= len(grasp.options):
+            return
+        if idx == self.last_drawn_option:
+            return
+        opt = grasp.options[idx]
+        if opt.candidate is None:
+            return
+        selected = replace(grasp, chosen=opt.candidate, tip_height=opt.candidate.tip_height)
+        out = draw_grasp(image, selected, info.k, info.d, self.params)
+        if basket is not None:
+            out = draw_basket(out, basket, plane[0], info.k, info.d, self.params)
+        self.debug_pub.publish(image_msg(header, out))
+        self.overlay_3d_pub.publish(String(data=json.dumps(
+            grasp_overlay_3d(selected, self.params, rotation, translation, self.base_frame),
+            separators=(',', ':'))))
+        self.last_drawn_option = idx
+        self.get_logger().info(
+            f'debug_image updated to selected option #{idx} '
+            f'({opt.name} tilt {math.degrees(opt.tilt):.0f} deg '
+            f'roll {math.degrees(opt.roll):+.0f} deg '
+            f'open {opt.opening * 1000:.0f} mm)')
 
     def publish_scene(self, grasp, basket, plane, rotation, translation, stamp):
         """Table under the object, object top and basket bottom, true base frame (camera bias
@@ -683,7 +867,9 @@ class GraspPlannerNode(Node):
                 # scene box: the largest angle group even when too few agree
                 target, kept = merge_targets(targets, self.max_center_jitter_px,
                                              self.min_frames, self.standing_min_height,
-                                             self.angle_agree_deg, strict_angle=False)
+                                             self.angle_agree_deg, strict_angle=False,
+                                             angles=plane_angles(targets, info.k, info.d,
+                                                                 normal, plane_d))
             except ValueError:
                 unboxed['frames disagree'] += 1
                 continue

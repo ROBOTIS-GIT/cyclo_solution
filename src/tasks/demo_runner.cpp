@@ -100,7 +100,8 @@ void DemoRunner::start_demo_stage() {
   std::string reason;
   if (run_.stage == Stage::InitializeRobot || run_.stage == Stage::ReturnInitial) {
     head_->cancel(); // The initial sequence moves the head through MoveIt on the same controller.
-    if (!initial_motion_ || !initial_motion_->start(reason)) {
+    const std::string seq = run_.recovery_pose ? "recovery_pose" : "initial_pose";
+    if (!initial_motion_ || !initial_motion_->start(reason, seq)) {
       finish_demo(false, "NOT_READY", reason.empty() ? "Initial pose module missing" : reason, true);
     }
     return;
@@ -241,7 +242,7 @@ void DemoRunner::on_pick_feedback(const PickRequest & request,
       !request->early && !request->cancel_wanted) demo_detail_ = feedback.detail;
   // The lift's planned end is where HANDOVER starts: prepare its first bundle meanwhile.
   const auto & names = feedback.end_joint_names;
-  if (request == pick() && request->owned && !request->handover_prepared &&
+  if (request == pick() && request->owned && !request->separate && !request->handover_prepared &&
       request->id.run == demo_run_id_ && demo_goal_ && run_.stage == Stage::PickDynamixel &&
       !run_.pick_only && !run_.initial_only && !demo_cancel_requested_ && !fault_.latched() &&
       !request->cancel_wanted && feedback.phase == "LIFT" && !names.empty() &&
@@ -403,6 +404,11 @@ void DemoRunner::start_next_cycle() {
   log_cycle_done();
   log_demo_summary();
   run_.start_cycle(Clock::now());
+  read_cells_per_basket();
+}
+
+void DemoRunner::read_cells_per_basket() {
+  demo_cells_per_basket_ = node_.get_parameter("demo.cells_per_basket").as_int();
 }
 
 void DemoRunner::fail_demo_stage(const std::string & code,
@@ -418,6 +424,8 @@ void DemoRunner::fail_demo_stage(const std::string & code,
   failure.side_port = side_.port() != nullptr;
   failure.recoveries = demo_cup_recoveries_;
   failure.recovery_limit = demo_cup_recovery_limit_;
+  failure.cell_recoveries = demo_cell_recoveries_;
+  failure.cell_recovery_limit = demo_cell_recovery_limit_;
   const auto action = decide_stage_failure(failure);
   if (action == FailureAction::Retry) {
     cancel_prepared_pick(); // REFINE_CUP retry.
@@ -428,6 +436,10 @@ void DemoRunner::fail_demo_stage(const std::string & code,
   }
   if (action == FailureAction::CupRecovery) {
     start_cup_recovery(detail);
+    return;
+  }
+  if (action == FailureAction::CellRecovery) {
+    start_cell_recovery(detail);
     return;
   }
   std::string text = detail;
@@ -460,6 +472,7 @@ void DemoRunner::finish_cell_round() {
       side_text, left_text);
   side_.right_seconds = side_.left_seconds = -1;
   demo_cup_recoveries_ = 0; // Each round gets the full recovery count.
+  demo_cell_recoveries_ = 0;
   cup_fresh_after_.reset();
 }
 
@@ -510,6 +523,8 @@ void DemoRunner::tick_demo() {
     if (Clock::now() >= wait->until) progress_ = BetweenStages{};
   } else if (in<CupRecovery>()) {
     tick_cup_recovery();
+  } else if (in<CellRecovery>()) {
+    tick_cell_recovery();
   } else if (in<PlaceGate>()) {
     tick_place_return_gate();
   } else if (in<BetweenStages>()) {
@@ -807,7 +822,9 @@ bool DemoRunner::finish_demo_step(DemoStep::Kind kind) {
   using Kind = DemoStep::Kind;
   switch (kind) {
     case Kind::InitialDone:
-      finish_demo(true, "", "Initial pose reached; no pick started");
+      finish_demo(true, "", run_.recovery_pose
+          ? "Recovery pose reached (10 s); no pick started"
+          : "Initial pose reached; no pick started");
       return true;
     case Kind::PickDone:
       finish_demo(true, "", "Pick complete; resume continues with handover", true);
@@ -840,6 +857,11 @@ bool DemoRunner::finish_demo_step(DemoStep::Kind kind) {
 
 void DemoRunner::describe_progress(msg::DemoStatus & status) const {
   status.stage = to_string(run_.stage);
+  status.cells_per_cycle = demo_cells_per_basket_;
+  if (run_.loop) {
+    status.loop_cycle = run_.cycles + 1;
+    status.loop_elapsed = elapsed(run_.loop_started);
+  }
   if (!in<StageRunning>() || demo_cancel_requested_ || status.task_state != "RUNNING") return;
   if (run_.stage == Stage::PickDynamixel) {
     const auto request = pick();
@@ -854,14 +876,17 @@ void DemoRunner::publish_demo_feedback() {
   if (!demo_goal_ || !hooks_.feedback_due()) return;
   auto feedback = std::make_shared<DemoAction::Feedback>();
   feedback->stage = to_string(run_.stage);
-  feedback->phase = in<RetryWait>() ? "RECOVERY_WAIT" : in<CupRecovery>() ? "CUP_RECOVERY" :
+  feedback->phase = in<RetryWait>() ? "RECOVERY_WAIT" :
+      in<CupRecovery>() ? "CUP_RECOVERY" :
+      in<CellRecovery>() ? "CELL_RECOVERY" :
       run_.stage == Stage::PickDynamixel ? (pick() ? pick()->phase : std::string()) :
       context_.snapshot().phase;
   feedback->detail = run_.feedback_detail(demo_detail_);
   feedback->retry_count = demo_retries_;
   feedback->holding_state = "UNVERIFIED";
   demo_goal_->publish_feedback(feedback);
-  context_.set_task(in<RetryWait>() || in<CupRecovery>() ? "RECOVERING" : "RUNNING", "right_to_left", "",
-      feedback->detail);
+  context_.set_task(
+      in<RetryWait>() || in<CupRecovery>() || in<CellRecovery>() ? "RECOVERING" : "RUNNING",
+      "right_to_left", "", feedback->detail);
 }
 } // namespace demo_1f

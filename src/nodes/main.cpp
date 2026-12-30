@@ -10,7 +10,7 @@
 #include "demo_1f/runtime/execution/head_commander.hpp"
 #include "demo_1f/runtime/execution/trajectory_executor.hpp"
 #include "demo_1f/runtime/execution/trajectory_smoother.hpp"
-#include "demo_1f/tasks/demo_recovery.hpp"
+#include "demo_1f/tasks/recovery/demo_recovery.hpp"
 #include "demo_1f/tasks/task_manager.hpp"
 #include <algorithm>
 #include <csignal>

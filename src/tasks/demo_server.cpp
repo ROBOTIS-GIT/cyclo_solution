@@ -1,5 +1,5 @@
 #include "demo_1f/tasks/demo_runner.hpp"
-#include "demo_1f/tasks/demo_recovery.hpp"
+#include "demo_1f/tasks/recovery/demo_recovery.hpp"
 #include <stdexcept>
 
 namespace demo_1f {
@@ -9,7 +9,12 @@ void DemoRunner::setup_demo_server() {
   demo_pick_timeout_ = node_.declare_parameter<double>("demo.pick_timeout", 180.0);
   demo_blend_cup_ = node_.declare_parameter<bool>("demo.blend_cup_lift_into_handover", false);
   demo_max_cell_rounds_ = node_.declare_parameter<int>("demo.max_cell_rounds", 10);
-  demo_cells_per_basket_ = node_.declare_parameter<int>("demo.cells_per_basket", 0);
+  rcl_interfaces::msg::ParameterDescriptor cells_descriptor; // Also checks runtime changes.
+  cells_descriptor.integer_range.resize(1);
+  cells_descriptor.integer_range[0].to_value = demo_max_cell_rounds_;
+  cells_descriptor.integer_range[0].step = 1;
+  demo_cells_per_basket_ =
+      node_.declare_parameter<int>("demo.cells_per_basket", 0, cells_descriptor);
   demo_basket_empty_max_age_ = node_.declare_parameter<double>("demo.basket_empty_max_age", 5.0);
   demo_prepare_pick_ = node_.declare_parameter<bool>("demo.prepare_pick_during_refine", false);
   rcl_interfaces::msg::ParameterDescriptor read_only;
@@ -31,8 +36,14 @@ void DemoRunner::setup_demo_server() {
   const auto recovery_error =
       cup_recovery_config_error(demo_cup_recovery_limit_, demo_cup_recover_timeout_);
   if (!recovery_error.empty()) throw std::invalid_argument(recovery_error);
+  demo_cell_recovery_limit_ =
+      node_.declare_parameter<int>("demo.cell_recovery_limit", 0, read_only);
+  if (const auto cell_error = cell_recovery_config_error(demo_cell_recovery_limit_);
+      !cell_error.empty()) {
+    throw std::invalid_argument(cell_error);
+  }
   if (demo_max_retries_ < 0 || demo_retry_delay_ < 0 || demo_pick_timeout_ <= 0 ||
-      demo_max_cell_rounds_ < 1 || demo_cells_per_basket_ < 0 ||
+      demo_max_cell_rounds_ < 1 ||
       !(demo_basket_empty_max_age_ > 0)) {
     throw std::invalid_argument("Invalid demo retry/timeout parameters");
   }
@@ -88,15 +99,17 @@ void DemoRunner::setup_demo_server() {
 rclcpp_action::GoalResponse DemoRunner::accept_demo_goal(const DemoAction::Goal & request) {
   std::string reason;
   const bool resume = request.command == "resume";
-  const bool initial_only = request.command == "initial" || (resume && run_.initial_only);
-  const bool valid = resume || request.command == "initial" ||
+  const bool recovery = request.command == "recovery";
+  const bool initial_only = request.command == "initial" || recovery || (resume && run_.initial_only);
+  const bool valid = resume || request.command == "initial" || recovery ||
       request.command == "start" || request.command == "loop" ||
       request.command == "pick";
+  const std::string init_seq = recovery ? "recovery_pose" : "initial_pose";
   if (!valid || hooks_.shutting_down() || demo_busy() || side_.active() || hooks_.others_busy(reason) ||
       (resume && !demo_resumable_) ||
       !context_.ready(reason) ||
       (!resume && request.command != "pick" &&
-          (!initial_motion_ || !initial_motion_->is_ready_to_start(reason))) ||
+          (!initial_motion_ || !initial_motion_->is_ready_to_start(reason, init_seq))) ||
       // A resumed cell round picks again after REFINE_CUP.
       (!initial_only &&
           (!resume || run_.stage == Stage::InitializeRobot || is_cell_stage(run_.stage)) &&
@@ -136,6 +149,7 @@ void DemoRunner::begin_demo_goal(const std::shared_ptr<DemoHandle> & handle) {
   demo_cancel_requested_ = hooks_.shutting_down();
   demo_retries_ = 0;
   demo_cup_recoveries_ = 0; // Start and resume both get the full recovery count.
+  demo_cell_recoveries_ = 0;
   cup_via_done_ = false; // A resumed recovery approach moves to left_home_via again.
   forget_empty_grasps(); // A resume may pick the skipped cells again.
   // Run boundary for tools/demo_run_logger.py.
@@ -143,6 +157,7 @@ void DemoRunner::begin_demo_goal(const std::shared_ptr<DemoHandle> & handle) {
       handle->get_goal()->command.c_str());
   if (handle->get_goal()->command != "resume") {
     run_.start(handle->get_goal()->command, Clock::now());
+    read_cells_per_basket();
     demo_cup_inserted_ = false;
     head_->reset_settling();
     demo_cup_id_ = handle->get_goal()->cup_id.empty() ? "cup" : handle->get_goal()->cup_id;

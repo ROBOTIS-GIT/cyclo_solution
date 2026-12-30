@@ -11,7 +11,7 @@ from ffw_grasp.grasp_planner import (
     finger_blocks, finger_space, fit_basket, force_dip, forced_tip_height, FREE, grip_depth, GraspParams,
     in_boxes, is_standing, LYING_BLOCKED, lying_width, matrix_to_quat, merge_planes, merge_targets, narrowed, near_any,
     neighbor_targets, object_box, OCCUPIED, opening_params, pick_object, pick_target,
-    plan_grasp, preference,
+    plan_grasp, plane_angles, preference,
     quat_to_matrix, rank_objects, rolled_blocks, scene_points, Target, tip_height_for, top_faces, UNKNOWN, UP,
     unseen_share, upright_reach, veil_pixels, WALL, wall_gaps, wall_points)
 from ffw_vision.blob_detector import normalize_angle
@@ -202,6 +202,20 @@ class TestPlanGrasp(unittest.TestCase):
         g = scene.plan(target, samples=[frames[i] for i in kept])
         self.assertAlmostEqual(g.chosen.grip, 0.034, delta=0.0005)
         self.assertGreater(abs(g.axis @ scene.direction(10.0)), math.cos(math.radians(1)))
+
+    def test_both_sides_of_a_standing_box_agree_on_the_plane(self):
+        # the tilted view shows the two sides of one top face far from 90 deg apart
+        scene = Scene()
+        view = (K, scene.d, scene.n, scene.plane_d)
+        frames = [scene.target(0.0, 0.0, 0.034, 0.0285, angle, 0.050, math.pi / 2, 'standing')
+                  for angle in [30.0] * 5 + [120.0] * 5]
+        with self.assertRaisesRegex(ValueError, 'angles disagree'):
+            merge_targets(frames, 3.0, 7, 0.044)
+        merged, kept = merge_targets(frames, 3.0, 7, 0.044, angles=plane_angles(frames, *view))
+        self.assertEqual(len(kept), 10)
+        self.assertIn(merged.angle, [t.angle for t in frames])
+        self.assertEqual(list(neighbor_targets([(frames, [])], 3.0, 7, 0.044, 20.0)), [])
+        self.assertEqual(list(neighbor_targets([(frames, [])], 3.0, 7, 0.044, 20.0, view)), [1])
 
     def test_known_size_widens_an_eroded_measurement(self):
         scene = Scene()
@@ -605,6 +619,22 @@ class TestMerge(unittest.TestCase):
         merged, kept = merge_targets(lying[:3] + standing, 3.0, 7, 0.042)
         self.assertEqual(len(kept), 8)
         self.assertEqual(merged.pose_label, 'standing')
+
+    def test_noisy_height_keeps_the_long_side(self):
+        # 80 deg: a mean over the 90 deg period of the noisy frames would fold it to -10
+        angle = math.radians(80)
+        lying = target(angle=angle, height=0.040)
+        noisy = target(angle=angle, pose='standing', period=math.pi / 2, height=0.045)
+        merged, kept = merge_targets([noisy] * 3 + [lying] * 7, 3.0, 7, 0.044)
+        self.assertEqual(kept, list(range(3, 10)))
+        self.assertEqual(merged.angle_period, math.pi)
+        self.assertAlmostEqual(normalize_angle(merged.angle - angle), 0.0)
+        # 6 sure frames, or 7 that disagree on the long side: still unsure, open wide
+        merged, _ = merge_targets([noisy] * 4 + [lying] * 6, 3.0, 7, 0.044)
+        self.assertEqual(merged.angle_period, math.pi / 2)
+        turned = target(angle=angle - math.pi / 2, height=0.040)
+        merged, _ = merge_targets([noisy] * 3 + [lying] * 6 + [turned], 3.0, 7, 0.044)
+        self.assertEqual(merged.angle_period, math.pi / 2)
 
     def test_square_flicker_is_kept_as_unsure(self):
         frames = [target() for _ in range(6)] + [target(period=math.pi / 2)] * 4

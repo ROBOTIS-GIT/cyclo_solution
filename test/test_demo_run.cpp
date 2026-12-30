@@ -19,7 +19,7 @@ DemoRun busy() {
   run.round_stage_seconds = {{"HANDOVER", 1.0}};
   run.cell_seconds = run.cup_seconds = 5;
   run.stage_seconds = {{"PICK_CUP", 2.0}};
-  run.started = run.stage_entered = t0 - 50s;
+  run.started = run.loop_started = run.stage_entered = t0 - 50s;
   return run;
 }
 
@@ -43,6 +43,7 @@ TEST(DemoRunTest, ANewCommandStartsFromNothing) {
     EXPECT_EQ(run.cup_seconds, 0);
     EXPECT_TRUE(run.stage_seconds.empty());
     EXPECT_EQ(run.started, t0);
+    EXPECT_EQ(run.loop_started, t0);
     EXPECT_EQ(run.stage_entered, t0);
   }
 }
@@ -144,6 +145,7 @@ TEST(DemoRunTest, ANewCycleResetsOnlyThePerCycleRecords) {
   EXPECT_EQ(run.cup_seconds, 0);
   EXPECT_TRUE(run.stage_seconds.empty());
   // The loop itself goes on.
+  EXPECT_EQ(run.loop_started, t0 - 50s);
   EXPECT_EQ(run.cycles, 2);
   EXPECT_TRUE(run.loop);
   EXPECT_TRUE(run.stop_after_cycle);

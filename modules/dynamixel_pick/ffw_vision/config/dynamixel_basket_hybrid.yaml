@@ -12,6 +12,12 @@
     imgsz: 640  # same as training of model_file
     obb_model_file: dynamixel_obb_s640.pt  # YOLO11s-obb 640 top faces (white desk, lighting)
     obb_imgsz: 640  # same as training of obb_model_file
+    hybrid_orientation_method: rectangle_fit  # known-size rectangle over all directions
+    # (rectangle_fit.py); legacy = seg votes near the box angle (above)
+    rect_edge_weight: 1.0  # rectangle_fit scores: color edges along the four sides
+    rect_depth_weight: 0.25  # top height points in the rectangle; low: D405 depth blurs the rim
+    rect_mask_weight: 1.0  # silhouette of the whole box against the seg mask
+    rect_min_confidence: 0.01  # score lead over other directions; less = legacy direction kept
     hybrid_window_deg: 25.0  # seg direction kept within this of the box; else seg peak near it
     hybrid_match_px: 10.0  # seg mask partner = center this close to the box center
     box_max_length: 0.075  # m; a larger OBB box holds two objects (ambiguous): single boxes up to

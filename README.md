@@ -27,7 +27,7 @@ flowchart LR
     J --> K[시작 자세]
 ```
 
-- 셀을 담는 횟수는 `config/demo.yaml`의 `cells_per_basket`으로 정합니다.
+- 셀을 담는 횟수는 `config/demo.yaml`의 `cells_per_basket`으로 정합니다. 실행 중에는 [웹 관제](web_control/README.md)에서 다음 회차의 횟수를 바꿀 수 있습니다.
 - 반복 모드(`l`)에서는 컵을 내려놓은 뒤 시작 자세를 거치지 않고 바로 다음 셀을 집습니다.
 
 ### 세부 동작 상태
@@ -139,7 +139,8 @@ ros2 run demo_1f action_runner.py
 | 화면 | 주소 | 내용 |
 |---|---|---|
 | 컵 인식 | `http://192.168.6.2:8765` | 손목 depth, 컵 위치 |
-| 셀 인식 | `http://192.168.6.2:8767` | 바구니 안의 셀 검출 결과 |
+| 셀 인식 | `http://192.168.6.2:8767` | 바구니 안의 셀 검출 결과 (사진 1장마다) |
+| 함께 보기 | `http://192.168.6.2:8765/all` | 컵 위치, 셀 검출, 마지막 셀 집기 계획 (10장을 합친 셀 방향과 집기 자세) |
 | 웹 관제 | [web_control/README.md](web_control/README.md) | 로봇 켜기, 데모 실행, 로그 |
 
 <details>

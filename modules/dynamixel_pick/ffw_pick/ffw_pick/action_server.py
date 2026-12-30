@@ -10,7 +10,7 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from std_srvs.srv import Trigger
 
-from ffw_pick import pick_moveit
+from ffw_pick import pick_moveit, separate_moveit
 from ffw_pick.resources import PickResources
 
 
@@ -24,6 +24,7 @@ class PickRun:
         self.recover = handle.request.recover
         self.skip_last = handle.request.skip_last
         self.keep_skips = handle.request.keep_skips or handle.request.skip_last
+        self.separate = handle.request.separate
         self.released = threading.Event()  # set by /dynamixel_pick/release while holding
         self.lock = threading.Lock()
         self.holding = False
@@ -87,8 +88,11 @@ class PickServer(Node):
     def accept(self, request):
         with self.lock:
             moves_first = request.move_to_observe or request.recover
-            if self.stopping.is_set() or self.busy or self.faulted or (moves_first and not request.execute) or \
-                    (request.hold_before_motion and moves_first):  # a held pick must not move first
+            invalid_separate = request.separate and (
+                request.hold_before_motion or request.recover or request.move_to_observe)
+            if (self.stopping.is_set() or self.busy or self.faulted or invalid_separate
+                    or (moves_first and not request.execute)
+                    or (request.hold_before_motion and moves_first)):
                 return GoalResponse.REJECT
             self.busy = True
         return GoalResponse.ACCEPT
@@ -107,7 +111,10 @@ class PickServer(Node):
                 args.extend(['--' + name, value])
         result = PickDynamixel.Result()
         try:
-            code = pick_moveit.main(args, hooks=run)
+            if handle.request.separate:
+                code = separate_moveit.main(args, hooks=run)
+            else:
+                code = pick_moveit.main(args, hooks=run)
             result.success = code == 0
         except BaseException as error:
             # Do not report success or permit another run after an unknown active execution.
@@ -126,8 +133,10 @@ class PickServer(Node):
             result.success = False
             result.error_code = 'STOP_UNCONFIRMED'
         result.retryable = (not result.success and not run.motion_started and
-                            run.stop_confirmed and result.error_code in
-                            ('OBJECT_NOT_FOUND', 'PICK_PLAN_FAILED', 'HOLD_TIMEOUT'))
+                            run.stop_confirmed and not handle.request.separate and
+                            result.error_code in
+                            ('OBJECT_NOT_FOUND', 'PICK_PLAN_FAILED', 'PICK_CLUSTER_BLOCKED',
+                             'HOLD_TIMEOUT'))
         with self.lock:
             self.run = None
             self.faulted = not run.stop_confirmed or result.error_code == 'SCENE_UNCONFIRMED'

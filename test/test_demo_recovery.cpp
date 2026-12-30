@@ -1,4 +1,4 @@
-#include "demo_1f/tasks/demo_recovery.hpp"
+#include "demo_1f/tasks/recovery/demo_recovery.hpp"
 #include <gtest/gtest.h>
 #include <vector>
 
@@ -152,6 +152,45 @@ TEST(DemoRecoveryTest, OnlyAMovedCupReportsItsUsedRecoveries) {
   EXPECT_FALSE(demo_recoveries_used_up("REFINE_CUP", "CUP_MOVED", 1, 2));
   EXPECT_FALSE(demo_recoveries_used_up("REFINE_CUP", "CUP_MOVED", 0, 0)); // Recovery off.
   EXPECT_FALSE(demo_recoveries_used_up("APPROACH_CUP", "CUP_VIEW_FAILED", 2, 2));
+}
+
+TEST(DemoRecoveryTest, CellRecoveryTriggersOnlyAfterRetriesOnClusterBlocked) {
+  using Action = FailureAction;
+  auto cluster_failure = [](int retries, int used, int limit, bool blocked = false) {
+    StageFailure f;
+    f.stage = Stage::PickDynamixel;
+    f.code = "PICK_CLUSTER_BLOCKED";
+    f.retryable = true;
+    f.blocked = blocked;
+    f.retries = retries;
+    f.max_retries = 2;
+    f.cell_recoveries = used;
+    f.cell_recovery_limit = limit;
+    return f;
+  };
+  // Normal stage retries run first before any separation motion.
+  EXPECT_EQ(decide_stage_failure(cluster_failure(0, 0, 1)), Action::Retry);
+  EXPECT_EQ(decide_stage_failure(cluster_failure(1, 0, 1)), Action::Retry);
+  // Once retries are exhausted and limit allows, trigger CellRecovery.
+  EXPECT_EQ(decide_stage_failure(cluster_failure(2, 0, 1)), Action::CellRecovery);
+  // Already used in this round -> OperatorWait (never push twice when limit is 1).
+  EXPECT_EQ(decide_stage_failure(cluster_failure(2, 1, 1)), Action::OperatorWait);
+  // Disabled (limit 0) -> OperatorWait.
+  EXPECT_EQ(decide_stage_failure(cluster_failure(2, 0, 0)), Action::OperatorWait);
+  // Unlimited (-1) keeps trying after any number of prior recoveries.
+  EXPECT_EQ(decide_stage_failure(cluster_failure(2, 0, -1)), Action::CellRecovery);
+  EXPECT_EQ(decide_stage_failure(cluster_failure(2, 5, -1)), Action::CellRecovery);
+  // Blocked / faulted -> End even when unlimited.
+  EXPECT_EQ(decide_stage_failure(cluster_failure(2, 0, 1, true)), Action::End);
+  EXPECT_EQ(decide_stage_failure(cluster_failure(2, 0, -1, true)), Action::End);
+  // Generic PICK_PLAN_FAILED does NOT trigger CellRecovery.
+  auto generic = cluster_failure(2, 0, -1);
+  generic.code = "PICK_PLAN_FAILED";
+  EXPECT_EQ(decide_stage_failure(generic), Action::OperatorWait);
+  EXPECT_TRUE(cell_recovery_config_error(-1).empty());
+  EXPECT_TRUE(cell_recovery_config_error(0).empty());
+  EXPECT_TRUE(cell_recovery_config_error(1).empty());
+  EXPECT_FALSE(cell_recovery_config_error(-2).empty());
 }
 } // namespace
 } // namespace demo_1f

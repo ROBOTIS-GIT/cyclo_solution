@@ -1,5 +1,5 @@
 #include "demo_1f/tasks/task_manager.hpp"
-#include "demo_1f/tasks/demo_recovery.hpp"
+#include "demo_1f/tasks/recovery/demo_recovery.hpp"
 #include "demo_1f/motions/handover/cup_handover_motion.hpp"
 #include <algorithm>
 #include <functional>
@@ -4460,6 +4460,38 @@ TEST_F(DemoCountedCellsTest, CupSectionFollowsTheCountedRoundsWithoutABasketChec
   EXPECT_EQ(pick_cup->runs, 1);
   EXPECT_EQ(place->runs, 1);
   EXPECT_EQ(result.get().result->last_completed_stage, "RETURN_INITIAL");
+}
+
+TEST_F(DemoCountedCellsTest, AChangedCellCountStartsWithTheNextCycle) {
+  cells = 5;
+  int pours = 0; // Pours allowed to finish.
+  pour->may_finish = [&] { return pour->runs <= pours; };
+  const auto reach_pour = [this](int run) {
+    const auto end = std::chrono::steady_clock::now() + 5s;
+    while (pour->runs < run && std::chrono::steady_clock::now() < end) pump();
+    return pour->runs == run;
+  };
+  auto goal = send("loop"); ASSERT_TRUE(goal);
+  auto result = client->async_get_result(goal);
+  // Changed inside cycle 1, before its rounds are done.
+  EXPECT_FALSE(node->set_parameter(rclcpp::Parameter("demo.cells_per_basket", 11)).successful); // max_cell_rounds 10.
+  EXPECT_FALSE(node->set_parameter(rclcpp::Parameter("demo.cells_per_basket", -1)).successful);
+  ASSERT_TRUE(node->set_parameter(rclcpp::Parameter("demo.cells_per_basket", 1)).successful);
+  ASSERT_TRUE(reach_pour(1));
+  EXPECT_EQ(picks, 2);
+  auto status = TaskManagerTestAccess::progress(*manager);
+  EXPECT_EQ(status.loop_cycle, 1u);
+  EXPECT_EQ(status.cells_per_cycle, 2u);
+  const auto first_elapsed = status.loop_elapsed;
+  pours = 1;
+  ASSERT_TRUE(reach_pour(2));
+  EXPECT_EQ(picks, 3);
+  status = TaskManagerTestAccess::progress(*manager);
+  EXPECT_EQ(status.loop_cycle, 2u);
+  EXPECT_EQ(status.cells_per_cycle, 1u);
+  EXPECT_GT(status.loop_elapsed, first_elapsed); // Not restarted by the new cycle.
+  auto cancel = client->async_cancel_goal(goal); wait(cancel);
+  wait(result);
 }
 
 // demo.pick_timeout = 0.3 s.

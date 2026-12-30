@@ -7,6 +7,8 @@ bool hold_before_motion
 bool recover
 bool skip_last  # leave out the object of the last pick (keeps the earlier skips too)
 bool keep_skips  # false: all skipped objects may be picked again
+# Cluster recovery: closed-finger eccentric diagonal push and return to observe (no pick).
+bool separate
 ---
 bool success
 bool holding

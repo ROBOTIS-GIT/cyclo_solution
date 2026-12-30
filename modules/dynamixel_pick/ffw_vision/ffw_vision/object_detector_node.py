@@ -6,7 +6,7 @@ from ament_index_python.packages import get_package_share_directory
 from ffw_vision.blob_detector import detect, DetectorParams
 from ffw_vision.camera_config import declare_camera_parameters, load_camera_config
 from ffw_vision.depth_stats import color_from_msg, depth_from_msg
-from ffw_vision.hybrid_detector import detect_hybrid, HybridParams
+from ffw_vision.hybrid_detector import detect_hybrid, HybridParams, RECT
 from ffw_vision.input_check import stamp_to_ns
 from ffw_vision.obb_detector import yolo_obb_detector
 from ffw_vision.observation import make_object_array
@@ -28,7 +28,7 @@ LOG_PERIOD_SEC = 2.0
 SPIN_TIMEOUT_SEC = 0.1
 # process_seg steps; basket .. match are inside detect_hybrid
 FRAME_STEPS = ('convert', 'seg', 'obb', 'basket', 'plane', 'seg_tops', 'obb_tops', 'match',
-               'publish', 'debug')
+               'rect_fit', 'publish', 'debug')
 # parts of 'plane' (support_scene, fit_plane), keyed 'plane:<part>' in the timings
 PLANE_STEPS = ('valid', 'points', 'ring', 'ring_pts', 'ransac', 'refine', 'inner', 'gray',
                'heights')
@@ -73,6 +73,20 @@ def info_rows(objects):
                     f'{o.length_m * 1000:3.0f}x{o.width_m * 1000:<3.0f}  {o.score:5.2f}  '
                     f'{ANGLE_SOURCE_TEXT.get(o.angle_source, o.angle_source[:4]):3s}'
                     f'{"  AMBIGUOUS" if o.ambiguous else ""}')
+    return rows
+
+
+def rect_rows(debug, seconds):
+    """Info panel table of the rectangle fit: plane directions (deg) and scores per object."""
+    rows = ['', f'rectangle fit {seconds * 1000:.0f} ms   (e edge, d depth, m mask, conf lead)',
+            ' #  legacy  rect  conf   total (legacy)  e     d     m']
+    for i, info in enumerate(debug, 1):
+        fit, legacy = info['rect_fit'], f'{i:2d}  {info["legacy_deg"]:6.1f}'
+        rows.append(f'{legacy}  no fit' if fit is None else
+                    f'{legacy} {fit.deg:5.1f}  {fit.confidence:.3f}  {fit.total:.2f}'
+                    f'  ({fit.start_total:.2f})    '
+                    f'{fit.edge:.2f}  {fit.depth:.2f}  {fit.mask:.2f}'
+                    f'{"" if info["source"] == RECT else "  legacy kept"}')
     return rows
 
 
@@ -138,7 +152,8 @@ class ObjectDetectorNode(Node):
                 self.info_head.insert(1, f'          obb {os.path.basename(self.model_name)}'
                                          f' (imgsz {self.get_parameter("obb_imgsz").value})')
                 self.info_head[-1] += (f'   window {p.hybrid_window_deg:g} deg   match'
-                                       f' {p.hybrid_match_px:g} px   merge {p.box_merge_px:g} px')
+                                       f' {p.hybrid_match_px:g} px   merge {p.box_merge_px:g} px'
+                                       f'   direction {p.hybrid_orientation_method}')
         else:
             raise ValueError(f'unknown detector: {self.detector}')
         self.camera_info = None
@@ -246,13 +261,14 @@ class ObjectDetectorNode(Node):
             boxes = None if self.boxes is None else self.boxes(color, self.params.conf)
             add_time(timings, 'obb', lap)
             model_ms = (time.perf_counter() - start) * 1000
+            debug = []
             if self.boxes is None:
                 objects, plane = detect_seg(color, depth, info.k, info.d, segments, self.params,
                                             self.rays_for(info))
             else:
                 objects, plane = detect_hybrid(
                     color, depth, info.k, info.d, segments, boxes, self.params,
-                    self.rays_for(info), timings=timings)
+                    self.rays_for(info), debug, timings)
             total_ms = (time.perf_counter() - start) * 1000
         except ValueError as error:
             self.get_logger().error(str(error), throttle_duration_sec=LOG_PERIOD_SEC)
@@ -269,7 +285,8 @@ class ObjectDetectorNode(Node):
             self.info_pub.publish(String(data='\n'.join(
                 self.info_head + [f'frame     {plane_text}   objects {len(objects)}   models'
                                   f' {model_ms:.0f} ms   total {total_ms:.0f} ms', '']
-                + info_rows(objects))))
+                + info_rows(objects)
+                + (rect_rows(debug, timings['rect_fit']) if 'rect_fit' in timings else []))))
             add_time(timings, 'debug', lap)
         summary = ' '.join(seg_summary(o) for o in objects)
         plane_text = f'{plane[1]:.3f}m' if plane else '-'

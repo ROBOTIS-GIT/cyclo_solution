@@ -15,9 +15,10 @@ void DemoRun::enter(Stage next, Time now) {
 void DemoRun::start(const std::string & command, Time now) {
   *this = DemoRun{}; // Nothing carries over from an earlier run.
   pick_only = command == "pick";
-  initial_only = command == "initial";
+  recovery_pose = command == "recovery";
+  initial_only = command == "initial" || recovery_pose;
   loop = command == "loop"; // Resume keeps it.
-  started = now;
+  started = loop_started = now;
   enter(pick_only ? Stage::PickDynamixel : Stage::InitializeRobot, now);
 }
 

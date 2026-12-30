@@ -2,11 +2,12 @@ demo_manager:
   ros__parameters:
     pour_fixed: {enabled: true, speed_scale: 1.0, basket_tolerance: 0.03} # Menu 8 replay; tolerance: basket XY m.
     demo:
-      max_retries: 2       # Stage retries before any motion.
+      max_retries: 1       # Stage retries before any motion.
       retry_delay: 1.0     # s
+      cell_recovery_limit: -1  # Max cluster-separation pushes per round (-1 = unlimited, 0 = off).
       grasp_check: # After PICK_DYNAMIXEL
         recover: true     # false: only logged.
-        max_retries: 2
+        max_retries: 1
         service: /ffw_grasp/right_wrist/check_grasp
         empty_angle: 0.985 # rad
         min_near: 0.5     # Held 1.00, one finger folded 0.00.
@@ -86,6 +87,33 @@ demo_manager:
           tolerance: 0.01
           planning_tolerance: 0.001
           timeout: 45.0
+      recovery_pose:
+        steps: [open_left, open_right, observe_robot]
+        open_left:
+          type: gripper
+          arm: left
+          target: [0.0]
+          duration: 0.6
+          timeout: 12.0
+        open_right:
+          type: gripper
+          arm: right
+          target: [0.0]
+          duration: 0.6
+          timeout: 12.0
+        observe_robot:
+          type: joint_group
+          group: initial_pose
+          joint_names: [arm_l_joint1, arm_l_joint2, arm_l_joint3, arm_l_joint4, arm_l_joint5, arm_l_joint6, arm_l_joint7,
+                        arm_r_joint1, arm_r_joint2, arm_r_joint3, arm_r_joint4, arm_r_joint5, arm_r_joint6, arm_r_joint7,
+                        lift_joint, head_joint1, head_joint2]
+          target: [1.05, 0.0, 0.0, -2.27, 0.0, 0.35, 0.0,
+                   1.05, 0.0, 0.0, -2.27, 0.0, 0.35, 0.0,
+                   -0.100, 0.69, 0.0]
+          tolerance: 0.01
+          planning_tolerance: 0.001
+          min_duration: 10.0
+          timeout: 60.0
       look_right:
         steps: [turn_head]
         turn_head:
