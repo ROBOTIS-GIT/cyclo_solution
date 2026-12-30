@@ -219,10 +219,13 @@ function applyFullscreenState(active) {
   renderCameras();
 }
 
+const IS_EPIPHANY = /\bEpiphany\b/i.test(navigator.userAgent || "");
+
 async function toggleFullscreen() {
   if (!isFullscreen) {
     applyFullscreenState(true);
-    if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    // WebKitGTK (Epiphany) on Jetson crashes on DOM requestFullscreen(); use in-page exhibition mode.
+    if (!IS_EPIPHANY && document.documentElement.requestFullscreen && !document.fullscreenElement) {
       try {
         await document.documentElement.requestFullscreen();
       } catch (_) {
@@ -231,7 +234,7 @@ async function toggleFullscreen() {
     }
   } else {
     applyFullscreenState(false);
-    if (document.fullscreenElement && document.exitFullscreen) {
+    if (!IS_EPIPHANY && document.fullscreenElement && document.exitFullscreen) {
       try {
         await document.exitFullscreen();
       } catch (_) {}
