@@ -12,8 +12,11 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+KST = timezone(timedelta(hours=9))
+WEEKDAYS_KO = ("월", "화", "수", "목", "금", "토", "일")
 
 ACTIONS = {
     "initial": "1", "recovery": "b", "pick_cell": "2", "handover_cell": "3", "approach_cup": "4",
@@ -218,6 +221,7 @@ class Control:
             "mode": "interval",
             "run_minutes": 50,
             "rest_minutes": 10,
+            "days": [0, 1, 2, 3, 4, 5, 6],  # 0=월 .. 6=일
             "windows": [
                 {"start": "10:00", "end": "12:00"},
                 {"start": "13:00", "end": "17:30"},
@@ -349,32 +353,48 @@ class Control:
         return False
 
     def _next_window_start(self, now_dt):
+        active_days = set(self.scheduler["days"])
         cur_sec = now_dt.hour * 3600 + now_dt.minute * 60 + now_dt.second
         best_wait = None
         best_label = None
-        for win in self.scheduler["windows"]:
-            s_min = self._parse_hhmm(win["start"])
-            s_sec = s_min * 60
-            wait = s_sec - cur_sec
-            if wait <= 0:
-                wait += 86400
-            if best_wait is None or wait < best_wait:
-                best_wait = wait
-                best_label = win["start"]
+        for day_offset in range(0, 8):
+            wd = (now_dt.weekday() + day_offset) % 7
+            if wd not in active_days:
+                continue
+            for win in self.scheduler["windows"]:
+                s_min = self._parse_hhmm(win["start"])
+                wait = day_offset * 86400 + s_min * 60 - cur_sec
+                if wait <= 0:
+                    continue
+                if best_wait is None or wait < best_wait:
+                    best_wait = wait
+                    best_label = win["start"] if day_offset == 0 else f"{WEEKDAYS_KO[wd]} {win['start']}"
         return best_label, best_wait
+
+    def _next_active_day_start(self, now_dt):
+        active_days = set(self.scheduler["days"])
+        cur_sec = now_dt.hour * 3600 + now_dt.minute * 60 + now_dt.second
+        for day_offset in range(1, 8):
+            wd = (now_dt.weekday() + day_offset) % 7
+            if wd in active_days:
+                return f"{WEEKDAYS_KO[wd]} 00:00", day_offset * 86400 - cur_sec
+        return None, None
 
     def _scheduler_remaining_sec(self, now_mono):
         sc = self.scheduler
         if not sc["enabled"]:
             return None
+        eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"], tz=KST)
         if sc["mode"] == "interval":
+            if eff_dt.weekday() not in sc["days"]:
+                _, wait = self._next_active_day_start(eff_dt)
+                return wait
             if sc["phase"] == "running":
                 return max(0, int(sc["run_minutes"] * 60 - (now_mono - sc["phase_since"])))
             if sc["phase"] == "resting":
                 return max(0, int(sc["rest_minutes"] * 60 - (now_mono - sc["phase_since"])))
             return 0
         if sc["phase"] == "resting":
-            eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"])
             _, wait = self._next_window_start(eff_dt)
             return wait
         return None
@@ -382,15 +402,19 @@ class Control:
     def scheduler_status(self):
         now_mono = time.monotonic()
         sc = self.scheduler
-        eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"])
+        eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"], tz=KST)
         next_start_hhmm = None
-        if sc["enabled"] and sc["mode"] == "windows" and sc["phase"] in {"resting", "finishing"}:
-            next_start_hhmm, _ = self._next_window_start(eff_dt)
+        if sc["enabled"] and sc["phase"] in {"resting", "finishing"}:
+            if sc["mode"] == "windows":
+                next_start_hhmm, _ = self._next_window_start(eff_dt)
+            elif eff_dt.weekday() not in sc["days"]:
+                next_start_hhmm, _ = self._next_active_day_start(eff_dt)
         return {
             "enabled": sc["enabled"],
             "mode": sc["mode"],
             "run_minutes": sc["run_minutes"],
             "rest_minutes": sc["rest_minutes"],
+            "days": list(sc["days"]),
             "windows": list(sc["windows"]),
             "phase": sc["phase"],
             "remaining_sec": self._scheduler_remaining_sec(now_mono),
@@ -436,11 +460,21 @@ class Control:
             self._parse_hhmm(win.get("start", ""))
             self._parse_hhmm(win.get("end", ""))
             clean_windows.append({"start": win["start"], "end": win["end"]})
+        days = cfg.get("days", sc["days"])
+        if not isinstance(days, list):
+            raise Conflict("요일 형식이 올바르지 않습니다.")
+        clean_days = sorted({int(d) for d in days if isinstance(d, int) and not isinstance(d, bool) and 0 <= d <= 6})
+        if not clean_days:
+            raise Conflict("운영 요일을 1개 이상 선택하세요.")
         enabled = bool(cfg.get("enabled", sc["enabled"]))
         was_enabled = sc["enabled"]
+        prev_mode = sc["mode"]
+        prev_days = set(sc["days"])
+        eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"], tz=KST)
+        today_added = eff_dt.weekday() not in prev_days and eff_dt.weekday() in clean_days
         sc.update(
             enabled=enabled, mode=mode, run_minutes=run_min, rest_minutes=rest_min,
-            windows=clean_windows, stop_sent=False,
+            days=clean_days, windows=clean_windows, stop_sent=False,
         )
         if not enabled:
             sc["phase"] = "off"
@@ -457,7 +491,12 @@ class Control:
                 sc["message"] = "꺼짐 (수동 제어)"
                 self.event("스케줄러 · 꺼짐")
         else:
-            if not was_enabled or sc["phase"] in {"off", "paused_safety", "waiting_ready"}:
+            if (
+                not was_enabled
+                or mode != prev_mode
+                or today_added
+                or sc["phase"] in {"off", "paused_safety", "waiting_ready"}
+            ):
                 sc["phase"] = "running"
                 sc["phase_since"] = time.monotonic()
             sc["message"] = (
@@ -545,8 +584,24 @@ class Control:
             return
 
         now_mono = time.monotonic()
+        eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"], tz=KST)
         idle = not self.busy() and not self.robot_busy()
         looping = self.job is not None and self.job["action"] == "loop" and self.job["state"] == "running"
+
+        if eff_dt.weekday() not in sc["days"]:
+            today_ko = WEEKDAYS_KO[eff_dt.weekday()]
+            if looping:
+                sc["phase"] = "finishing"
+                sc["message"] = f"휴무 요일({today_ko}) · 이번 회차 마무리 중"
+                if not sc["stop_sent"]:
+                    sc["stop_sent"] = True
+                    self.stop_after_cycle()
+                    self.event(f"스케줄러 · 휴무 요일({today_ko}), 이번 회차까지만 요청")
+            else:
+                sc["phase"] = "resting"
+                sc["stop_sent"] = False
+                sc["message"] = f"휴무 요일({today_ko}) · 다음 운영 요일 대기 중"
+            return
 
         if sc["mode"] == "interval":
             if sc["phase"] not in {"running", "finishing", "resting"}:
@@ -592,7 +647,7 @@ class Control:
                 else:
                     sc["message"] = f"휴식 중 · {rem // 60}분 {rem % 60:02d}초 후 자동 시작"
         else:
-            eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"])
+            eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"], tz=KST)
             in_win = self._in_schedule_window(eff_dt)
             if in_win:
                 sc["phase"] = "running"
@@ -613,6 +668,15 @@ class Control:
                     sc["phase"] = "resting"
                     sc["stop_sent"] = False
                     sc["message"] = f"시간표 휴식 중 (기준 시각 {eff_dt.strftime('%H:%M')})"
+
+    def jetson_clock(self):
+        now = datetime.now(KST)
+        return {
+            "epoch_ms": int(now.timestamp() * 1000),
+            "iso": now.isoformat(timespec="seconds"),
+            "weekday": WEEKDAYS_KO[now.weekday()],
+            "label": f"{now.month:02d}/{now.day:02d} ({WEEKDAYS_KO[now.weekday()]}) {now.strftime('%H:%M:%S')}",
+        }
 
     def status(self):
         idle = not self.busy() and not self.robot_busy()
@@ -671,6 +735,7 @@ class Control:
             "halted": self.halted, "stop_unconfirmed_acked": self.stop_unconfirmed_acked,
             "job": self.job, "robot": self.robot,
             "monitor": monitor,
+            "clock": self.jetson_clock(),
             "scheduler": self.scheduler_status(),
             "desk": self.desk_status(),
             "cycle_message": self.cycle_message, "enabled": enabled,

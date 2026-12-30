@@ -140,6 +140,7 @@ let schedDraft = {
   mode: "interval",
   run_minutes: 50,
   rest_minutes: 10,
+  days: [0, 1, 2, 3, 4, 5, 6],
   windows: [{ start: "10:00", end: "12:00" }, { start: "13:00", end: "17:30" }],
   dirty: false,
 };
@@ -150,6 +151,7 @@ let deskDraft = {
 };
 let schedClock = { phase: "", mode: "", targetMs: null };
 let elapsedClock = { active: false, originMs: null };
+let jetsonClockAnchor = { epochMs: null, perfMs: null };
 let logSource = "events";
 let followLogs = true;
 let logRequest = 0;
@@ -668,9 +670,39 @@ function render() {
   }
 
   renderFlow(fresh, robot, job);
+  syncJetsonClock(status.clock);
   renderFullscreenRestOverlay(status.scheduler, robotFault || jobFault || status.halted);
   renderOpsSettings();
   renderCameras();
+}
+
+const WEEKDAYS_KO = ["일", "월", "화", "수", "목", "금", "토"];
+
+function formatJetsonClock(epochMs) {
+  // Format in KST (UTC+9) regardless of browser/container timezone.
+  const d = new Date(epochMs + 9 * 3600 * 1000);
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const wd = WEEKDAYS_KO[d.getUTCDay()];
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mi = String(d.getUTCMinutes()).padStart(2, "0");
+  const ss = String(d.getUTCSeconds()).padStart(2, "0");
+  return `${mm}/${dd} (${wd}) ${hh}:${mi}:${ss}`;
+}
+
+function syncJetsonClock(clock) {
+  if (!clock || clock.epoch_ms === null || clock.epoch_ms === undefined) return;
+  const nowPerf = performance.now();
+  if (jetsonClockAnchor.epochMs === null || jetsonClockAnchor.perfMs === null) {
+    jetsonClockAnchor = { epochMs: clock.epoch_ms, perfMs: nowPerf };
+  } else {
+    const predicted = jetsonClockAnchor.epochMs + (nowPerf - jetsonClockAnchor.perfMs);
+    if (Math.abs(clock.epoch_ms - predicted) > 1800) {
+      jetsonClockAnchor = { epochMs: clock.epoch_ms, perfMs: nowPerf };
+    }
+  }
+  const curMs = jetsonClockAnchor.epochMs + (nowPerf - jetsonClockAnchor.perfMs);
+  show("#jetson-clock", formatJetsonClock(curMs));
 }
 
 function formatRestDuration(seconds) {
@@ -701,6 +733,10 @@ function syncSchedClock(sc) {
 }
 
 function renderSmoothTimers() {
+  if (jetsonClockAnchor.epochMs !== null && jetsonClockAnchor.perfMs !== null) {
+    const curMs = jetsonClockAnchor.epochMs + (performance.now() - jetsonClockAnchor.perfMs);
+    show("#jetson-clock", formatJetsonClock(curMs));
+  }
   if (!status) return;
   if (elapsedClock.active && elapsedClock.originMs !== null) {
     const sec = Math.max(0, Math.floor((performance.now() - elapsedClock.originMs) / 1000));
@@ -713,18 +749,21 @@ function renderSmoothTimers() {
   if (sc && sc.enabled && schedClock.targetMs !== null) {
     const rem = Math.max(0, Math.ceil((schedClock.targetMs - performance.now()) / 1000));
     const remText = formatRestDuration(rem);
-    if (sc.phase === "resting") {
-      if (sc.mode === "windows" && sc.next_start_hhmm) {
-        show("#fs-rest-headline", `약 ${remText} 후 시연이 재개됩니다`);
-      } else {
-        show("#fs-rest-countdown", `${remText} 후`);
-        tone("#fs-live-badge", `☕ 휴식 · ${remText} 후`, "info");
-        show("#sched-live-status", `휴식 중 · ${remText} 후 자동 시작`);
-      }
+    if (sc.phase === "resting" && !sc.next_start_hhmm) {
+      show("#fs-rest-countdown", `${remText} 후`);
+      tone("#fs-live-badge", `☕ 휴식 · ${remText} 후`, "info");
+      show("#sched-live-status", `휴식 중 · ${remText} 후 자동 시작`);
     } else if (sc.phase === "running" && sc.mode === "interval") {
       show("#sched-live-status", `가동 중 · ${remText} 후 회차 마무리`);
     }
   }
+}
+
+const SCHED_DAYS_KO = ["월", "화", "수", "목", "금", "토", "일"];
+
+function formatActiveDays(days) {
+  if (!Array.isArray(days) || days.length === 0 || days.length === 7) return "매일";
+  return days.map(d => SCHED_DAYS_KO[d]).filter(Boolean).join("·");
 }
 
 function renderFullscreenRestOverlay(sc, alertActive) {
@@ -740,11 +779,12 @@ function renderFullscreenRestOverlay(sc, alertActive) {
 
   if (isResting) {
     const remText = smoothRem !== null ? formatRestDuration(smoothRem) : "";
-    if (sc.mode === "windows" && sc.next_start_hhmm) {
+    if (sc.next_start_hhmm) {
       show("#fs-rest-kicker", "다음 시연 시간 안내");
       show("#fs-rest-countdown", `${sc.next_start_hhmm} 다시 시작`);
-      show("#fs-rest-headline", remText ? `약 ${remText} 후 시연이 재개됩니다` : "예정된 시각에 시연이 재개됩니다");
-      show("#fs-rest-meta", `운영 시간표 · 기준 시각 ${sc.clock_hhmm || ""}`);
+      show("#fs-rest-headline", "예정된 운영 시간에 시연이 자동으로 시작됩니다");
+      const dayLabel = formatActiveDays(sc.days);
+      show("#fs-rest-meta", `운영 요일: ${dayLabel}${sc.clock_hhmm ? " · 현재 " + sc.clock_hhmm : ""}`);
       tone("#fs-live-badge", `☕ ${sc.next_start_hhmm} 재시작`, "info");
     } else {
       show("#fs-rest-kicker", "잠시 휴식 중입니다");
@@ -832,6 +872,7 @@ function renderOpsSettings() {
       schedDraft.mode = sc.mode || "interval";
       schedDraft.run_minutes = sc.run_minutes ?? 50;
       schedDraft.rest_minutes = sc.rest_minutes ?? 10;
+      schedDraft.days = Array.isArray(sc.days) && sc.days.length ? [...sc.days] : [0, 1, 2, 3, 4, 5, 6];
       schedDraft.windows = (sc.windows || []).map(w => ({ ...w }));
       const runInp = document.querySelector("#sched-run-min");
       const restInp = document.querySelector("#sched-rest-min");
@@ -864,6 +905,10 @@ function renderOpsSettings() {
     ? (schedDraft.mode === "interval" ? `${schedDraft.run_minutes}분 / ${schedDraft.rest_minutes}분` : `시간표 (${schedDraft.windows.length}구간)`)
     : "수동 제어");
   show("#sched-update-btn", schedDraft.dirty ? "변경된 시간 적용" : "시간 변경 적용");
+  for (const btn of document.querySelectorAll("[data-sched-day]")) {
+    const day = Number(btn.dataset.schedDay);
+    btn.setAttribute("aria-pressed", String(schedDraft.days.includes(day)));
+  }
   const isInt = schedDraft.mode === "interval";
   document.querySelector("#sched-mode-interval")?.setAttribute("aria-pressed", String(isInt));
   document.querySelector("#sched-mode-windows")?.setAttribute("aria-pressed", String(!isInt));
@@ -1434,9 +1479,23 @@ function submitScheduler(button, enabled) {
     mode: schedDraft.mode,
     run_minutes: schedDraft.run_minutes,
     rest_minutes: schedDraft.rest_minutes,
+    days: schedDraft.days,
     windows: schedDraft.windows,
     client_epoch_ms: Date.now(),
   }, () => { schedDraft.dirty = false; });
+}
+
+for (const dayBtn of document.querySelectorAll("[data-sched-day]")) {
+  dayBtn.addEventListener("click", () => {
+    const day = Number(dayBtn.dataset.schedDay);
+    const has = schedDraft.days.includes(day);
+    if (has && schedDraft.days.length <= 1) return; // keep at least 1 day selected
+    schedDraft.days = has
+      ? schedDraft.days.filter(d => d !== day)
+      : [...schedDraft.days, day].sort((a, b) => a - b);
+    schedDraft.dirty = true;
+    renderOpsSettings();
+  });
 }
 
 for (const tab of document.querySelectorAll("[data-sched-mode]")) {

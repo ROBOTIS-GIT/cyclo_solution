@@ -20,6 +20,7 @@
       </div>
     </div>
     <div class="topbar-controls">
+      <span id="jetson-clock" class="clock-pill mono" title="Jetson 시스템 현재 시각 (KST)">—</span>
       <div class="fs-header-metrics" aria-label="상태 배지">
         <span id="fs-live-badge" class="pill-badge" data-tone="good">LIVE</span>
         <span id="fs-header-elapsed" class="pill-badge mono" data-tone="muted" hidden>—</span>
@@ -457,6 +458,16 @@
               <span id="sched-phase-badge" class="signal" data-tone="muted">꺼짐</span>
             </div>
             <span id="sched-summary-pill" class="mono ops-delta">수동 제어</span>
+          </div>
+
+          <div class="ops-days-row" role="group" aria-label="운영 요일 선택">
+            <button type="button" data-sched-day="0" aria-pressed="true">월</button>
+            <button type="button" data-sched-day="1" aria-pressed="true">화</button>
+            <button type="button" data-sched-day="2" aria-pressed="true">수</button>
+            <button type="button" data-sched-day="3" aria-pressed="true">목</button>
+            <button type="button" data-sched-day="4" aria-pressed="true">금</button>
+            <button type="button" data-sched-day="5" aria-pressed="true">토</button>
+            <button type="button" data-sched-day="6" aria-pressed="true">일</button>
           </div>
 
           <div class="ops-mode-tabs" role="group" aria-label="스케줄 모드">

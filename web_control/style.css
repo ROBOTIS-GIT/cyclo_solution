@@ -175,6 +175,22 @@ html[data-theme="light"] .logo-white { display: none; }
 .robot-name { font-size: 12px; color: var(--muted); font-weight: 500; }
 
 .topbar-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.clock-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--sub);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+body[data-fullscreen="true"] .clock-pill {
+  font-size: 14px;
+  padding: 6px 13px;
+}
 .tool-btn { font-size: 12px; font-weight: 650; min-height: 34px; padding: 5px 10px; }
 .fs-btn {
   font-size: 12px;
@@ -529,22 +545,22 @@ button.cancel { background: var(--danger-bg); border-color: var(--danger-border)
 }
 .fs-rest-overlay[hidden] { display: none !important; }
 .fs-rest-card {
-  max-width: 460px;
+  max-width: 560px;
   width: 100%;
-  padding: 28px 32px;
+  padding: 28px 34px;
   border-radius: 20px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  background: rgba(11, 18, 34, 0.88);
+  background: rgba(11, 18, 34, 0.90);
   backdrop-filter: blur(10px);
   border: 1.5px solid rgba(56, 189, 248, 0.5);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
 }
 [data-theme="light"] .fs-rest-card {
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.95);
   border-color: rgba(2, 132, 199, 0.48);
   box-shadow: 0 18px 38px rgba(15, 23, 42, 0.14);
 }
@@ -561,11 +577,12 @@ button.cancel { background: var(--danger-bg); border-color: var(--danger-border)
   font-weight: 800;
 }
 .fs-rest-countdown {
-  font-size: clamp(32px, 3.6vw, 48px);
+  font-size: clamp(24px, 2.7vw, 40px);
   font-weight: 900;
   letter-spacing: -0.02em;
   color: var(--blue);
   line-height: 1.15;
+  white-space: nowrap;
 }
 .fs-rest-headline {
   font-size: clamp(16px, 1.5vw, 20px);
@@ -1008,6 +1025,22 @@ button.cancel { background: var(--danger-bg); border-color: var(--danger-border)
   border-color: var(--green);
   color: #090f1d;
 }
+.ops-days-row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+.ops-days-row button {
+  min-height: 30px;
+  padding: 3px 0;
+  font-size: 12px;
+  font-weight: 750;
+}
+.ops-days-row button[aria-pressed="true"] {
+  background: var(--info-bg);
+  border-color: var(--blue);
+  color: var(--blue);
+}
 .ops-mode-tabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1208,7 +1241,25 @@ body[data-fullscreen="true"] .op-only { display: none !important; }
 body[data-fullscreen="true"] .fs-only { display: flex; }
 body[data-fullscreen="true"] .fs-header-metrics { display: inline-flex; }
 body[data-fullscreen="true"] .topbar { flex: none; position: static; }
-body[data-fullscreen="true"] .topbar-inner { max-width: none; padding: 9px 20px; }
+body[data-fullscreen="true"] .topbar-inner {
+  max-width: none;
+  padding: 8px 18px;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+body[data-fullscreen="true"] .brand { flex-shrink: 0; }
+body[data-fullscreen="true"] .topbar-controls {
+  flex-wrap: nowrap;
+  gap: 7px;
+  min-width: 0;
+}
+body[data-fullscreen="true"] #fs-header-elapsed,
+body[data-fullscreen="true"] #fs-header-cycle { display: none !important; }
+body[data-fullscreen="true"] .clock-pill {
+  font-size: 13px;
+  padding: 5px 11px;
+  flex-shrink: 0;
+}
 body[data-fullscreen="true"] .shell {
   max-width: none;
   width: 100%;
@@ -1452,27 +1503,37 @@ body[data-fullscreen="true"] .sensor-pill { font-size: 11.5px; padding: 3px 8px;
   .right-mode-tabs button { min-height: 36px; }
   .cells-grid button { min-height: 38px; }
 
-  /* Fullscreen Mode on Tablet: Keep 2-column NO-SCROLL layout (63% diagram / 37% unified vision) */
-  body[data-fullscreen="true"] .topbar-inner { padding: 8px 14px; }
-  body[data-fullscreen="true"] .fs-quick-actions button { min-height: 40px; padding: 6px 11px; font-size: 12.5px; }
-  body[data-fullscreen="true"] .shell { padding: 10px 12px 12px; }
+  /* Fullscreen Mode on Tablet: Strict 1-line topbar + 2-column NO-SCROLL layout (62% / 38%) */
+  body[data-fullscreen="true"] .topbar-inner { padding: 7px 12px; gap: 6px; }
+  body[data-fullscreen="true"] .topbar-controls { gap: 5px; }
+  body[data-fullscreen="true"] .robot-name { display: none; }
+  body[data-fullscreen="true"] .logo { height: 20px; }
+  body[data-fullscreen="true"] .brand-title h1 { font-size: 15px; }
+  body[data-fullscreen="true"] .clock-pill { font-size: 12px; padding: 4px 8px; }
+  body[data-fullscreen="true"] .pill-badge { font-size: 12px; padding: 4px 8px; }
+  body[data-fullscreen="true"] .fs-quick-actions { gap: 4px; }
+  body[data-fullscreen="true"] .fs-quick-actions button { min-height: 36px; padding: 5px 9px; font-size: 12px; }
+  body[data-fullscreen="true"] .tool-btn,
+  body[data-fullscreen="true"] .fs-btn { min-height: 36px; padding: 5px 9px; font-size: 12px; white-space: nowrap; }
+  body[data-fullscreen="true"] .shell { padding: 8px 10px 10px; }
   body[data-fullscreen="true"] .stage-grid {
-    grid-template-columns: minmax(0, 63%) minmax(260px, 37%);
-    gap: 12px;
+    grid-template-columns: minmax(0, 62%) minmax(260px, 38%);
+    gap: 10px;
   }
-  body[data-fullscreen="true"] .wing-center { padding: 12px 14px; }
-  body[data-fullscreen="true"] .fs-stage-title { font-size: clamp(22px, 2.4vw, 30px); }
-  body[data-fullscreen="true"] .fs-mini-card { min-width: 92px; padding: 8px 12px; }
-  body[data-fullscreen="true"] .fs-mini-card span { font-size: 12.5px; }
-  body[data-fullscreen="true"] .fs-mini-card strong { font-size: 19px; }
-  body[data-fullscreen="true"] .steps-card { padding: 11px 14px; gap: 9px; }
-  body[data-fullscreen="true"] .steps-heading { font-size: 16px; }
-  body[data-fullscreen="true"] .steps-list { gap: 7px; }
-  body[data-fullscreen="true"] .step-chip { font-size: 16px; padding: 8px 14px; }
-  body[data-fullscreen="true"] .step-sep { font-size: 18px; }
-  body[data-fullscreen="true"] .cam-role-title { font-size: 15px; }
-  body[data-fullscreen="true"] #fs-header-elapsed,
-  body[data-fullscreen="true"] #fs-header-cycle { display: none; }
+  body[data-fullscreen="true"] .wing-center { padding: 11px 14px; overflow: hidden; }
+  body[data-fullscreen="true"] .wing-right { overflow: hidden; }
+  body[data-fullscreen="true"] .fs-stage-title { font-size: clamp(20px, 2.2vw, 28px); }
+  body[data-fullscreen="true"] .fs-mini-card { min-width: 86px; padding: 7px 10px; }
+  body[data-fullscreen="true"] .fs-mini-card span { font-size: 12px; }
+  body[data-fullscreen="true"] .fs-mini-card strong { font-size: 18px; }
+  body[data-fullscreen="true"] .steps-card { padding: 9px 12px; gap: 7px; }
+  body[data-fullscreen="true"] .steps-heading { font-size: 15px; }
+  body[data-fullscreen="true"] .steps-list { gap: 6px; }
+  body[data-fullscreen="true"] .step-chip { font-size: 14.5px; padding: 6px 12px; }
+  body[data-fullscreen="true"] .step-sep { font-size: 16px; }
+  body[data-fullscreen="true"] .cam-role-title { font-size: 14px; }
+  body[data-fullscreen="true"] .fs-rest-card { max-width: 460px; padding: 20px 24px; }
+  body[data-fullscreen="true"] .fs-rest-countdown { font-size: clamp(22px, 2.8vw, 32px); }
 }
 
 /* Narrow Phone Fallback (<= 759px) */
