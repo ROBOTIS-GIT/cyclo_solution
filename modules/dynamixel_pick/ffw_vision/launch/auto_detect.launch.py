@@ -49,6 +49,8 @@ def generate_launch_description():
             namespace=namespace, output='screen',
             parameters=[params_file, overrides, {
                 'display_topic': '', 'observations_topic': 'object_observations',
+                'grasp_overlay_topic': ParameterValue(
+                    ['/ffw_grasp/', camera_id, '/grasp_overlay_3d'], value_type=str),
                 'info_topic': 'debug_info',
                 'guide_topic': '/wrist_basket_init/guide',
                 'bind_address': LaunchConfiguration('bind_address'),
