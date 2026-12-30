@@ -21,12 +21,22 @@ from std_msgs.msg import String
 from wrist_cup_geometry import cup_candidates
 
 
+class _DaemonThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 class Viewer(Node):
     def __init__(self):
         super().__init__("perception_viewer")
         self.host = self.declare_parameter("host", "127.0.0.1").value
         self.port = self.declare_parameter("port", 8765).value
         self.lock = threading.Lock()
+        self.left_rgb_cond = threading.Condition(self.lock)
+        self.left_rgb_seq = 0
+        self.left_rgb_frame = None  # latest BGR numpy image (encoded lazily only when requested)
+        self.left_rgb_received = None
+        self.stopping = False
         self.bridge = CvBridge()
         self.depth = {}
         self.filter_near = self.declare_parameter("left_depth_min_m", 0.22).value
@@ -76,6 +86,13 @@ class Viewer(Node):
         grasp_topic = "/ffw_grasp/right_wrist/debug_"
         self.create_subscription(Image, grasp_topic + "image", self.grasp_image, latched)
         self.create_subscription(String, grasp_topic + "info", self.grasp_info, latched)
+        color_left_topic = self.declare_parameter(
+            "color_left_topic", "/camera_left/camera_left/color/image_rect_raw"
+        ).value
+        if color_left_topic:
+            self.create_subscription(
+                Image, color_left_topic, self.left_rgb_image, qos_profile_sensor_data
+            )
         self.filtered_publisher = self.create_publisher(
             Image, "~/left/depth_filtered", qos_profile_sensor_data
         )
@@ -124,6 +141,44 @@ class Viewer(Node):
     def grasp_info(self, message):
         with self.lock:
             self.grasp.update(plan=json.loads(message.data), planned=time.monotonic())
+
+    def left_rgb_image(self, message):
+        try:
+            frame = self.bridge.imgmsg_to_cv2(message, "bgr8")
+        except Exception as error:
+            self.get_logger().warning(
+                f"left rgb decode failed: {error}", throttle_duration_sec=5.0
+            )
+            return
+        with self.left_rgb_cond:
+            self.left_rgb_frame = frame
+            self.left_rgb_received = time.monotonic()
+            self.left_rgb_seq += 1
+            self.left_rgb_cond.notify_all()
+
+    def _encode_left_rgb(self, frame, rotate_ccw=False):
+        if frame is None:
+            return None
+        image = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE) if rotate_ccw else frame
+        ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return jpeg.tobytes() if ok else None
+
+    def latest_left_rgb_jpeg(self, rotate_ccw=False):
+        with self.lock:
+            frame = self.left_rgb_frame
+        return self._encode_left_rgb(frame, rotate_ccw=rotate_ccw)
+
+    def next_left_rgb_jpeg(self, last_seq, rotate_ccw=False, timeout=1.0):
+        with self.left_rgb_cond:
+            if not self.stopping and self.left_rgb_seq == last_seq:
+                self.left_rgb_cond.wait(timeout=timeout)
+            if self.stopping:
+                return last_seq, None
+            seq = self.left_rgb_seq
+            if seq == last_seq:
+                return seq, None
+            frame = self.left_rgb_frame
+        return seq, self._encode_left_rgb(frame, rotate_ccw=rotate_ccw)
 
     def camera_info(self, message):
         with self.lock:
@@ -352,6 +407,12 @@ class Viewer(Node):
                     if self.filtered["received"] is None
                     else now - self.filtered["received"],
                 },
+                "left_rgb": {
+                    "has_image": self.left_rgb_frame is not None,
+                    "age": None
+                    if self.left_rgb_received is None
+                    else now - self.left_rgb_received,
+                },
                 "depth": {
                     name: {
                         "topic": item["topic"],
@@ -369,7 +430,7 @@ def main():
     viewer = Viewer()
     server = None
     try:
-        server = ThreadingHTTPServer((viewer.host, viewer.port), make_handler(viewer))
+        server = _DaemonThreadingHTTPServer((viewer.host, viewer.port), make_handler(viewer))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         viewer.get_logger().info(f"Read-only viewer: http://{viewer.host}:{viewer.port}")
         rclpy.spin(viewer)
@@ -379,6 +440,9 @@ def main():
         # A terminal interrupt may reach both the launch parent and this child.
         # Ignore a second forwarded SIGINT while closing the HTTP thread.
         signal.signal(signal.SIGINT, signal.SIG_IGN)
+        with viewer.left_rgb_cond:
+            viewer.stopping = True
+            viewer.left_rgb_cond.notify_all()
         if server:
             server.shutdown()
             server.server_close()

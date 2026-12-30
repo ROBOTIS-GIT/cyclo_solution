@@ -58,9 +58,15 @@ ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 CAMERA_PATHS = {
     "left": ((8765, "/depth/left_init.jpg"),),
     "left_rim": ((8765, "/depth/left_rim.jpg"), (8765, "/depth/left_init.jpg")),
+    "left_rgb": ((8765, "/rgb/left.jpg"),),
     "right": ((8767, "/frame"),),
     "grasp": ((8765, "/depth/right_grasp.jpg"), (8766, "/frame")),
 }
+CAMERA_STREAMS = {
+    "right": (8767, "/stream?rotate=ccw"),
+    "left_rgb": (8765, "/rgb/left/stream?rotate=ccw"),
+}
+GRASP_TRACK_STEPS = frozenset({"plan_pick", "open", "approach_cell", "close"})
 MAX_CELLS = 10  # demo.max_cell_rounds default; the node refuses more than its own limit.
 MOVEIT_READY = b"You can start planning now!"
 CLEANUP_SIGTERM_DELAY_SEC = 12.0  # Let ros2 launch finish its own ~10s shutdown escalation first.
@@ -93,6 +99,22 @@ def is_observing_cell(robot):
     if active:
         return active == "detect_cell"
     return robot.get("phase") in {"PICK_OBSERVATION_POSE", "PICK_OBSERVE", "PICK_RESELECT"}
+
+
+def is_tracking_grasp(robot):
+    """True from grasp planning through gripper close, turning off once lift begins."""
+    if not robot or not robot.get("robot_state_fresh"):
+        return False
+    if robot.get("task_state") not in {"RUNNING", "RECOVERING"}:
+        return False
+    if robot.get("stage") != "PICK_DYNAMIXEL":
+        return False
+    steps = robot.get("steps") or []
+    active = next((s.get("name") for s in steps if s.get("state") == 1), "")
+    if active:
+        return active in GRASP_TRACK_STEPS
+    phase = str(robot.get("phase") or "").upper()
+    return any(tok in phase for tok in ("PLAN", "APPROACH", "GRASP", "CLOSE")) and "LIFT" not in phase
 
 
 def scan_demo_processes():
@@ -191,6 +213,57 @@ class Control:
         self.cycle_message = ""
         self.output = RobotOutput()
         self.log_state = {}
+        self.scheduler = {
+            "enabled": False,
+            "mode": "interval",
+            "run_minutes": 50,
+            "rest_minutes": 10,
+            "windows": [
+                {"start": "10:00", "end": "12:00"},
+                {"start": "13:00", "end": "17:30"},
+            ],
+            "phase": "off",
+            "phase_since": time.monotonic(),
+            "stop_sent": False,
+            "clock_offset_sec": 0.0,
+            "clock_synced": False,
+            "message": "꺼짐 (수동 제어)",
+        }
+        self.desk_restart_needed = False
+        self.pending_demo_restart = False
+        self.desk_state = self._init_desk_state()
+
+    def _init_desk_state(self):
+        if not self.live:
+            return {
+                "desk_cm": 72.0, "tape": "on", "lift_joint": -0.100, "table_z": 0.720,
+                "mixed": False, "error": "",
+            }
+        return self._read_desk_state()
+
+    def _read_desk_state(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        tools_dir = str(repo_root / "tools")
+        sys.path.insert(0, tools_dir)
+        try:
+            from set_desk import run_desk_config
+            res = run_desk_config(repo_root, check_only=True)
+            return {
+                "desk_cm": res["desk_cm"],
+                "tape": res["tape"],
+                "lift_joint": res["lift_joint"],
+                "table_z": res["table_z"],
+                "mixed": bool(res["desk_mixed"] or res["tape_mixed"]),
+                "error": "",
+            }
+        except Exception as error:
+            return {
+                "desk_cm": None, "tape": None, "lift_joint": None, "table_z": None,
+                "mixed": False, "error": str(error),
+            }
+        finally:
+            if tools_dir in sys.path:
+                sys.path.remove(tools_dir)
         self.output.append("events", f"{'실기' if live else '모의'} 제어 세션 시작")
 
     def event(self, text):
@@ -218,6 +291,7 @@ class Control:
             "cameras": {
                 "left": bool(self.bringup_up),
                 "left_rim": bool(self.bringup_up),
+                "left_rgb": bool(self.bringup_up),
                 "right": bool(self.bringup_up),
                 "grasp": bool(self.bringup_up),
             },
@@ -250,6 +324,295 @@ class Control:
             self.robot_moving()
             or (self.robot.get("error_code") == "STOP_UNCONFIRMED" and not self.stop_unconfirmed_acked)
         )
+
+    def _parse_hhmm(self, text):
+        if not isinstance(text, str) or not re.fullmatch(r"\d{2}:\d{2}", text):
+            raise Conflict("시간 형식은 HH:MM 이어야 합니다.")
+        hh, mm = map(int, text.split(":"))
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            raise Conflict("올바른 시각(00:00 ~ 23:59)을 입력하세요.")
+        return hh * 60 + mm
+
+    def _in_schedule_window(self, now_dt):
+        cur = now_dt.hour * 60 + now_dt.minute
+        for win in self.scheduler["windows"]:
+            s = self._parse_hhmm(win["start"])
+            e = self._parse_hhmm(win["end"])
+            if s == e:
+                continue
+            if s < e:
+                if s <= cur < e:
+                    return True
+            else:
+                if cur >= s or cur < e:
+                    return True
+        return False
+
+    def _next_window_start(self, now_dt):
+        cur_sec = now_dt.hour * 3600 + now_dt.minute * 60 + now_dt.second
+        best_wait = None
+        best_label = None
+        for win in self.scheduler["windows"]:
+            s_min = self._parse_hhmm(win["start"])
+            s_sec = s_min * 60
+            wait = s_sec - cur_sec
+            if wait <= 0:
+                wait += 86400
+            if best_wait is None or wait < best_wait:
+                best_wait = wait
+                best_label = win["start"]
+        return best_label, best_wait
+
+    def _scheduler_remaining_sec(self, now_mono):
+        sc = self.scheduler
+        if not sc["enabled"]:
+            return None
+        if sc["mode"] == "interval":
+            if sc["phase"] == "running":
+                return max(0, int(sc["run_minutes"] * 60 - (now_mono - sc["phase_since"])))
+            if sc["phase"] == "resting":
+                return max(0, int(sc["rest_minutes"] * 60 - (now_mono - sc["phase_since"])))
+            return 0
+        if sc["phase"] == "resting":
+            eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"])
+            _, wait = self._next_window_start(eff_dt)
+            return wait
+        return None
+
+    def scheduler_status(self):
+        now_mono = time.monotonic()
+        sc = self.scheduler
+        eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"])
+        next_start_hhmm = None
+        if sc["enabled"] and sc["mode"] == "windows" and sc["phase"] in {"resting", "finishing"}:
+            next_start_hhmm, _ = self._next_window_start(eff_dt)
+        return {
+            "enabled": sc["enabled"],
+            "mode": sc["mode"],
+            "run_minutes": sc["run_minutes"],
+            "rest_minutes": sc["rest_minutes"],
+            "windows": list(sc["windows"]),
+            "phase": sc["phase"],
+            "remaining_sec": self._scheduler_remaining_sec(now_mono),
+            "next_start_hhmm": next_start_hhmm,
+            "message": sc["message"],
+            "clock_synced": sc["clock_synced"],
+            "clock_hhmm": eff_dt.strftime("%H:%M"),
+        }
+
+    def desk_status(self):
+        return {
+            **self.desk_state,
+            "restart_needed": self.desk_restart_needed,
+            "min_cm": 65.0,
+            "max_cm": 85.0,
+        }
+
+    def configure_scheduler(self, cfg):
+        if not isinstance(cfg, dict):
+            raise Conflict("잘못된 스케줄 설정입니다.")
+        sc = self.scheduler
+        if "client_epoch_ms" in cfg and cfg["client_epoch_ms"] is not None:
+            try:
+                client_sec = float(cfg["client_epoch_ms"]) / 1000.0
+                sc["clock_offset_sec"] = client_sec - time.time()
+                sc["clock_synced"] = True
+            except (TypeError, ValueError):
+                pass
+        mode = cfg.get("mode", sc["mode"])
+        if mode not in {"interval", "windows"}:
+            raise Conflict("지원하지 않는 스케줄 모드입니다.")
+        run_min = int(cfg.get("run_minutes", sc["run_minutes"]))
+        rest_min = int(cfg.get("rest_minutes", sc["rest_minutes"]))
+        if not (1 <= run_min <= 720 and 1 <= rest_min <= 720):
+            raise Conflict("가동·휴식 시간은 1 ~ 720분 사이로 입력하세요.")
+        windows = cfg.get("windows", sc["windows"])
+        if not isinstance(windows, list) or not (1 <= len(windows) <= 8):
+            raise Conflict("시간표 구간은 1 ~ 8개까지 설정할 수 있습니다.")
+        clean_windows = []
+        for win in windows:
+            if not isinstance(win, dict):
+                raise Conflict("시간표 형식이 올바르지 않습니다.")
+            self._parse_hhmm(win.get("start", ""))
+            self._parse_hhmm(win.get("end", ""))
+            clean_windows.append({"start": win["start"], "end": win["end"]})
+        enabled = bool(cfg.get("enabled", sc["enabled"]))
+        was_enabled = sc["enabled"]
+        sc.update(
+            enabled=enabled, mode=mode, run_minutes=run_min, rest_minutes=rest_min,
+            windows=clean_windows, stop_sent=False,
+        )
+        if not enabled:
+            sc["phase"] = "off"
+            looping = (
+                self.job is not None
+                and self.job["action"] == "loop"
+                and self.job["state"] == "running"
+            )
+            if was_enabled and looping:
+                self.stop_after_cycle()
+                sc["message"] = "꺼짐 (이번 회차까지만 후 종료 요청됨)"
+                self.event("스케줄러 · OFF 전환 (이번 회차까지만 자동 요청)")
+            else:
+                sc["message"] = "꺼짐 (수동 제어)"
+                self.event("스케줄러 · 꺼짐")
+        else:
+            if not was_enabled or sc["phase"] in {"off", "paused_safety", "waiting_ready"}:
+                sc["phase"] = "running"
+                sc["phase_since"] = time.monotonic()
+            sc["message"] = (
+                f"가동 중 ({run_min}분 가동 / {rest_min}분 휴식)"
+                if mode == "interval" else f"시간표 활성 ({len(clean_windows)}개 구간)"
+            )
+            self.event(f"스케줄러 · 켜짐 ({sc['message']})")
+
+    def set_desk(self, cfg):
+        if not isinstance(cfg, dict):
+            raise Conflict("잘못된 책상 높이 요청입니다.")
+        require(not self.active_job() and not self.robot_moving(),
+                "로봇이 동작 중일 때는 책상 높이를 변경할 수 없습니다.")
+        desk_cm = cfg.get("desk_cm")
+        tape_state = cfg.get("tape")
+        restart_demo = bool(cfg.get("restart_demo", False))
+        if desk_cm is not None:
+            try:
+                desk_cm = round(float(desk_cm), 2)
+            except (TypeError, ValueError):
+                raise Conflict("책상 높이(cm) 숫자를 입력하세요.")
+            require(65.0 <= desk_cm <= 85.0, "책상 높이는 65.0 ~ 85.0 cm 범위여야 합니다.")
+        if tape_state is not None and tape_state not in {"on", "off"}:
+            raise Conflict("테이프 설정은 on 또는 off 여야 합니다.")
+        require(desk_cm is not None or tape_state is not None, "변경할 책상 높이 또는 테이프 설정이 필요합니다.")
+
+        if not self.live:
+            new_cm = desk_cm if desk_cm is not None else self.desk_state["desk_cm"]
+            new_tape = tape_state if tape_state is not None else self.desk_state["tape"]
+            self.desk_state = {
+                "desk_cm": new_cm,
+                "tape": new_tape,
+                "lift_joint": round(-0.100 + (new_cm - 72.0) / 100.0, 4),
+                "table_z": round(new_cm / 100.0, 4),
+                "mixed": False,
+                "error": "",
+            }
+        else:
+            repo_root = Path(__file__).resolve().parents[1]
+            tools_dir = str(repo_root / "tools")
+            sys.path.insert(0, tools_dir)
+            try:
+                from set_desk import run_desk_config
+                res = run_desk_config(repo_root, desk_cm=desk_cm, tape_state=tape_state)
+            except Exception as error:
+                raise Conflict(f"책상 높이 저장 실패: {error}") from error
+            finally:
+                if tools_dir in sys.path:
+                    sys.path.remove(tools_dir)
+            self.desk_state = {
+                "desk_cm": res["desk_cm"],
+                "tape": res["tape"],
+                "lift_joint": res["lift_joint"],
+                "table_z": res["table_z"],
+                "mixed": bool(res["desk_mixed"] or res["tape_mixed"]),
+                "error": "",
+            }
+
+        self.desk_restart_needed = self.demo_state != "off"
+        self.event(f"책상 높이 저장 · {self.desk_state['desk_cm']} cm · tape {self.desk_state['tape']}")
+        if restart_demo and self.demo_state in {"starting", "running"}:
+            self.pending_demo_restart = True
+            self.set_demo(False)
+            self.event("책상 높이 반영 · Full Demo 재시작 요청")
+
+    def tick_scheduler(self):
+        if self.pending_demo_restart and self.demo_state == "off":
+            self.pending_demo_restart = False
+            if self.bringup_ready():
+                self.desk_restart_needed = False
+                self.set_demo(True)
+        sc = self.scheduler
+        if not sc["enabled"]:
+            return
+        if self.halted or self.robot.get("task_state") in {"FAILED", "WAITING_FOR_OPERATOR"}:
+            sc["enabled"] = False
+            sc["phase"] = "paused_safety"
+            sc["stop_sent"] = False
+            sc["message"] = "오류 또는 작업 정지로 스케줄러 자동 일시정지됨"
+            self.event("스케줄러 · 안전 인터락으로 일시정지")
+            return
+        if not (self.bringup_ready() and self.demo_ready()):
+            sc["phase"] = "waiting_ready"
+            sc["message"] = "Bringup · Full Demo 준비 완료 대기 중"
+            return
+
+        now_mono = time.monotonic()
+        idle = not self.busy() and not self.robot_busy()
+        looping = self.job is not None and self.job["action"] == "loop" and self.job["state"] == "running"
+
+        if sc["mode"] == "interval":
+            if sc["phase"] not in {"running", "finishing", "resting"}:
+                sc["phase"] = "running"
+                sc["phase_since"] = now_mono
+                sc["stop_sent"] = False
+            if sc["phase"] == "running":
+                if idle:
+                    self.start_action("loop")
+                    self.event("스케줄러 · 반복 데모 자동 시작")
+                elapsed = now_mono - sc["phase_since"]
+                rem = max(0, int(sc["run_minutes"] * 60 - elapsed))
+                if elapsed >= sc["run_minutes"] * 60:
+                    if looping:
+                        sc["phase"] = "finishing"
+                        sc["stop_sent"] = True
+                        sc["message"] = "휴식 전환 · 이번 회차 마무리 대기 중"
+                        self.stop_after_cycle()
+                        self.event("스케줄러 · 이번 회차까지만 요청 (휴식 진입)")
+                    elif idle:
+                        sc["phase"] = "resting"
+                        sc["phase_since"] = now_mono
+                        sc["stop_sent"] = False
+                else:
+                    sc["message"] = f"가동 중 · {rem // 60}분 {rem % 60:02d}초 후 회차 마무리"
+            elif sc["phase"] == "finishing":
+                if idle:
+                    sc["phase"] = "resting"
+                    sc["phase_since"] = now_mono
+                    sc["stop_sent"] = False
+                    self.event(f"스케줄러 · 휴식 시작 ({sc['rest_minutes']}분)")
+                elif looping and not sc["stop_sent"]:
+                    sc["stop_sent"] = True
+                    self.stop_after_cycle()
+            elif sc["phase"] == "resting":
+                elapsed = now_mono - sc["phase_since"]
+                rem = max(0, int(sc["rest_minutes"] * 60 - elapsed))
+                if elapsed >= sc["rest_minutes"] * 60:
+                    sc["phase"] = "running"
+                    sc["phase_since"] = now_mono
+                    sc["stop_sent"] = False
+                    self.event(f"스케줄러 · 가동 재개 ({sc['run_minutes']}분)")
+                else:
+                    sc["message"] = f"휴식 중 · {rem // 60}분 {rem % 60:02d}초 후 자동 시작"
+        else:
+            eff_dt = datetime.fromtimestamp(time.time() + sc["clock_offset_sec"])
+            in_win = self._in_schedule_window(eff_dt)
+            if in_win:
+                sc["phase"] = "running"
+                sc["stop_sent"] = False
+                sc["message"] = f"시간표 가동 중 (기준 시각 {eff_dt.strftime('%H:%M')})"
+                if idle:
+                    self.start_action("loop")
+                    self.event("스케줄러 · 시간표 구간 진입, 반복 데모 시작")
+            else:
+                if looping:
+                    sc["phase"] = "finishing"
+                    sc["message"] = f"시간표 휴식 전환 · 회차 마무리 중 ({eff_dt.strftime('%H:%M')})"
+                    if not sc["stop_sent"]:
+                        sc["stop_sent"] = True
+                        self.stop_after_cycle()
+                        self.event("스케줄러 · 시간표 종료, 이번 회차까지만 요청")
+                else:
+                    sc["phase"] = "resting"
+                    sc["stop_sent"] = False
+                    sc["message"] = f"시간표 휴식 중 (기준 시각 {eff_dt.strftime('%H:%M')})"
 
     def status(self):
         idle = not self.busy() and not self.robot_busy()
@@ -293,6 +656,9 @@ class Control:
             if cells < MAX_CELLS:
                 enabled.append("cells_up")
         enabled.append("operator_stop")
+        enabled.append("configure_scheduler")
+        if can_stop_services:
+            enabled.append("set_desk")
         if self.halted and can_stop_services and not self.bringup_transition:
             enabled.append("reset_stop")
         return {
@@ -305,6 +671,8 @@ class Control:
             "halted": self.halted, "stop_unconfirmed_acked": self.stop_unconfirmed_acked,
             "job": self.job, "robot": self.robot,
             "monitor": monitor,
+            "scheduler": self.scheduler_status(),
+            "desk": self.desk_status(),
             "cycle_message": self.cycle_message, "enabled": enabled,
             "actions": list(ACTIONS) if idle and demo_ready and not self.halted else [],
         }
@@ -315,7 +683,7 @@ class Control:
     def external(self):
         return False, False
 
-    def dispatch(self, command, action=None, cells=None):
+    def dispatch(self, command, action=None, cells=None, payload=None):
         status = self.status()
         if command == "action":
             require(action in status["actions"], "현재 실행할 수 없는 액션입니다.")
@@ -324,9 +692,19 @@ class Control:
             self.event(f"명령 · {action}")
             return
         require(command in status["enabled"], "현재 상태에서는 이 요청을 실행할 수 없습니다.")
+        if command == "configure_scheduler":
+            self.configure_scheduler(payload or {})
+            return
+        if command == "set_desk":
+            self.set_desk(payload or {})
+            return
         if command == "operator_stop":
             self.halted = True
             self.operator_halted = True
+            if self.scheduler["enabled"]:
+                self.scheduler["enabled"] = False
+                self.scheduler["phase"] = "paused_safety"
+                self.scheduler["message"] = "작업 정지로 스케줄러 일시정지됨"
             if self.busy():
                 self.cancel()
         elif command == "reset_stop":
@@ -338,14 +716,25 @@ class Control:
         elif command in {"bringup_up", "bringup_down"}:
             self.set_bringup(command == "bringup_up")
         elif command in {"demo_up", "demo_down"}:
+            if command == "demo_up":
+                self.desk_restart_needed = False
+            else:
+                self.pending_demo_restart = False
             self.set_demo(command == "demo_up")
         elif command == "cleanup_demo":
+            self.pending_demo_restart = False
             self.cleanup_demo()
         elif command == "refresh_bringup":
             self.refresh_bringup()
         elif command == "cancel":
             self.cancel()
         elif command == "stop_after_cycle":
+            if self.scheduler["enabled"]:
+                self.scheduler["enabled"] = False
+                self.scheduler["phase"] = "off"
+                self.scheduler["stop_sent"] = False
+                self.scheduler["message"] = "이번 회차까지만 요청으로 스케줄러 종료됨"
+                self.event("스케줄러 · 이번 회차까지만 요청으로 자동 종료")
             self.stop_after_cycle()
         elif command in {"cells_down", "cells_up"}:
             self.set_cells(self.robot["next_cells_per_cycle"] + (1 if command == "cells_up" else -1))
@@ -452,6 +841,7 @@ class MockControl(Control):
         self.apply_mock_stage(MOCK_STAGES[self.mock_stage_idx][0], 0)
 
     def tick(self):
+        self.tick_scheduler()
         if self.robot.get("loop_cycle"):
             self.robot["loop_elapsed"] = time.monotonic() - self.loop_started
         if not self.busy() or time.monotonic() < self.deadline:
@@ -654,6 +1044,11 @@ class LiveControl(Control):
         )
         self.last_show_boxes = None
         self.publish_show_boxes(False)
+        self.show_grasp_pub = self.node.create_publisher(
+            Bool, "/ffw_vision/right_wrist/show_grasp", latched_qos,
+        )
+        self.last_show_grasp = None
+        self.publish_show_grasp(False)
         self.selection = selection
         # The client needs the generated action type; Goal supplies only the request message.
         action_types = {"demo": RunDemo, "handover": Handover}
@@ -706,6 +1101,13 @@ class LiveControl(Control):
         self.last_show_boxes = enabled
         self.show_boxes_pub.publish(self.bool_msg(data=enabled))
 
+    def publish_show_grasp(self, enabled):
+        enabled = bool(enabled)
+        if self.last_show_grasp == enabled:
+            return
+        self.last_show_grasp = enabled
+        self.show_grasp_pub.publish(self.bool_msg(data=enabled))
+
     def on_robot(self, msg):
         prev_error = self.robot.get("error_code")
         self.robot = {name: getattr(msg, name) for name in (
@@ -723,6 +1125,7 @@ class LiveControl(Control):
             self.stop_unconfirmed_acked = False
         self.robot_at = time.monotonic()
         self.publish_show_boxes(is_observing_cell(self.robot))
+        self.publish_show_grasp(is_tracking_grasp(self.robot))
 
     def on_depth(self, topic, msg):
         self.depth_times[topic] = (
@@ -738,6 +1141,7 @@ class LiveControl(Control):
             "cameras": {
                 "left": left_ok,
                 "left_rim": left_ok,
+                "left_rgb": left_ok,
                 "right": right_ok,
                 "grasp": right_ok,
             },
@@ -1022,6 +1426,7 @@ class LiveControl(Control):
         now = time.monotonic()
         if not self.robot or now - self.robot_at >= 2:
             self.publish_show_boxes(False)
+            self.publish_show_grasp(False)
         self.tick_manager(now)
         self.tick_controllers(now)
         if now >= self.proc_poll:
@@ -1119,6 +1524,7 @@ class LiveControl(Control):
                 self.read_cells()
             elif now - self.robot_at >= 2:
                 self.cells_future = None  # The node is gone; no answer will come.
+        self.tick_scheduler()
 
     def demo_ready_signals(self):
         # Actions need move_group; its readiness is only visible in the Full Demo output.

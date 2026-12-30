@@ -87,8 +87,9 @@ function stepArmFor(stepName, stageKey, fallbackArm) {
   return STEP_ARMS[stepName] || fallbackArm || "none";
 }
 
-const CAMERA_POLL_MS = { right: 120, left: 400, left_rim: 350, grasp: 400 };
-const STREAM_ENDPOINTS = new Set(["right"]);
+const CAMERA_POLL_MS = { right: 120, left_rgb: 120, left: 400, left_rim: 350, grasp: 400 };
+const STREAM_ENDPOINTS = new Set(["right", "left_rgb"]);
+const GRASP_TRACK_STEPS = new Set(["plan_pick", "open", "approach_cell", "close"]);
 const CAMERA_META = {
   right: {
     side: "right", hand: "right", handLabel: "오른손", sensor: "RGB",
@@ -105,14 +106,20 @@ const CAMERA_META = {
   left: {
     side: "left", hand: "left", handLabel: "왼손", sensor: "Depth",
     title: "컵 위치 인식", opPort: "(8765)",
-    badgeText: "왼손 컵 인식 강조", accent: "left",
+    badgeText: "왼손 Depth", accent: "left",
     caption: "작업대 위 컵의 3D 위치를 탐색",
   },
   left_rim: {
     side: "left", hand: "left", handLabel: "왼손", sensor: "Depth",
     title: "컵 입구 보정", opPort: "(8765)",
-    badgeText: "왼손 컵 보정 강조", accent: "left",
+    badgeText: "왼손 Depth", accent: "left",
     caption: "컵 입구 중심을 근접 정밀 보정",
+  },
+  left_rgb: {
+    side: "left", hand: "left", handLabel: "왼손", sensor: "RGB",
+    title: "실시간 영상", opPort: "(8765)",
+    badgeText: "왼손 라이브", accent: "left",
+    caption: "왼손 손목 카메라 실시간 영상",
   },
 };
 const feeds = [
@@ -124,6 +131,25 @@ const feeds = [
 let token = "";
 let status = null;
 let sending = false;
+let pendingButton = null;
+let recentButton = null;
+let recentButtonTimer = null;
+let stopAfterCycleRequested = false;
+let schedDraft = {
+  enabled: false,
+  mode: "interval",
+  run_minutes: 50,
+  rest_minutes: 10,
+  windows: [{ start: "10:00", end: "12:00" }, { start: "13:00", end: "17:30" }],
+  dirty: false,
+};
+let deskDraft = {
+  desk_cm: 72.0,
+  tape: "on",
+  dirty: false,
+};
+let schedClock = { phase: "", mode: "", targetMs: null };
+let elapsedClock = { active: false, originMs: null };
 let logSource = "events";
 let followLogs = true;
 let logRequest = 0;
@@ -410,11 +436,45 @@ function renderFlow(fresh, robot, job) {
 }
 
 function render() {
+  if (!status || !status.job || status.job.action !== "loop" || status.job.state !== "running") {
+    stopAfterCycleRequested = false;
+  }
+  const activeJobAction = (
+    status?.job && (status.job.state === "pending" || status.job.state === "running")
+      ? status.job.action : ""
+  );
+  const isCancelling = status?.job?.state === "cancelling";
+
   for (const button of commandButtons) {
     const { command, action } = button.dataset;
     const canStop = command === "operator_stop" && status;
     const enabled = action ? status?.actions.includes(action) : status?.enabled.includes(command);
     button.disabled = !canStop && (sending || !enabled);
+
+    let btnState = "";
+    if (button === pendingButton) {
+      btnState = "sending";
+    } else if (action && action === activeJobAction) {
+      btnState = "active";
+    } else if (command === "cancel" && isCancelling) {
+      btnState = "active-danger";
+    } else if (command === "operator_stop" && status?.halted) {
+      btnState = "active-danger";
+    } else if (command === "bringup_up" && status?.bringup_transition === "starting") {
+      btnState = "active";
+    } else if (command === "bringup_down" && status?.bringup_transition === "stopping") {
+      btnState = "active-warn";
+    } else if (command === "demo_up" && status?.demo_state === "starting") {
+      btnState = "active";
+    } else if (command === "demo_down" && status?.demo_state === "stopping") {
+      btnState = "active-warn";
+    } else if (command === "stop_after_cycle" && stopAfterCycleRequested) {
+      btnState = "active-warn";
+    } else if (button === recentButton) {
+      btnState = "clicked";
+    }
+    if (btnState) button.dataset.btnState = btnState;
+    else delete button.dataset.btnState;
   }
 
   if (!status) {
@@ -542,8 +602,22 @@ function render() {
   show("#controllers", monitor.controllers.length ? `${monitor.controllers.length}/4 활성` : "—");
 
   const looping = fresh && robot.loop_cycle > 0;
+  const loopRunning = looping && (robot.task_state === "RUNNING" || robot.task_state === "RECOVERING" || robot.task_state === "CANCELLING");
+  if (loopRunning) {
+    const newOrigin = performance.now() - (robot.loop_elapsed || 0) * 1000;
+    if (!elapsedClock.active || elapsedClock.originMs === null || Math.abs(newOrigin - elapsedClock.originMs) > 1800) {
+      elapsedClock.originMs = newOrigin;
+    }
+    elapsedClock.active = true;
+  } else {
+    elapsedClock.active = false;
+    elapsedClock.originMs = null;
+  }
   const cycleText = looping ? robot.loop_cycle + "회차" : "—";
-  const elapsedText = looping ? duration(robot.loop_elapsed) : "—";
+  const elapsedSec = elapsedClock.active
+    ? Math.max(0, Math.floor((performance.now() - elapsedClock.originMs) / 1000))
+    : (robot.loop_elapsed || 0);
+  const elapsedText = looping ? duration(elapsedSec) : "—";
   const cellsNowText = looping ? cellCount(robot.cells_per_cycle) : "—";
   const cellsNextText = fresh ? cellCount(robot.next_cells_per_cycle) : "—";
   const pendingChange = looping && robot.next_cells_per_cycle !== robot.cells_per_cycle;
@@ -594,7 +668,236 @@ function render() {
   }
 
   renderFlow(fresh, robot, job);
+  renderFullscreenRestOverlay(status.scheduler, robotFault || jobFault || status.halted);
+  renderOpsSettings();
   renderCameras();
+}
+
+function formatRestDuration(seconds) {
+  const total = Math.max(0, Math.floor(seconds || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours > 0) return `${hours}시간 ${String(minutes).padStart(2, "0")}분 ${String(secs).padStart(2, "0")}초`;
+  return `${String(minutes).padStart(2, "0")}분 ${String(secs).padStart(2, "0")}초`;
+}
+
+function syncSchedClock(sc) {
+  if (!sc || !sc.enabled || sc.remaining_sec === null || sc.remaining_sec === undefined) {
+    schedClock = { phase: "", mode: "", targetMs: null };
+    return null;
+  }
+  const now = performance.now();
+  const newTarget = now + sc.remaining_sec * 1000;
+  if (
+    schedClock.phase !== sc.phase
+    || schedClock.mode !== sc.mode
+    || schedClock.targetMs === null
+    || Math.abs(newTarget - schedClock.targetMs) > 1800
+  ) {
+    schedClock = { phase: sc.phase, mode: sc.mode, targetMs: newTarget };
+  }
+  return Math.max(0, Math.ceil((schedClock.targetMs - now) / 1000));
+}
+
+function renderSmoothTimers() {
+  if (!status) return;
+  if (elapsedClock.active && elapsedClock.originMs !== null) {
+    const sec = Math.max(0, Math.floor((performance.now() - elapsedClock.originMs) / 1000));
+    const text = duration(sec);
+    show("#loop-elapsed", text);
+    show("#fs-card-elapsed", text);
+    show("#fs-header-elapsed", "⏱ " + text);
+  }
+  const sc = status.scheduler;
+  if (sc && sc.enabled && schedClock.targetMs !== null) {
+    const rem = Math.max(0, Math.ceil((schedClock.targetMs - performance.now()) / 1000));
+    const remText = formatRestDuration(rem);
+    if (sc.phase === "resting") {
+      if (sc.mode === "windows" && sc.next_start_hhmm) {
+        show("#fs-rest-headline", `약 ${remText} 후 시연이 재개됩니다`);
+      } else {
+        show("#fs-rest-countdown", `${remText} 후`);
+        tone("#fs-live-badge", `☕ 휴식 · ${remText} 후`, "info");
+        show("#sched-live-status", `휴식 중 · ${remText} 후 자동 시작`);
+      }
+    } else if (sc.phase === "running" && sc.mode === "interval") {
+      show("#sched-live-status", `가동 중 · ${remText} 후 회차 마무리`);
+    }
+  }
+}
+
+function renderFullscreenRestOverlay(sc, alertActive) {
+  const overlay = document.querySelector("#fs-rest-overlay");
+  const wrap = document.querySelector(".flow-diagram-wrap");
+  if (!overlay || !wrap) return;
+  const smoothRem = syncSchedClock(sc);
+  const isResting = Boolean(sc && sc.enabled && sc.phase === "resting" && !alertActive);
+  const isFinishing = Boolean(sc && sc.enabled && sc.phase === "finishing" && !alertActive);
+
+  overlay.hidden = !isResting;
+  wrap.dataset.resting = String(isResting && isFullscreen);
+
+  if (isResting) {
+    const remText = smoothRem !== null ? formatRestDuration(smoothRem) : "";
+    if (sc.mode === "windows" && sc.next_start_hhmm) {
+      show("#fs-rest-kicker", "다음 시연 시간 안내");
+      show("#fs-rest-countdown", `${sc.next_start_hhmm} 다시 시작`);
+      show("#fs-rest-headline", remText ? `약 ${remText} 후 시연이 재개됩니다` : "예정된 시각에 시연이 재개됩니다");
+      show("#fs-rest-meta", `운영 시간표 · 기준 시각 ${sc.clock_hhmm || ""}`);
+      tone("#fs-live-badge", `☕ ${sc.next_start_hhmm} 재시작`, "info");
+    } else {
+      show("#fs-rest-kicker", "잠시 휴식 중입니다");
+      show("#fs-rest-countdown", remText ? `${remText} 후` : "곧 재시작");
+      show("#fs-rest-headline", "시연이 자동으로 다시 시작됩니다");
+      show("#fs-rest-meta", `${sc.run_minutes}분 가동 / ${sc.rest_minutes}분 휴식`);
+      tone("#fs-live-badge", remText ? `☕ 휴식 · ${remText} 후` : "☕ 휴식 중", "info");
+    }
+    if (isFullscreen) {
+      show("#fs-step-pill", "REST");
+      show("#fs-arm-pill", "자동 휴식 스케줄");
+      show("#fs-stage-title", "잠시 휴식 중");
+      show("#fs-stage-en", "Scheduled Break");
+    }
+  } else if (isFinishing) {
+    tone("#fs-live-badge", "⏳ 회차 마무리 후 휴식", "warn");
+  }
+}
+
+function renderSchedWindows() {
+  const list = document.querySelector("#sched-window-list");
+  if (!list) return;
+  list.textContent = "";
+  schedDraft.windows.forEach((win, idx) => {
+    const row = document.createElement("div");
+    row.className = "ops-window-row";
+    const startInp = document.createElement("input");
+    startInp.type = "time";
+    startInp.value = win.start;
+    startInp.addEventListener("change", () => {
+      schedDraft.windows[idx].start = startInp.value;
+      schedDraft.dirty = true;
+    });
+    const tilde = document.createElement("span");
+    tilde.textContent = "~";
+    const endInp = document.createElement("input");
+    endInp.type = "time";
+    endInp.value = win.end;
+    endInp.addEventListener("change", () => {
+      schedDraft.windows[idx].end = endInp.value;
+      schedDraft.dirty = true;
+    });
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "window-del-btn";
+    delBtn.textContent = "✕";
+    delBtn.disabled = schedDraft.windows.length <= 1;
+    delBtn.addEventListener("click", () => {
+      if (schedDraft.windows.length > 1) {
+        schedDraft.windows.splice(idx, 1);
+        schedDraft.dirty = true;
+        renderSchedWindows();
+      }
+    });
+    row.append(startInp, tilde, endInp, delBtn);
+    list.appendChild(row);
+  });
+}
+
+function updateDeskPreview() {
+  const cm = Math.min(85, Math.max(65, Number(deskDraft.desk_cm) || 72.0));
+  const delta = +(cm - 72.0).toFixed(1);
+  const lift = -0.100 + delta / 100.0;
+  show("#desk-delta-pill", `${delta >= 0 ? "+" : ""}${delta.toFixed(1)} cm (기준 72.0)`);
+  show("#desk-calc-lift", `${lift.toFixed(3)} m`);
+  show("#desk-calc-table", `${(cm / 100.0).toFixed(3)} m`);
+  const tapeBtn = document.querySelector("#desk-tape-btn");
+  if (tapeBtn) {
+    const on = deskDraft.tape === "on";
+    tapeBtn.setAttribute("aria-pressed", String(on));
+    tapeBtn.textContent = on ? "ON (+2mm)" : "OFF";
+  }
+  for (const btn of document.querySelectorAll("[data-desk-preset]")) {
+    const active = Math.abs(Number(btn.dataset.deskPreset) - cm) < 0.05;
+    btn.setAttribute("aria-pressed", String(active));
+  }
+}
+
+function renderOpsSettings() {
+  const sc = status?.scheduler;
+  const dk = status?.desk;
+  if (sc) {
+    if (!schedDraft.dirty) {
+      schedDraft.enabled = Boolean(sc.enabled);
+      schedDraft.mode = sc.mode || "interval";
+      schedDraft.run_minutes = sc.run_minutes ?? 50;
+      schedDraft.rest_minutes = sc.rest_minutes ?? 10;
+      schedDraft.windows = (sc.windows || []).map(w => ({ ...w }));
+      const runInp = document.querySelector("#sched-run-min");
+      const restInp = document.querySelector("#sched-rest-min");
+      if (runInp && document.activeElement !== runInp) runInp.value = String(schedDraft.run_minutes);
+      if (restInp && document.activeElement !== restInp) restInp.value = String(schedDraft.rest_minutes);
+      renderSchedWindows();
+    }
+    const phaseLabel = {
+      off: "꺼짐", running: "가동 중", finishing: "회차 마무리",
+      resting: "휴식 중", paused_safety: "안전 일시정지", waiting_ready: "준비 대기",
+    }[sc.phase] || sc.phase;
+    const phaseTone = sc.phase === "running" ? "good"
+      : sc.phase === "paused_safety" ? "bad"
+      : sc.enabled ? "warn" : "muted";
+    tone("#sched-phase-badge", phaseLabel, phaseTone);
+    show("#sched-live-status", sc.message || "꺼짐 (수동 제어)");
+    const clockNote = document.querySelector("#sched-clock-note");
+    if (clockNote) {
+      clockNote.textContent = sc.clock_synced
+        ? `현재 기준 시각 ${sc.clock_hhmm} (브라우저 시계 동기화됨). 인터넷 없는 Jetson 단독 실행 시 주기 반복을 권장합니다.`
+        : `현재 기준 시각 ${sc.clock_hhmm} (Jetson 로컬 시계 — 저장 시 브라우저 시계와 자동 동기화). 오프라인 환경에서는 주기 반복을 권장합니다.`;
+    }
+  }
+  const isEnabled = Boolean(status?.scheduler?.enabled);
+  const actionsOff = document.querySelector("#sched-actions-off");
+  const actionsOn = document.querySelector("#sched-actions-on");
+  if (actionsOff) actionsOff.hidden = isEnabled;
+  if (actionsOn) actionsOn.hidden = !isEnabled;
+  show("#sched-summary-pill", isEnabled
+    ? (schedDraft.mode === "interval" ? `${schedDraft.run_minutes}분 / ${schedDraft.rest_minutes}분` : `시간표 (${schedDraft.windows.length}구간)`)
+    : "수동 제어");
+  show("#sched-update-btn", schedDraft.dirty ? "변경된 시간 적용" : "시간 변경 적용");
+  const isInt = schedDraft.mode === "interval";
+  document.querySelector("#sched-mode-interval")?.setAttribute("aria-pressed", String(isInt));
+  document.querySelector("#sched-mode-windows")?.setAttribute("aria-pressed", String(!isInt));
+  const paneInt = document.querySelector("#sched-pane-interval");
+  const paneWin = document.querySelector("#sched-pane-windows");
+  if (paneInt) paneInt.hidden = !isInt;
+  if (paneWin) paneWin.hidden = isInt;
+  for (const btn of document.querySelectorAll("[data-sched-preset]")) {
+    const [r, rest] = btn.dataset.schedPreset.split(",").map(Number);
+    btn.setAttribute("aria-pressed", String(isInt && schedDraft.run_minutes === r && schedDraft.rest_minutes === rest));
+  }
+
+  if (dk) {
+    if (!deskDraft.dirty && dk.desk_cm !== null && dk.desk_cm !== undefined) {
+      deskDraft.desk_cm = dk.desk_cm;
+      deskDraft.tape = dk.tape || "on";
+      const cmInp = document.querySelector("#desk-cm-input");
+      if (cmInp && document.activeElement !== cmInp) cmInp.value = Number(deskDraft.desk_cm).toFixed(1);
+    }
+    const badgeText = dk.error ? "조회 오류"
+      : dk.mixed ? "값 불일치"
+      : dk.restart_needed ? `재시작 필요 · ${Number(dk.desk_cm).toFixed(1)} cm`
+      : dk.desk_cm != null ? `적용됨 · ${Number(dk.desk_cm).toFixed(1)} cm` : "확인 중";
+    const badgeTone = dk.error || dk.mixed ? "bad" : dk.restart_needed ? "warn" : "good";
+    tone("#desk-status-badge", badgeText, badgeTone);
+    const restartNote = document.querySelector("#desk-restart-note");
+    if (restartNote) restartNote.hidden = !(dk.restart_needed || deskDraft.dirty);
+    const canEditDesk = Boolean(status?.enabled?.includes("set_desk")) && !sending;
+    const saveBtn = document.querySelector("#desk-save-btn");
+    const restartBtn = document.querySelector("#desk-save-restart-btn");
+    if (saveBtn) saveBtn.disabled = !canEditDesk;
+    if (restartBtn) restartBtn.disabled = !canEditDesk;
+  }
+  updateDeskPreview();
 }
 
 function applyAlertState(state, message) {
@@ -667,18 +970,24 @@ function findSequence(buf, seq, start = 0) {
 const HEADER_END = new Uint8Array([13, 10, 13, 10]); // \r\n\r\n
 const ASCII_DECODER = new TextDecoder("ascii");
 
+function streamKeyFor(endpoint) {
+  return endpoint === "right" && isFullscreen ? "right:noguide" : endpoint;
+}
+
 async function startStream(feed, endpoint) {
   stopStream(feed);
   if (feed.timer !== null) {
     clearTimeout(feed.timer);
     feed.timer = null;
   }
+  const streamKey = streamKeyFor(endpoint);
   const controller = new AbortController();
   feed.streamController = controller;
-  feed.streamEndpoint = endpoint;
+  feed.streamEndpoint = streamKey;
   try {
     const headers = token ? { Authorization: "Bearer " + token } : {};
-    const response = await fetch("/api/camera/" + endpoint + "/stream", {
+    const query = endpoint === "right" && isFullscreen ? "?guide=0" : "";
+    const response = await fetch("/api/camera/" + endpoint + "/stream" + query, {
       headers,
       signal: controller.signal,
     });
@@ -749,51 +1058,69 @@ function isObservingCellNow() {
   return activeStageKey === "PICK_DYNAMIXEL" && activeStepName === "detect_cell";
 }
 
+function isTrackingGraspNow() {
+  return activeStageKey === "PICK_DYNAMIXEL" && GRASP_TRACK_STEPS.has(activeStepName);
+}
+
 function resolveLeftVision() {
+  if (activeStageKey === "PLACE_CUP") return "left_rgb";
   const useRim =
     (activeStageKey === "REFINE_CUP" && (!activeStepName || activeStepName === "find_rim" || activeStepName === "correct_center")) ||
     (activeStageKey === "PICK_CUP" && activeStepName === "observe_cup");
   return useRim ? "left_rim" : "left";
 }
 
-// Fullscreen Top Pop-in Spotlight (Grasp Plan / Left Depth Cup) — shown ONLY during active perception/planning moments.
+// Plan A Fullscreen Top Spotlight: Left Depth ONLY during 03 (Cup Approach/Refine) and 04 (Pick Cup).
+// 01 (Pick Dynamixel) projects 3D AR Grasp directly on live right RGB; 08 (Place Cup) shows left RGB alone.
 function resolveSpotlightEndpoint() {
   if (!isFullscreen || !activeStageKey) return null;
-  if (activeStageKey === "PICK_DYNAMIXEL") {
-    return activeStepName === "detect_cell" ? null : "grasp";
-  }
   if (activeStageKey === "APPROACH_CUP") {
-    if (activeStepName === "find_rim" || activeStepName === "correct_center") return "left_rim";
-    if (!activeStepName || activeStepName === "find_cup" || activeStepName === "move_to_observe") return "left";
-    return null;
+    if (activeStepName === "find_rim" || activeStepName === "correct_center" || activeStepName === "release_cell") {
+      return "left_rim";
+    }
+    return "left";
   }
   if (activeStageKey === "REFINE_CUP") {
     if (activeStepName === "find_cup" || activeStepName === "move_to_observe") return "left";
-    if (!activeStepName || activeStepName === "find_rim" || activeStepName === "correct_center") return "left_rim";
-    return null;
+    return "left_rim";
   }
-  if (activeStageKey === "PICK_CUP" && activeStepName === "observe_cup") {
+  if (activeStageKey === "PICK_CUP") {
     return "left_rim";
   }
   return null;
 }
 
-// Fullscreen keeps 8767 live RGB always-on; Operator Mode retains Auto / Cell / Plan switcher tabs.
+// Plan A Main Live Feed: switches automatically between Right RGB (+ live AR) and Left RGB in Fullscreen.
 function resolveRightVision() {
   if (isFullscreen) {
+    if (activeStageKey === "APPROACH_CUP" || activeStageKey === "REFINE_CUP"
+        || activeStageKey === "PICK_CUP" || activeStageKey === "PLACE_CUP") {
+      return { endpoint: "left_rgb", highlight: false };
+    }
+    if (activeStageKey === "HANDOVER") {
+      const leftLead = activeStepName === "receiver_close"
+        || activeStepName === "giver_release"
+        || activeStepName === "retreat_together";
+      return { endpoint: leftLead ? "left_rgb" : "right", highlight: false };
+    }
+    if (activeStageKey === "HANDOVER_CUP") {
+      return { endpoint: activeStepName === "cup_ready" ? "left_rgb" : "right", highlight: false };
+    }
+    if (activeStageKey === "HANDOVER_CUP_BACK") {
+      return { endpoint: "left_rgb", highlight: false };
+    }
     return { endpoint: "right", highlight: false };
   }
   if (rightTab === "grasp") return { endpoint: "grasp", highlight: true };
   if (rightTab === "right") return { endpoint: "right", highlight: false };
-  if (activeStageKey === "PICK_DYNAMIXEL" && activeStepName !== "detect_cell") {
-    return { endpoint: "grasp", highlight: true };
-  }
   return { endpoint: "right", highlight: false };
 }
 
 function updateLeftHeader(endpoint) {
   const meta = CAMERA_META[endpoint] || CAMERA_META.left;
   show("#left-cam-label", meta.title);
+  const sensorEl = document.querySelector("#cam-card-left .sensor-pill");
+  if (sensorEl) sensorEl.textContent = meta.sensor;
 }
 
 function updateSpotlightHeader(endpoint) {
@@ -836,24 +1163,33 @@ function updateRightHeader(endpoint, highlight = false) {
   const handPill = document.querySelector("#right-hand-pill");
   const highlightBadge = document.querySelector("#right-cam-highlight");
   const observing = endpoint === "right" && isObservingCellNow();
+  const trackingAr = endpoint === "right" && isTrackingGraspNow();
 
   card.dataset.side = meta.side;
-  card.dataset.highlight = String(Boolean(highlight));
+  card.dataset.highlight = String(Boolean(highlight || trackingAr));
   if (handPill) {
     handPill.dataset.hand = meta.hand;
     handPill.textContent = `● ${meta.handLabel}`;
   }
-  show("#right-sensor-pill", meta.sensor);
+  show("#right-sensor-pill", trackingAr ? "RGB + AR" : meta.sensor);
   const titleText = endpoint === "right"
-    ? (observing ? "셀 탐지 중" : (isFullscreen ? "실시간 영상" : meta.title))
+    ? (trackingAr ? "파지 목표 추적" : observing ? "셀 탐지 중" : (isFullscreen ? "실시간 영상" : meta.title))
     : meta.title;
   show("#right-cam-title-inline", titleText);
   show("#right-cam-port", meta.opPort);
   if (highlightBadge) {
-    if (observing && isFullscreen) {
+    if (trackingAr) {
+      highlightBadge.hidden = false;
+      highlightBadge.dataset.accent = "ar";
+      highlightBadge.textContent = "◎ AR 파지 추적 중";
+    } else if (observing && isFullscreen) {
       highlightBadge.hidden = false;
       highlightBadge.dataset.accent = "grasp";
       highlightBadge.textContent = "● 탐지 박스 ON";
+    } else if (endpoint === "left_rgb" && isFullscreen) {
+      highlightBadge.hidden = false;
+      highlightBadge.dataset.accent = "left";
+      highlightBadge.textContent = "● 왼손 라이브";
     } else if (highlight) {
       highlightBadge.hidden = false;
       highlightBadge.dataset.accent = meta.accent;
@@ -907,7 +1243,7 @@ function renderCameras() {
       const mockNote = `실기 모드에서 ${meta.handLabel} ${meta.sensor} · ${meta.title} 표시`;
       clearFrame(feed, status?.mode === "mock" ? mockNote : "영상 대기 중");
     } else if (STREAM_ENDPOINTS.has(endpoint)) {
-      if (feed.streamEndpoint !== endpoint) {
+      if (feed.streamEndpoint !== streamKeyFor(endpoint)) {
         startStream(feed, endpoint);
       }
     } else {
@@ -928,9 +1264,9 @@ async function pollFeed(feed) {
     return;
   }
   if (STREAM_ENDPOINTS.has(endpoint)) {
-    if (feed.streamEndpoint !== endpoint) {
+    if (feed.streamEndpoint !== streamKeyFor(endpoint)) {
       await updateFrame(feed, endpoint, highlight);
-      if (wantsFrame(feed, endpoint) && feed.streamEndpoint !== endpoint) {
+      if (wantsFrame(feed, endpoint) && feed.streamEndpoint !== streamKeyFor(endpoint)) {
         startStream(feed, endpoint);
       }
     }
@@ -1015,11 +1351,22 @@ auth.addEventListener("submit", async event => {
   await refreshLogs();
 });
 
+function markRecentButton(button) {
+  recentButton = button;
+  if (recentButtonTimer !== null) clearTimeout(recentButtonTimer);
+  recentButtonTimer = setTimeout(() => {
+    recentButton = null;
+    recentButtonTimer = null;
+    render();
+  }, 1800);
+}
+
 async function send(button) {
   const { command, action, cells } = button.dataset;
   if (status?.mode === "live" && command === "bringup_up" &&
       !confirm("작업 공간이 비어 있고 물리 비상 정지 장치에 접근할 수 있습니까? Bringup 중 로봇이 움직일 수 있습니다.")) return;
   const isStop = command === "operator_stop";
+  pendingButton = button;
   if (!isStop) sending = true;
   showError("");
   render();
@@ -1027,9 +1374,12 @@ async function send(button) {
     const payload = { command: command || "action", action };
     if (cells !== undefined) payload.cells = Number(cells);
     await request("/api/command", payload);
+    if (command === "stop_after_cycle") stopAfterCycleRequested = true;
+    markRecentButton(button);
   } catch (exception) {
     showError("요청 오류 · " + exception.message);
   } finally {
+    if (pendingButton === button) pendingButton = null;
     if (!isStop) sending = false;
     await refresh();
     await refreshLogs();
@@ -1055,6 +1405,140 @@ async function refreshLogs() {
 for (const button of commandButtons) {
   button.addEventListener("click", () => send(button));
 }
+
+async function sendOpsCommand(button, payload, onDone) {
+  pendingButton = button;
+  showError("");
+  render();
+  try {
+    await request("/api/command", payload);
+    if (onDone) onDone();
+    markRecentButton(button);
+  } catch (exception) {
+    showError("요청 오류 · " + exception.message);
+  } finally {
+    if (pendingButton === button) pendingButton = null;
+    await refresh();
+    await refreshLogs();
+  }
+}
+
+function submitScheduler(button, enabled) {
+  schedDraft.enabled = enabled;
+  if (!enabled && status?.job?.action === "loop" && status?.job?.state === "running") {
+    stopAfterCycleRequested = true;
+  }
+  sendOpsCommand(button, {
+    command: "configure_scheduler",
+    enabled,
+    mode: schedDraft.mode,
+    run_minutes: schedDraft.run_minutes,
+    rest_minutes: schedDraft.rest_minutes,
+    windows: schedDraft.windows,
+    client_epoch_ms: Date.now(),
+  }, () => { schedDraft.dirty = false; });
+}
+
+for (const tab of document.querySelectorAll("[data-sched-mode]")) {
+  tab.addEventListener("click", () => {
+    schedDraft.mode = tab.dataset.schedMode;
+    schedDraft.dirty = true;
+    renderOpsSettings();
+  });
+}
+document.querySelector("#sched-run-min")?.addEventListener("input", e => {
+  schedDraft.run_minutes = Math.max(1, Number(e.target.value) || 1);
+  schedDraft.dirty = true;
+  renderOpsSettings();
+});
+document.querySelector("#sched-rest-min")?.addEventListener("input", e => {
+  schedDraft.rest_minutes = Math.max(1, Number(e.target.value) || 1);
+  schedDraft.dirty = true;
+  renderOpsSettings();
+});
+for (const preset of document.querySelectorAll("[data-sched-preset]")) {
+  preset.addEventListener("click", () => {
+    const [r, rest] = preset.dataset.schedPreset.split(",").map(Number);
+    schedDraft.mode = "interval";
+    schedDraft.run_minutes = r;
+    schedDraft.rest_minutes = rest;
+    schedDraft.dirty = true;
+    const runInp = document.querySelector("#sched-run-min");
+    const restInp = document.querySelector("#sched-rest-min");
+    if (runInp) runInp.value = String(r);
+    if (restInp) restInp.value = String(rest);
+    renderOpsSettings();
+  });
+}
+document.querySelector("#sched-add-window")?.addEventListener("click", () => {
+  if (schedDraft.windows.length < 8) {
+    schedDraft.windows.push({ start: "14:00", end: "16:00" });
+    schedDraft.dirty = true;
+    renderSchedWindows();
+  }
+});
+document.querySelector("#sched-start-btn")?.addEventListener("click", e => {
+  submitScheduler(e.currentTarget, true);
+});
+document.querySelector("#sched-update-btn")?.addEventListener("click", e => {
+  submitScheduler(e.currentTarget, true);
+});
+document.querySelector("#sched-stop-btn")?.addEventListener("click", e => {
+  submitScheduler(e.currentTarget, false);
+});
+
+for (const preset of document.querySelectorAll("[data-desk-preset]")) {
+  preset.addEventListener("click", () => {
+    deskDraft.desk_cm = Number(preset.dataset.deskPreset);
+    deskDraft.dirty = true;
+    const cmInp = document.querySelector("#desk-cm-input");
+    if (cmInp) cmInp.value = deskDraft.desk_cm.toFixed(1);
+    renderOpsSettings();
+  });
+}
+document.querySelector("#desk-minus-btn")?.addEventListener("click", () => {
+  deskDraft.desk_cm = Math.max(65.0, +(Number(deskDraft.desk_cm) - 0.5).toFixed(1));
+  deskDraft.dirty = true;
+  const cmInp = document.querySelector("#desk-cm-input");
+  if (cmInp) cmInp.value = deskDraft.desk_cm.toFixed(1);
+  renderOpsSettings();
+});
+document.querySelector("#desk-plus-btn")?.addEventListener("click", () => {
+  deskDraft.desk_cm = Math.min(85.0, +(Number(deskDraft.desk_cm) + 0.5).toFixed(1));
+  deskDraft.dirty = true;
+  const cmInp = document.querySelector("#desk-cm-input");
+  if (cmInp) cmInp.value = deskDraft.desk_cm.toFixed(1);
+  renderOpsSettings();
+});
+document.querySelector("#desk-cm-input")?.addEventListener("input", e => {
+  const val = Number(e.target.value);
+  if (!Number.isNaN(val)) {
+    deskDraft.desk_cm = Math.min(85.0, Math.max(65.0, val));
+    deskDraft.dirty = true;
+    renderOpsSettings();
+  }
+});
+document.querySelector("#desk-tape-btn")?.addEventListener("click", () => {
+  deskDraft.tape = deskDraft.tape === "on" ? "off" : "on";
+  deskDraft.dirty = true;
+  renderOpsSettings();
+});
+document.querySelector("#desk-save-btn")?.addEventListener("click", e => {
+  sendOpsCommand(e.currentTarget, {
+    command: "set_desk",
+    desk_cm: Number(deskDraft.desk_cm),
+    tape: deskDraft.tape,
+    restart_demo: false,
+  }, () => { deskDraft.dirty = false; });
+});
+document.querySelector("#desk-save-restart-btn")?.addEventListener("click", e => {
+  sendOpsCommand(e.currentTarget, {
+    command: "set_desk",
+    desk_cm: Number(deskDraft.desk_cm),
+    tape: deskDraft.tape,
+    restart_demo: true,
+  }, () => { deskDraft.dirty = false; });
+});
 for (const button of rightTabButtons) {
   button.addEventListener("click", () => {
     rightTab = button.dataset.rightTab;
@@ -1085,6 +1569,8 @@ async function poll() {
   await refresh();
   setTimeout(poll, 650);
 }
+
+setInterval(renderSmoothTimers, 200);
 
 async function pollLogs() {
   await refreshLogs();

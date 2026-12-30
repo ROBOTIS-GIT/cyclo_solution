@@ -240,6 +240,18 @@
 
           <!-- Central 8-Step Oval Cyclic Diagram -->
           <div class="flow-diagram-wrap">
+            <!-- Fullscreen Scheduler Rest Overlay (Option A, no progress bar/%) -->
+            <div id="fs-rest-overlay" class="fs-rest-overlay fs-only" hidden>
+              <div class="fs-rest-card">
+                <div class="fs-rest-pill">
+                  <span aria-hidden="true">☕</span>
+                  <span id="fs-rest-kicker">잠시 휴식 중입니다</span>
+                </div>
+                <div id="fs-rest-countdown" class="fs-rest-countdown mono">—</div>
+                <div id="fs-rest-headline" class="fs-rest-headline">시연이 자동으로 다시 시작됩니다</div>
+                <div id="fs-rest-meta" class="fs-rest-meta"></div>
+              </div>
+            </div>
             <svg id="cycle-svg" viewBox="0 0 760 322" role="img" aria-label="AI Worker 동작 순서 순환도">
               <defs>
                 <marker id="flow-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -434,6 +446,104 @@
           </figure>
         </div>
       </div>
+
+      <!-- Operator Settings Row: Repeat Demo Scheduler + Desk Height (Operator Only) -->
+      <section class="ops-settings-grid op-only" aria-label="운영 설정">
+        <!-- 1) Repeat Demo Scheduler -->
+        <div class="panel ops-card" id="ops-scheduler">
+          <div class="ops-card-head">
+            <div class="ops-title-group">
+              <h3>⏱ 반복 데모 스케줄러</h3>
+              <span id="sched-phase-badge" class="signal" data-tone="muted">꺼짐</span>
+            </div>
+            <span id="sched-summary-pill" class="mono ops-delta">수동 제어</span>
+          </div>
+
+          <div class="ops-mode-tabs" role="group" aria-label="스케줄 모드">
+            <button id="sched-mode-interval" type="button" data-sched-mode="interval" aria-pressed="true">주기 반복 (오프라인 권장)</button>
+            <button id="sched-mode-windows" type="button" data-sched-mode="windows" aria-pressed="false">시각 시간표</button>
+          </div>
+
+          <div id="sched-pane-interval" class="ops-pane">
+            <div class="ops-input-pair">
+              <label class="ops-field">
+                <span>가동 시간 (분)</span>
+                <input id="sched-run-min" type="number" min="1" max="720" value="50">
+              </label>
+              <label class="ops-field">
+                <span>휴식 시간 (분)</span>
+                <input id="sched-rest-min" type="number" min="1" max="720" value="10">
+              </label>
+            </div>
+            <div class="ops-presets" role="group" aria-label="주기 빠른 설정">
+              <button type="button" data-sched-preset="50,10">50분 / 10분</button>
+              <button type="button" data-sched-preset="180,60">3시간 / 1시간</button>
+              <button type="button" data-sched-preset="20,10">20분 / 10분</button>
+            </div>
+          </div>
+
+          <div id="sched-pane-windows" class="ops-pane" hidden>
+            <div id="sched-window-list" class="ops-window-list"></div>
+            <button id="sched-add-window" type="button" class="full">+ 가동 시간대 추가</button>
+            <p id="sched-clock-note" class="ops-note">PC·태블릿 브라우저로 저장 시 현재 시각을 자동 동기화합니다. 인터넷 없는 Jetson 단독 실행 시에는 주기 반복을 권장합니다.</p>
+          </div>
+
+          <div class="ops-status-box">
+            <strong id="sched-live-status">꺼짐 (수동 제어)</strong>
+            <span class="ops-sub-note">종료 시 이번 회차까지만으로 안전 종료 · 작업 정지/오류 시 자동 일시정지</span>
+          </div>
+
+          <div id="sched-actions-off">
+            <button id="sched-start-btn" type="button" class="primary full">▶ 스케줄 시작</button>
+          </div>
+          <div id="sched-actions-on" class="buttons pair" hidden>
+            <button id="sched-update-btn" type="button" class="primary">시간 변경 적용</button>
+            <button id="sched-stop-btn" type="button" class="sched-stop-btn">■ 스케줄 종료</button>
+          </div>
+        </div>
+
+        <!-- 2) Desk Height & Basket Tape Settings -->
+        <div class="panel ops-card" id="ops-desk">
+          <div class="ops-card-head">
+            <div class="ops-title-group">
+              <h3>📏 책상 높이 설정</h3>
+              <span id="desk-status-badge" class="signal" data-tone="good">확인 중</span>
+            </div>
+            <span id="desk-delta-pill" class="mono ops-delta">기준 72.0 cm</span>
+          </div>
+
+          <div class="ops-presets" role="group" aria-label="책상 높이 프리셋">
+            <button type="button" data-desk-preset="72.0">72.0 cm (기본)</button>
+            <button type="button" data-desk-preset="74.5">74.5 cm (전시 책상)</button>
+          </div>
+
+          <div class="ops-stepper-row">
+            <button id="desk-minus-btn" type="button" class="stepper-btn">−0.5</button>
+            <input id="desk-cm-input" type="number" step="0.5" min="65" max="85" value="72.0" aria-label="책상 높이 cm">
+            <button id="desk-plus-btn" type="button" class="stepper-btn">+0.5</button>
+          </div>
+
+          <div class="ops-tape-row">
+            <div>
+              <strong>바구니 바닥 테이프 (+2 mm)</strong>
+              <span class="ops-sub-note">셀 바닥·벽 높이 2 mm 보정</span>
+            </div>
+            <button id="desk-tape-btn" type="button" class="mini-toggle" aria-pressed="true">ON</button>
+          </div>
+
+          <div class="ops-calc-grid mono">
+            <div><span>lift_joint</span><strong id="desk-calc-lift">-0.100 m</strong></div>
+            <div><span>table_z</span><strong id="desk-calc-table">0.720 m</strong></div>
+          </div>
+
+          <p id="desk-restart-note" class="ops-warn-note" hidden>⚠ 책상 높이가 변경되었습니다. Full Demo를 재시작해야 반영됩니다.</p>
+
+          <div class="buttons pair">
+            <button id="desk-save-btn" type="button">높이 값 저장</button>
+            <button id="desk-save-restart-btn" type="button" class="primary">저장 + Demo 재시작</button>
+          </div>
+        </div>
+      </section>
 
       <!-- Collapsible Robot Terminal (operator only) -->
       <section class="panel terminal op-only">
