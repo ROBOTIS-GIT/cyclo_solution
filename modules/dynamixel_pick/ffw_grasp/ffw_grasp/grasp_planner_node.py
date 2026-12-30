@@ -16,7 +16,7 @@ from ffw_grasp.grasp_planner import (
     object_box, on_plane, pick_target, plan_grasp, plane_angles, preference, quat_to_matrix,
     rank_objects, scene_points, STATES, Target)
 from ffw_grasp.frame_select import select_buffered
-from ffw_grasp.overlay import draw_basket, draw_grasp
+from ffw_grasp.overlay import draw_basket, draw_grasp, grasp_overlay_3d
 from ffw_vision.camera_config import declare_camera_parameters, load_camera_config
 from ffw_vision.depth_stats import color_from_msg, depth_from_msg
 from ffw_vision.input_check import stamp_to_ns
@@ -277,6 +277,8 @@ class GraspPlannerNode(Node):
         self.opening_pub = self.create_publisher(Float64, 'gripper_opening', LATCHED)
         self.debug_pub = self.create_publisher(Image, 'debug_image', LATCHED)
         self.text_pub = self.create_publisher(String, 'debug_info', LATCHED)  # last plan's answer
+        # 3D grasp claw geometry in base_frame for real-time TF2 AR projection on live RGB
+        self.overlay_3d_pub = self.create_publisher(String, 'grasp_overlay_3d', LATCHED)
         self.basket_pub = self.create_publisher(PoseStamped, 'basket_pose', LATCHED)
         self.table_pub = self.create_publisher(PoseStamped, 'table_pose', LATCHED)
         self.object_pub = self.create_publisher(PoseStamped, 'object_pose', LATCHED)
@@ -766,8 +768,11 @@ class GraspPlannerNode(Node):
                 out = draw_basket(out, basket, plane[0], info.k, info.d, self.params)
             self.debug_pub.publish(image_msg(color.header, out))
             if grasp.chosen is not None and grasp.options:
-                self.last_debug = (grasp, basket, plane, color.header, image)
+                self.last_debug = (grasp, basket, plane, color.header, image, rotation, translation)
                 self.last_drawn_option = 0
+        self.overlay_3d_pub.publish(String(data=json.dumps(
+            grasp_overlay_3d(grasp, self.params, rotation, translation, self.base_frame),
+            separators=(',', ':'))))
         if grasp.chosen is None:
             return
         self.grasp_pub.publish(pose_msg(self.base_frame, stamp, grasp.position,
@@ -794,7 +799,7 @@ class GraspPlannerNode(Node):
         info = self.camera_info
         if cached is None or info is None:
             return
-        grasp, basket, plane, header, image = cached
+        grasp, basket, plane, header, image, rotation, translation = cached
         if not grasp.options or idx < 0 or idx >= len(grasp.options):
             return
         if idx == self.last_drawn_option:
@@ -807,6 +812,9 @@ class GraspPlannerNode(Node):
         if basket is not None:
             out = draw_basket(out, basket, plane[0], info.k, info.d, self.params)
         self.debug_pub.publish(image_msg(header, out))
+        self.overlay_3d_pub.publish(String(data=json.dumps(
+            grasp_overlay_3d(selected, self.params, rotation, translation, self.base_frame),
+            separators=(',', ':'))))
         self.last_drawn_option = idx
         self.get_logger().info(
             f'debug_image updated to selected option #{idx} '

@@ -14,12 +14,16 @@ BASKET = (11, 158, 245)
 YOKE_HEIGHT = 0.035  # m above the finger tips for the U-bracket bridge
 
 
-def _box_pixels(center, axis, normal, half_along, half_across, k, d):
+def _box_corners_3d(center, axis, normal, half_along, half_across):
     across = np.cross(normal, axis)
-    corners = [
+    return [
         center + su * half_along * axis + sv * half_across * across
         for su, sv in ((1, 1), (1, -1), (-1, -1), (-1, 1))
     ]
+
+
+def _box_pixels(center, axis, normal, half_along, half_across, k, d):
+    corners = _box_corners_3d(center, axis, normal, half_along, half_across)
     return np.round(project(corners, k, d)).astype(np.int32)
 
 
@@ -42,18 +46,22 @@ def draw_box(image, center, axis, normal, half_along, half_across, color, thickn
     cv2.polylines(image, [pixels], True, color, thickness, cv2.LINE_AA)
 
 
-def _draw_pinch_arrow(image, finger_center, tip, close_axis, normal, side, params, k, d):
-    """Draw a crisp inward-pointing triangle on the inner edge of a finger pad."""
+def _pinch_arrow_3d(finger_center, close_axis, normal, side, params):
     across = np.cross(normal, close_axis)
     inward = -side * close_axis
     inner_edge = finger_center + inward * (params.finger_max / 2)
     arrow_len = min(0.008, max(0.004, params.finger_max * 0.45))
     arrow_half_w = min(0.0055, max(0.003, params.finger_width * 0.28))
-    pts_3d = [
+    return [
         inner_edge + inward * arrow_len,
         inner_edge + across * arrow_half_w,
         inner_edge - across * arrow_half_w,
     ]
+
+
+def _draw_pinch_arrow(image, finger_center, tip, close_axis, normal, side, params, k, d):
+    """Draw a crisp inward-pointing triangle on the inner edge of a finger pad."""
+    pts_3d = _pinch_arrow_3d(finger_center, close_axis, normal, side, params)
     pts = np.round(project(pts_3d, k, d)).astype(np.int32)
     cv2.fillPoly(image, [pts], CHOSEN_ARROW, cv2.LINE_AA)
 
@@ -150,3 +158,82 @@ def draw_basket(image, basket, normal, k, d, params):
         pts = np.round(project([p1, corner, p2], k, d)).astype(np.int32)
         cv2.polylines(out, [pts], False, BASKET, 2, cv2.LINE_AA)
     return out
+
+
+def grasp_overlay_3d(grasp, params, rotation, translation, frame_id='base_link'):
+    """Build 3D Minimal Gripper Claw geometry in base_frame for live TF2 AR projection.
+
+    Uses raw planning TF (rotation @ p_cam + translation, without camera_bias subtraction)
+    so re-projecting through TF2(base_frame -> camera_optical) aligns pixel-for-pixel with
+    the static 8766 debug image at plan time and tracks rigid wrist motion smoothly.
+    """
+    def to_base(pt):
+        p = rotation @ pt + translation
+        return [round(float(p[0]), 5), round(float(p[1]), 5), round(float(p[2]), 5)]
+
+    def poly_base(pts):
+        return [to_base(p) for p in pts]
+
+    n = grasp.normal
+    top = poly_base(_box_corners_3d(grasp.center, grasp.axis, n,
+                                    grasp.length_m / 2, grasp.width_m / 2))
+    center = to_base(grasp.center)
+
+    if grasp.chosen is None:
+        fingers = []
+        if grasp.candidates:
+            c = grasp.candidates[0]
+            tip = grasp.center - n * (grasp.target.top_height - c.tip_height)
+            rise = c.opening / 2 * np.sin(c.roll) * np.cos(c.tilt)
+            for side in (1, -1):
+                finger = (
+                    tip + side * (c.opening / 2 + params.finger_max / 2) * c.close_axis
+                    + side * rise * n
+                )
+                fingers.append(poly_base(_box_corners_3d(
+                    finger, c.close_axis, n, params.finger_max / 2, params.finger_width / 2)))
+        return {
+            'frame_id': frame_id,
+            'blocked': True,
+            'top': top,
+            'center': center,
+            'fingers': fingers,
+            'yoke': [],
+            'apex': None,
+            'arrows': [],
+        }
+
+    c = grasp.chosen
+    tip = grasp.center - n * (grasp.target.top_height - c.tip_height)
+    rise = c.opening / 2 * np.sin(c.roll) * np.cos(c.tilt)
+    finger_centers = [
+        tip + side * (c.opening / 2 + params.finger_max / 2) * c.close_axis + side * rise * n
+        for side in (1, -1)
+    ]
+    yoke_offset = n * YOKE_HEIGHT + (c.lean * YOKE_HEIGHT * np.tan(c.tilt) if c.tilt else 0.0)
+    yoke = poly_base([
+        finger_centers[0],
+        finger_centers[0] + yoke_offset,
+        finger_centers[1] + yoke_offset,
+        finger_centers[1],
+    ])
+    apex = to_base(tip + yoke_offset) if c.tilt else None
+    fingers = [
+        poly_base(_box_corners_3d(
+            fc, c.close_axis, n, params.finger_max / 2, params.finger_width / 2))
+        for fc in finger_centers
+    ]
+    arrows = [
+        poly_base(_pinch_arrow_3d(fc, c.close_axis, n, side, params))
+        for side, fc in zip((1, -1), finger_centers, strict=True)
+    ]
+    return {
+        'frame_id': frame_id,
+        'blocked': False,
+        'top': top,
+        'center': center,
+        'fingers': fingers,
+        'yoke': yoke,
+        'apex': apex,
+        'arrows': arrows,
+    }
